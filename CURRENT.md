@@ -233,16 +233,20 @@ Three bundled story starts (traditional fantasy, wuxia and xianxia) use the same
 initialization and save format. Reviewed authoring JSON lives under
 `scripts/opening_presets`; `scripts/build_opening_presets.py` supplies the authored
 agent outputs to the normal initialization graph in a temporary application
-directory, without model calls. It exports complete `opening_pending` saves,
+directory, without model calls. It exports complete Turn 0 confirmed saves,
 including CoreMemory, public campaign conventions, Opening Foundation, initial
-state and world settings, and the recoverable pending scene. No opening or
-player turn is pre-confirmed. Authoring separates world style and protagonist
+state and world settings, the Turn 0 confirmation, short-term scene, confirmed
+history, scene summary, and any authored NPC Profiles, prepared Director NPC
+drafts and Director Events. No opening or player turn is left pending. The export
+contains no Turn 0 undo snapshot, so the confirmed opening cannot be undone; after
+the player confirms Turn 1, Undo returns to that opening and still cannot undo
+it. Authoring separates world style and protagonist
 background from temporary opening circumstances. Objective world descriptions
 are retained as world-setting facts; `opening_state` supplies the reviewed clock
-and current player status to both CurrentState and the pending opening before
-export. The public catalog and read-only ZIPs live under
-`app/opening_presets` and are collected by the desktop bundle. The archives are
-maintained against the current save format and checked through real imports.
+and current player status to CurrentState before export. The public catalog and
+read-only ZIPs live under `app/opening_presets` and are collected by the desktop
+bundle. The archives are maintained against the current save format and checked
+through real imports.
 
 ## 4. Generation Pipeline
 

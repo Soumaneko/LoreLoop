@@ -26,6 +26,7 @@ from app.runtime.turn_history import CampaignHistory
 def test_bundled_opening_is_complete_and_each_creation_is_isolated(
     campaign_runtime, tmp_path, preset_id,
 ):
+    from app.domain.world_setting.schemas import setting_appears_in_text
     from app.runtime.initialization import initialization_fingerprint
     from app.domain.core_memory import build_core_memory
     from app.runtime.player_state import load_player_state
@@ -45,7 +46,7 @@ def test_bundled_opening_is_complete_and_each_creation_is_isolated(
 
     manager.switch(first.save_id)
     record = runtime.initialization.load()
-    assert record.phase == "opening_pending" and record.foundation is not None
+    assert record.phase == "completed" and record.foundation is not None
     assert record.config.model_dump() == InitConfig.model_validate(source["config"]).model_dump()
     assert record.campaign_setup.model_dump() == source["campaign_setup"]
     assert record.foundation.model_dump() == source["foundation"]
@@ -55,36 +56,155 @@ def test_bundled_opening_is_complete_and_each_creation_is_isolated(
     assert record.core_memory.items
     current = runtime.stores.current_state.load()
     assert current.player.name == record.config.protagonist_name
-    assert current.resources.money == record.foundation.initial_resources.money
+    assert current.resources.money == source["opening_state"].get("resources", {}).get(
+        "money", record.foundation.initial_resources.money,
+    )
     assert current.resources.inventory == record.foundation.initial_resources.inventory
-    for key, value in source["opening_state"].items():
-        assert current.model_dump()[key] == value
+    for key, fields in source["opening_state"].items():
+        assert all(current.model_dump()[key][field] == value for field, value in fields.items())
+    settings = runtime.stores.world_setting.list_all()
     assert {setting.name: {
         "kind": setting.kind, "name": setting.name, "summary": setting.summary,
         "public_facts": setting.public_facts, "hidden_facts": setting.hidden_facts,
-    } for setting in runtime.stores.world_setting.list_all()} == {
+    } for setting in settings} == {
         setting["name"]: setting for setting in source["settings"]
     }
+    text = source["opening_scene"]["scene_text"]
+    for setting in settings:
+        assert setting.hit_count == int(setting_appears_in_text(setting.name, text.casefold()))
+    with runtime.uow() as uow, uow.transaction(immediate=False) as connection:
+        confirmation = connection.execute(
+            "SELECT kind, turn_index, scene_text, initialization_fingerprint FROM turn_confirmations"
+        ).fetchone()
+        assert tuple(confirmation) == ("opening", 0, text, record.fingerprint)
+        assert [d.text for d in uow.confirmed_history.documents_for_turn(0)
+                if d.source_type == "scene_paragraph"] == text.split("\n\n")
+        summary, = uow.scene_summary.get_recent()
+        assert (summary.turn_start, summary.turn_end, summary.content) == (0, 0, source["opening_summary"])
+        assert uow.npc_profile.list_all() == source["npcs"]
+        assert uow.director_npc.list_all() == source["director_npcs"]
+        assert uow.director_event.list_all() == source["director_events"]
     assert not runtime.operations.list()
     state = load_player_state()
     assert state["needs_init"] is False
-    assert state["initialization"]["phase"] == "opening_pending"
-    assert state["history"] == []
-    assert state["pending"][0]["kind"] == "opening"
-    pending = runtime.pending_openings.values()[0]
-    assert pending.initialization_fingerprint == record.fingerprint
-    assert pending.current_state == current
-    assert pending.scene_result.scene_text == preset["opening"]
-    assert pending.scene_result == SceneWriterResult.model_validate(source["opening_scene"])
-    assert pending.scene_result.closing_prompt
-    runtime.save_pending_scene_edit(pending.turn_id, "仅修改第一个副本")
+    assert state["initialization"]["phase"] == "completed"
+    assert state["pending"] == []
+    turn, = state["history"]
+    assert (turn["turn_index"], turn["user_input"], turn["scene_text"]) == (0, "", preset["opening"])
+    assert turn["closing_prompt"] == source["opening_scene"]["closing_prompt"]
+    assert turn["action_preview"] == source["opening_action_preview"]
+    assert not runtime.history.pending_records()
+    assert runtime.history.status()["can_undo"] is False
+    with pytest.raises(ValueError, match="No confirmed turn"):
+        runtime.undo()
+
+    setting = settings[0]
+    with runtime.uow(write=True) as uow:
+        uow.world_setting.record_mention(setting.setting_id)
     manager.switch(second.save_id)
-    assert runtime.pending_openings.values()[0].scene_result.scene_text == preset["opening"]
+    assert runtime.stores.world_setting.get_by_id(setting.setting_id).hit_count == setting.hit_count
+    assert load_player_state()["history"] == [turn]
     manager.switch(first.save_id)
-    assert runtime.pending_openings.values()[0].scene_result.scene_text == "仅修改第一个副本"
+    assert runtime.stores.world_setting.get_by_id(setting.setting_id).hit_count == setting.hit_count + 1
     manager.switch(original_id)
     assert runtime.initialization.load() is None
     assert not runtime.pending_openings.values()
+
+
+def test_compile_and_import_preset_with_authored_assets(campaign_runtime, tmp_path):
+    from app.runtime.player_state import load_player_state
+    from scripts.build_opening_presets import build_preset
+
+    source = json.loads(
+        (Path(__file__).resolve().parents[2] / "scripts/opening_presets/fantasy.json").read_text(encoding="utf-8")
+    )
+    source["npcs"] = [{
+        "name": "艾拉",
+        "aliases": ["药师"],
+        "role": "精灵药师",
+        "hidden_secret": "她认得私账上的签名。",
+        "disclosure_level": "face_to_face",
+        "last_scene_summary": "邀莱恩去桦树林采药。",
+        "source_setting_ids": ["蓝月潮"],
+    }]
+    source["director_npcs"] = [{
+        "name": "罗文",
+        "role": "货栈伙计",
+        "core_motivation": "守住货栈的差事。",
+        "hidden_secret": "他知道私账藏在哪里。",
+        "conflict_style": "先问清原委。",
+        "social_style": "只说亲眼见过的事。",
+        "personality_trait": "谨慎",
+        "appearance": "穿灰布短褂。",
+        "source_setting_ids": ["银辙商盟"],
+    }]
+    source["director_events"] = [{
+        "title": "核对货单",
+        "subject": "罗文",
+        "intent": "弄清哪批账目被调换。",
+        "plan": "找曾经见过原单的人核对。",
+        "macro_intent": "货栈伙计要保住差事。",
+        "actors": ["艾拉", "罗文"],
+        "source_setting_ids": ["银辙商盟"],
+        "source_setting_fact_ids": ["fact_6"],
+        "duration_phases": 9,
+        "hook_pool": [{
+            "hook_id": "cargo-list",
+            "kind": "item",
+            "content": "货栈柜台上压着一张涂改过的货单。",
+            "trigger_anchors": ["银辙商盟"],
+        }],
+        "world_impact": {"description": "原始货单被罗文带走保管。"},
+    }]
+    source["opening_continuity"] = [{
+        "item": {
+            "kind": "open_thread", "subject": "艾拉的采药邀约",
+            "premise": "艾拉愿出三枚银币请莱恩同行采药。",
+        },
+        "reason": "开篇时邀约仍等莱恩答复。",
+        "evidence_paragraphs": [5],
+    }]
+
+    manager = SaveManager(tmp_path / "authored-saves", runtime=campaign_runtime)
+    archive = tmp_path / "authored.zip"
+    build_preset(source, manager, archive)
+    imported = manager.import_from(archive, "含资产的预设")
+    manager.switch(imported.save_id)
+    with campaign_runtime.uow() as uow:
+        current = uow.current_state.load()
+        settings = {setting.name: setting.setting_id for setting in uow.world_setting.list_all()}
+        profile, = uow.npc_profile.list_all()
+        draft, = uow.director_npc.list_prepared()
+        event, = uow.director_event.list_active()
+        item, = uow.continuity.list_active()
+        log, = uow.continuity.logs_for_item(item.id)
+    assert profile.name == "艾拉"
+    assert profile.aliases == ["药师"]
+    assert profile.hidden_secret == source["npcs"][0]["hidden_secret"]
+    assert profile.created_turn == profile.introduced_turn == profile.last_scene_turn == 0
+    assert profile.source_scene_ids == [current.scene.scene_id]
+    assert profile.source_setting_ids == [settings["蓝月潮"]]
+    assert draft.name == "罗文" and draft.status == "prepared" and draft.created_turn == 0
+    assert draft.source_setting_ids == [settings["银辙商盟"]]
+    assert event.stage == "hidden" and event.created_turn == 0
+    assert event.deadline_clock == current.world_clock.advance_phase(9)
+    assert event.source_setting_ids == [settings["银辙商盟"]]
+    assert event.source_setting_fact_ids == ["fact_6"]
+    assert [(actor.name, actor.ref.kind, actor.ref.resource_id) for actor in event.actors] == [
+        ("艾拉", "npc", profile.npc_id), ("罗文", "npc", draft.draft_id),
+    ]
+    assert log.turn_index == 0 and [entry.evidence_id for entry in log.evidence] == ["turn_0_p005"]
+    state = load_player_state()
+    highlight = next(item for item in state["highlights"] if item["surface"] == "艾拉")
+    assert highlight["profile"]["last_scene_summary"] == source["npcs"][0]["last_scene_summary"]
+    assert "hidden_secret" not in highlight["profile"]
+    assert all(item["surface"] != "罗文" for item in state["highlights"])
+    copied = manager.copy(imported.save_id)
+    manager.switch(copied.save_id)
+    with campaign_runtime.uow() as uow:
+        assert uow.npc_profile.list_all() == [profile]
+        assert uow.director_npc.list_prepared() == [draft]
+        assert uow.director_event.list_active() == [event]
 
 
 def test_preset_creation_rejection_preserves_existing_saves(campaign_runtime, tmp_path, monkeypatch):
@@ -418,7 +538,7 @@ def test_first_import_rolls_back_if_activation_fails_and_can_be_retried(
     imported = manager.import_from(archive, "导入旅程")
     assert imported.active
     assert manager.payload() == {"active": imported.save_id, "saves": [imported.as_dict()]}
-    assert campaign_runtime.initialization.load().phase == "opening_pending"
+    assert campaign_runtime.initialization.load().phase == "completed"
 
 
 def test_rename_copy_export_import_and_delete_are_identity_safe(tmp_path, monkeypatch):

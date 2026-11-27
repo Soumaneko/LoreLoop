@@ -364,7 +364,7 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
     for (const paragraph of selected.opening.split(/\n\s*\n/)) opening.append(node("p", "", paragraph));
     detail.append(opening);
     const footer = node("div", "journey-preset-footer"), note = node("p"); note.id = "journeyPresetName"; note.dataset.defaultName = selected.name;
-    if (isWelcome) note.textContent = "开始后可直接阅读并确认开场，名称之后也可以修改。";
+    if (isWelcome) note.textContent = "开始后可直接阅读首章并继续行动，名称之后也可以修改。";
     const start = button("开始旅程", "primary-action", () => {
       if (entryRetry) return;
       const customName = isWelcome ? "" : ($("journeyTaskName")?.value.trim() || "");

@@ -170,7 +170,7 @@ def test_director_confirmation_node_never_mutates_dry_run():
     }
 
 
-def _prepare_persistence_test(monkeypatch, *, opening_pending=None):
+def _prepare_persistence_test(monkeypatch, *, opening_pending=None, pending_turn=None):
     from app.domain.core_memory import CoreMemory
     from app.domain.continuity import ContinuityProjection
     from app.domain.current_state.changes import StateChangeSet
@@ -183,6 +183,9 @@ def _prepare_persistence_test(monkeypatch, *, opening_pending=None):
     runtime = get_campaign_runtime()
     if opening_pending is not None:
         pending = opening_pending
+    elif pending_turn is not None:
+        pending = pending_turn
+        runtime.pending_turns.add(pending)
     else:
         with runtime.uow() as uow:
             uow.core_memory.save(CoreMemory(items=[]))
@@ -198,13 +201,15 @@ def _prepare_persistence_test(monkeypatch, *, opening_pending=None):
 
     def computed_wave(_graph, state):
         # Replay LLM outputs, retaining deterministic Hook writes and finalization.
+        base_state = pending.current_state if opening_pending else pending.state_before
         state["scene_facts"] = SceneFactSet(scene_focus=state["effective_scene_text"])
-        state["updated_state"] = pending.current_state if opening_pending else _state().model_copy(update={
-            "scene": _state().scene.model_copy(update={"location": "北门"}),
+        state["updated_state"] = base_state if opening_pending else base_state.model_copy(update={
+            "scene": base_state.scene.model_copy(update={"location": "北门"}),
         })
         state["state_change_set"] = StateChangeSet(decision="记录最终场景")
         state["turn_summary"] = SceneSummary(
-            content="确认开场" if opening_pending else "抵达北门", level=1, scene_ids=["scene_001"],
+            content="确认开场" if opening_pending else "抵达北门", level=1,
+            scene_ids=[base_state.scene.scene_id],
             turn_start=state["pipeline_input"].turn_index,
             turn_end=state["pipeline_input"].turn_index,
         )
@@ -389,12 +394,22 @@ def test_saved_opening_survives_followup_failure_and_restart(campaign_runtime, m
     from app.runtime.saves import SaveManager
 
     manager = SaveManager(tmp_path / "user#%20name", runtime=campaign_runtime)
-    save = manager.create("", preset_id="fantasy")
+    save = manager.create("普通开篇")
     manager.switch(save.save_id)
     entries = set(tmp_path.iterdir())
-    runtime, pending = _prepare_persistence_test(
-        monkeypatch, opening_pending=campaign_runtime.pending_openings.values()[0],
+    config, record = _opening_initialization(experience_mode="player")
+    pending = PendingOpening(
+        turn_id="opening-save",
+        group_id="opening-save",
+        version_index=1,
+        initialization_fingerprint=record.fingerprint,
+        config=config,
+        experience_mode="player",
+        current_state=_state(),
+        scene_result=SceneWriterResult(scene_text="普通开场正文"),
     )
+    campaign_runtime.pending_openings.add(pending)
+    runtime, pending = _prepare_persistence_test(monkeypatch, opening_pending=pending)
     original_core = runtime.stores.core_memory.load()
     final_text = pending.scene_result.scene_text + "\n\n你暂且留在集市。"
 
@@ -425,6 +440,55 @@ def test_saved_opening_survives_followup_failure_and_restart(campaign_runtime, m
         assert set(tmp_path.iterdir()) == entries
     finally:
         reopened.close()
+
+
+def test_confirmed_bundled_turn_undo_returns_to_unundoable_opening(
+    campaign_runtime, monkeypatch, tmp_path,
+):
+    from app.core.client_error import ClientValidationError
+    from app.runtime.player_state import load_player_state
+    from app.runtime.saves import SaveManager
+
+    manager = SaveManager(tmp_path / "preset#%20saves", runtime=campaign_runtime)
+    save = manager.create("", preset_id="fantasy")
+    manager.switch(save.save_id)
+    runtime = campaign_runtime
+    assert runtime.initialization.load().phase == "completed"
+    assert not runtime.pending_openings.values()
+    assert runtime.history.status()["can_undo"] is False
+
+    turn_zero_state = runtime.stores.current_state.load()
+    pending = make_pending_turn(
+        turn_id="turn-1", group_id="turn-1-group",
+        user_input="向集市走去", difficulty="普通", experience_mode="player",
+        state_before=turn_zero_state,
+        scene_result=SceneWriterResult(scene_text="你沿街走进集市。"),
+    )
+    runtime, pending = _prepare_persistence_test(monkeypatch, pending_turn=pending)
+    list(confirmation_graph.confirm_stream(pending.turn_id))
+
+    assert runtime.history.get_transaction(pending.turn_id)["status"] == "completed"
+    assert runtime.history.status()["can_undo"] is True
+    assert runtime.stores.current_state.load().scene.location == "北门"
+    assert [turn["turn_index"] for turn in load_player_state()["history"]] == [0, 1]
+    assert not runtime.pending_turns.values()
+
+    result = runtime.undo()
+    assert result["turn_id"] == pending.turn_id
+    assert runtime.initialization.load().phase == "completed"
+    assert runtime.stores.current_state.load() == turn_zero_state
+    assert [turn["turn_index"] for turn in load_player_state()["history"]] == [0]
+    assert runtime.pending_turns.get(pending.turn_id) is not None
+    assert runtime.history.get_transaction(pending.turn_id)["status"] == "awaiting_confirm"
+    assert runtime.history.status()["can_undo"] is False
+
+    with pytest.raises(ClientValidationError, match="pending content"):
+        runtime.undo()
+    runtime.discard_pending_turn(pending.turn_id)
+    assert not runtime.pending_turns.values()
+    assert runtime.history.status()["can_undo"] is False
+    with pytest.raises(ValueError, match="No confirmed turn"):
+        runtime.undo()
 
 
 def test_control_cleanup_failure_invalidates_saved_generation_cache(campaign_runtime, monkeypatch):
