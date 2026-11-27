@@ -81,9 +81,43 @@ def test_bundled_opening_is_complete_and_each_creation_is_isolated(
                 if d.source_type == "scene_paragraph"] == text.split("\n\n")
         summary, = uow.scene_summary.get_recent()
         assert (summary.turn_start, summary.turn_end, summary.content) == (0, 0, source["opening_summary"])
-        assert uow.npc_profile.list_all() == source["npcs"]
-        assert uow.director_npc.list_all() == source["director_npcs"]
-        assert uow.director_event.list_all() == source["director_events"]
+        setting_ids_by_name = {setting.name: setting.setting_id for setting in settings}
+        profiles = uow.npc_profile.list_all()
+        drafts = uow.director_npc.list_all()
+        events = uow.director_event.list_all()
+        assert {profile.name: (
+            profile.role, profile.disclosure_level, profile.created_turn,
+            profile.introduced_turn, profile.source_setting_ids,
+        ) for profile in profiles} == {
+            item["name"]: (
+                item.get("role"), item.get("disclosure_level", "remote"), 0,
+                0, [setting_ids_by_name[name] for name in item.get("source_setting_ids", [])],
+            ) for item in source["npcs"]
+        }
+        assert {draft.name: (
+            draft.role, draft.status, draft.created_turn, draft.source_setting_ids,
+        ) for draft in drafts} == {
+            item["name"]: (
+                item["role"], "prepared", 0,
+                [setting_ids_by_name[name] for name in item.get("source_setting_ids", [])],
+            ) for item in source["director_npcs"]
+        }
+        actor_ids_by_name = {
+            **{profile.name: profile.npc_id for profile in profiles},
+            **{draft.name: draft.draft_id for draft in drafts},
+        }
+        assert {event.title: (
+            event.stage, event.created_turn, event.source_setting_ids,
+            event.source_setting_fact_ids,
+            [(actor.name, actor.ref.kind, actor.ref.resource_id) for actor in event.actors],
+        ) for event in events} == {
+            item["title"]: (
+                item.get("stage", "hidden"), 0,
+                [setting_ids_by_name[name] for name in item.get("source_setting_ids", [])],
+                item.get("source_setting_fact_ids", []),
+                [(name, "npc", actor_ids_by_name[name]) for name in dict.fromkeys(item.get("actors", []))],
+            ) for item in source["director_events"]
+        }
     assert not runtime.operations.list()
     state = load_player_state()
     assert state["needs_init"] is False
@@ -136,7 +170,7 @@ def test_compile_and_import_preset_with_authored_assets(campaign_runtime, tmp_pa
         "social_style": "只说亲眼见过的事。",
         "personality_trait": "谨慎",
         "appearance": "穿灰布短褂。",
-        "source_setting_ids": ["银辙商盟"],
+        "source_setting_ids": ["冒险者公会"],
     }]
     source["director_events"] = [{
         "title": "核对货单",
@@ -145,24 +179,24 @@ def test_compile_and_import_preset_with_authored_assets(campaign_runtime, tmp_pa
         "plan": "找曾经见过原单的人核对。",
         "macro_intent": "货栈伙计要保住差事。",
         "actors": ["艾拉", "罗文"],
-        "source_setting_ids": ["银辙商盟"],
+        "source_setting_ids": ["冒险者公会"],
         "source_setting_fact_ids": ["fact_6"],
         "duration_phases": 9,
         "hook_pool": [{
             "hook_id": "cargo-list",
             "kind": "item",
             "content": "货栈柜台上压着一张涂改过的货单。",
-            "trigger_anchors": ["银辙商盟"],
+            "trigger_anchors": ["冒险者公会"],
         }],
         "world_impact": {"description": "原始货单被罗文带走保管。"},
     }]
     source["opening_continuity"] = [{
         "item": {
             "kind": "open_thread", "subject": "艾拉的采药邀约",
-            "premise": "艾拉愿出三枚银币请莱恩同行采药。",
+            "premise": "艾拉打听上午顺路进低语桦林搭伴的人手。",
         },
-        "reason": "开篇时邀约仍等莱恩答复。",
-        "evidence_paragraphs": [5],
+        "reason": "开篇时艾拉正在集市打听同行同伴。",
+        "evidence_paragraphs": [4],
     }]
 
     manager = SaveManager(tmp_path / "authored-saves", runtime=campaign_runtime)
@@ -185,15 +219,15 @@ def test_compile_and_import_preset_with_authored_assets(campaign_runtime, tmp_pa
     assert profile.source_scene_ids == [current.scene.scene_id]
     assert profile.source_setting_ids == [settings["蓝月潮"]]
     assert draft.name == "罗文" and draft.status == "prepared" and draft.created_turn == 0
-    assert draft.source_setting_ids == [settings["银辙商盟"]]
+    assert draft.source_setting_ids == [settings["冒险者公会"]]
     assert event.stage == "hidden" and event.created_turn == 0
     assert event.deadline_clock == current.world_clock.advance_phase(9)
-    assert event.source_setting_ids == [settings["银辙商盟"]]
+    assert event.source_setting_ids == [settings["冒险者公会"]]
     assert event.source_setting_fact_ids == ["fact_6"]
     assert [(actor.name, actor.ref.kind, actor.ref.resource_id) for actor in event.actors] == [
         ("艾拉", "npc", profile.npc_id), ("罗文", "npc", draft.draft_id),
     ]
-    assert log.turn_index == 0 and [entry.evidence_id for entry in log.evidence] == ["turn_0_p005"]
+    assert log.turn_index == 0 and [entry.evidence_id for entry in log.evidence] == ["turn_0_p004"]
     state = load_player_state()
     highlight = next(item for item in state["highlights"] if item["surface"] == "艾拉")
     assert highlight["profile"]["last_scene_summary"] == source["npcs"][0]["last_scene_summary"]

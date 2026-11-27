@@ -261,7 +261,7 @@ def test_opening_preset_routes_return_public_catalog_and_created_identity(
     handler.do_GET()
     assert handler.recorded_status == 200
     catalog = _body(handler)["data"]["presets"]
-    assert [item["genre"] for item in catalog] == ["传统西幻", "武侠", "仙侠"]
+    assert [item["genre"] for item in catalog] == ["日式西幻", "武侠", "仙侠"]
     assert all(set(item) == {"id", "name", "genre", "world", "character", "experience", "opening"}
                for item in catalog)
     handler = _make_handler(handler_class=PlayerHandler, path="/api/player/saves/create")
