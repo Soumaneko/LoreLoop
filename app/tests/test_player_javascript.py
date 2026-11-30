@@ -1,3 +1,4 @@
+import json
 import pytest
 import shutil
 import subprocess
@@ -16,6 +17,7 @@ def _run_js(script, *arguments):
         capture_output=True, text=True, encoding="utf-8",
     )
     assert result.returncode == 0, result.stderr
+    return result.stdout
 
 
 def test_player_frontend_javascript_is_syntactically_valid():
@@ -571,3 +573,101 @@ saveId = null;
 assert.equal((await read()).saves.active, "other", "initial configuration refresh can establish the active save without a write");
 '''
     _run_js(script, (STATIC_DIR / "state_refresh.js").resolve().as_uri())
+
+
+def test_preset_draft_auto_keys_references_and_serialization():
+    script = r'''
+import assert from "node:assert/strict";
+const m = await import(process.argv[1]);
+
+// 1. Auto-generated keys stay unique and fill omitted import keys
+const draft = m.createEmptyPreset();
+const s1 = m.createEmptySetting(draft.settings);
+s1.name = "潮汐码头";
+s1.summary = "旧码头";
+s1.public_facts[0].text = "亥时允许私船停靠";
+draft.settings.push(s1);
+
+const imported = m.ensureImportedKeys({
+  schema_version: 1,
+  settings: [
+    { kind: "faction", name: "港口卫队", summary: "巡查队", public_facts: ["每晚巡逻"] },
+    { key: "setting_2", name: "保留编号" },
+  ],
+  npcs: [{ name: "陆掌柜", status: "active" }],
+  events: [{ title: "私船", hook_pool: [{ kind: "rumor", content: "风声", trigger_anchors: ["码头"] }] }],
+});
+assert.equal(imported.settings[1].key, "setting_2");
+assert.notEqual(imported.settings[0].key, imported.settings[1].key, "generated keys must not collide with explicit keys");
+assert.ok(imported.settings[0].public_facts[0].key, "string fact must be converted with auto key");
+assert.ok(imported.npcs[0].key, "imported npc must get auto key");
+assert.ok(imported.events[0].hook_pool[0].hook_id, "imported hook must get auto hook_id");
+
+// 2. Single active event slot demotes previous active event and clears its opening hooks
+const e1 = m.createEmptyEvent(draft.events);
+e1.title = "事件一";
+e1.opening_hook_ids = [e1.hook_pool[0].hook_id];
+draft.events.push(e1);
+const e2 = m.createEmptyEvent(draft.events);
+e2.title = "事件二";
+draft.events.push(e2);
+assert.equal(e1.status, "hidden");
+assert.equal(e2.status, "prepared");
+m.setEventStatus(draft.events, 1, "hidden");
+assert.equal(e1.status, "prepared");
+assert.deepEqual(e1.opening_hook_ids, []);
+assert.equal(e2.status, "hidden");
+
+// 3. Reference detection and safe cleanup when removing settings / npcs
+const n1 = m.createEmptyNpc(draft.npcs);
+n1.name = "陆掌柜";
+n1.source_setting_keys = [s1.key];
+draft.npcs.push(n1);
+draft.opening.participant_keys = [n1.key];
+e2.actors = [n1.key];
+e2.source_setting_keys = [s1.key];
+e2.source_facts = [{ setting_key: s1.key, fact_key: s1.public_facts[0].key }];
+assert.equal(m.findAssetReferences(draft, "setting", s1.key).length, 2);
+assert.equal(m.findAssetReferences(draft, "npc", n1.key).length, 2);
+m.removeSetting(draft, 0);
+assert.deepEqual(n1.source_setting_keys, []);
+assert.deepEqual(e2.source_setting_keys, []);
+assert.deepEqual(e2.source_facts, []);
+m.removeNpc(draft, 0);
+assert.deepEqual(draft.opening.participant_keys, []);
+assert.deepEqual(e2.actors, []);
+
+// 4. Serialization omits authored-only fields in auto mode and keeps them in authored mode
+draft.opening.mode = "auto";
+draft.opening.scene_text = "不应出现在 auto 模式";
+draft.opening.closing_prompt = "不应出现";
+const autoPayload = m.serializePresetForSave(draft);
+assert.equal(autoPayload.opening.scene_text, null);
+assert.equal(autoPayload.opening.closing_prompt, "");
+draft.opening.mode = "authored";
+draft.opening.scene_text = "正式开场正文";
+draft.opening.closing_prompt = "你打算怎么做？";
+const authoredPayload = m.serializePresetForSave(draft);
+assert.equal(authoredPayload.opening.scene_text, "正式开场正文");
+assert.equal(authoredPayload.opening.closing_prompt, "你打算怎么做？");
+'''
+    _run_js(script, (STATIC_DIR / "preset_draft.js").resolve().as_uri())
+
+
+def test_preset_editor_round_trip_matches_backend_contract():
+    from typing import get_args
+
+    from app.domain.current_state.schemas import WorldPhase
+    from app.domain.opening_preset.schemas import OpeningPreset
+    from app.tests.test_custom_opening_preset import _preset_payload
+
+    payload = _preset_payload("authored")
+    payload["config"]["world_style"] = "雾港的机械与民俗"
+    script = '''
+const m = await import(process.argv[1]);
+const draft = m.normalizeLoadedPreset(JSON.parse(process.argv[2]));
+console.log(JSON.stringify({payload: m.serializePresetForSave(draft), phases: m.CLOCK_PHASES}));
+'''
+    result = json.loads(_run_js(script, (STATIC_DIR / "preset_draft.js").resolve().as_uri(), json.dumps(payload)))
+    assert OpeningPreset.model_validate(result["payload"]) == OpeningPreset.model_validate(payload)
+    assert result["phases"] == list(get_args(WorldPhase))

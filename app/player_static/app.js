@@ -1,4 +1,6 @@
 import { createJourneyLibrary } from "./journey_library.js";
+import { createPresetHub } from "./preset_hub.js";
+import { createPresetEditor } from "./preset_editor.js";
 import { createManagementWorkspace } from "./management_workspace.js";
 import { createAppNavigation } from "./app_navigation.js";
 import { readRefreshSnapshot } from "./state_refresh.js";
@@ -206,11 +208,12 @@ function showError(
     configBtn.onclick = () => openModelSettings();
     els.errorCard.appendChild(configBtn);
   }
-  if (options.recheckConfirmation) {
+  if (options.recheckConfirmation || options.retryEntry) {
     const button = document.createElement("button");
     button.className = "error-retry-btn";
-    button.textContent = "核实确认结果";
-    button.onclick = options.recheckConfirmation;
+    button.dataset.retry = options.retryEntry ? "entry" : "confirmation";
+    button.textContent = options.retryEntry ? "重试打开旅程" : "核实确认结果";
+    button.onclick = options.retryEntry || options.recheckConfirmation;
     els.errorCard.appendChild(button);
   }
   if (!options.preserveScroll) scrollToBottom();
@@ -250,6 +253,7 @@ function playerActionContext() {
     mode: state.mode, pending: activePending(), variant: selectedVariant(),
     editing: Boolean(pendingEditor),
     busy: stateRefreshBusy || saveManagerBusy || modelSettings.isBusy() || coreMemoryEditor.isBusy() || recordsSaveBusy || playerWriteBusy
+      || presetHub.isBusy() || presetEditor.isBusy()
       || state.confirmationInFlight || Boolean(activeGenerationRun?.inFlight),
     confirmationUncertain: state.uncertainConfirmation?.saveId === state.activeSave,
   };
@@ -332,6 +336,8 @@ function renderControls({ updateNavigation = true } = {}) {
   initialization.refreshControls();
   if (updateNavigation) renderTurnNavigator();
   journeyLibrary.refreshControls();
+  presetHub.refreshControls();
+  presetEditor.refreshControls();
   $("modelBackBtn").disabled = pageNavigationBlocked();
   $("currentJourneyNavBtn").disabled = pageNavigationBlocked() || !state.activeSave || !state.saves.some(save => save.save_id === state.activeSave);
   $("libraryModelsBtn").disabled = !canManageModelSettings() || modelSettings.isBusy();
@@ -2018,7 +2024,8 @@ async function loadAll({ scroll = false, resumeOperation = true, knownModelConfi
     state.events = null;
     state.eventsError = null;
   }
-  if (!modelConfig.configured) {
+  const activeSave = state.saves.find(save => save.save_id === state.activeSave);
+  if (!modelConfig.configured && !activeSave?.initialized) {
     enterModelSetup(modelConfig);
     renderSaves();
     return;
@@ -2041,7 +2048,7 @@ async function loadAll({ scroll = false, resumeOperation = true, knownModelConfi
   }
   renderSaves();
 
-  const recoverableOperations = resumeOperation
+  const recoverableOperations = resumeOperation && modelConfig.configured
     ? (await request("/api/player/operations/recoverable")).operations || []
     : [];
   const firstOperation = recoverableOperations[0] || null;
@@ -2065,7 +2072,7 @@ async function loadAll({ scroll = false, resumeOperation = true, knownModelConfi
   const playerState = preserveCachedState && previousSaveId === state.activeSave && state.playerState
     ? state.playerState
     : await request("/api/player/state");
-  if (firstOperation?.recovery_kind !== "confirmation") {
+  if (modelConfig.configured && firstOperation?.recovery_kind !== "confirmation") {
     sessionStorage.removeItem(CONFIRMATION_IN_FLIGHT_KEY);
   }
   if (playerState.needs_init) await initialization.loadDraft(playerState);
@@ -2083,7 +2090,8 @@ async function loadAll({ scroll = false, resumeOperation = true, knownModelConfi
   // The write result is installed; target-save recovery may now start its own operation.
   if (completePlayerWrite) playerWriteBusy = false;
   setOperationMode(
-    activeGenerationOperation
+    !modelConfig.configured ? "needs_model"
+      : activeGenerationOperation
       ? "generating"
       : firstOperation?.recovery_kind === "confirmation"
         ? "confirming"
@@ -2726,8 +2734,8 @@ function resumeConfiguredJourney() {
     return;
   }
   if (!resumeJourney) return;
-  const id = resumeJourney; resumeJourney = null;
-  queueMicrotask(() => enterJourney(id).catch(error => showError(error)));
+  const { id, options } = resumeJourney; resumeJourney = null;
+  queueMicrotask(() => enterJourney(id, false, options).catch(error => showError(error)));
 }
 
 const initialization = createInitialization({
@@ -2758,18 +2766,28 @@ const appNavigation = createAppNavigation({
     ++navigationJumpSequence;
     cancelNavigationSettlement();
     pinnedNavigationKey = null;
-    const notices = $(appNavigation.isReading() ? "readingNotices" : appNavigation.isModels() ? "modelNotices" : appNavigation.isCreation() ? "creationNotices" : "libraryNotices");
+    const notices = $(
+      appNavigation.isReading() ? "readingNotices"
+      : appNavigation.isModels() ? "modelNotices"
+      : appNavigation.isCreation() ? "creationNotices"
+      : appNavigation.isPresets() ? "presetHubNotices"
+      : appNavigation.isPresetEditor() ? "presetEditorNotices"
+      : "libraryNotices"
+    );
     notices.append($("runtimeNotices"), els.errorCard);
     refreshNavigationObserver({ force: true });
     autoSizeInput();
     journeyLibrary.refreshControls();
+    presetHub.refreshControls();
+    presetEditor.refreshControls();
   },
 });
 $("libraryNotices").append($("runtimeNotices"), els.errorCard);
 
 function pageNavigationBlocked() {
   return stateRefreshBusy || saveManagerBusy || playerWriteBusy || recordsSaveBusy || difficultySaveBusy
-    || modelSettings.isBusy() || coreMemoryEditor.isBusy() || ["booting", "switching"].includes(state.mode);
+    || modelSettings.isBusy() || coreMemoryEditor.isBusy() || presetHub.isBusy() || presetEditor.isBusy()
+    || ["booting", "switching"].includes(state.mode);
 }
 
 async function preparePageNavigation(destination) {
@@ -2777,6 +2795,7 @@ async function preparePageNavigation(destination) {
   if (pendingEditor) { showToast("请先保存或取消正文编辑"); return false; }
   const saveId = state.activeSave;
   if (appNavigation.isModelEditor() && !await modelSettings.canLeaveEditor()) return false;
+  if (appNavigation.isPresetEditor() && !await presetEditor.canLeave()) return false;
   if (appNavigation.isLibrary() && !["models", "modelEditor"].includes(destination) && !await journeyLibrary.canLeave()) return false;
   journeyLibrary.closeMenu();
   if (appNavigation.isCreation() && !await initialization.canLeave()) return false;
@@ -2806,9 +2825,52 @@ const journeyLibrary = createJourneyLibrary({
     catch (error) { setOperationMode("error"); throw error; }
   },
   onModels: () => openModelSettings(),
+  onPresets: () => openPresetHub("builtin"),
+  onPresetError(error, retry) {
+    showError(error, undefined, {
+      preserveMode: true,
+      preserveScroll: true,
+      retryEntry: retry,
+    });
+    if (retry) els.errorTitle.textContent = "旅程已创建，暂时无法打开";
+  },
   showConfirm: showConfirmModal, showToast,
   reportError: error => reportClientError(error, "journey_library_failed"),
 });
+
+async function openPresetHub(source = null) {
+  if (!appNavigation.isPresets() && !await appNavigation.showPresets()) return;
+  await presetHub.open(source);
+}
+
+async function openPresetEditor({ presetId = null, tab = "basic" } = {}) {
+  if (!appNavigation.isPresetEditor() && !await appNavigation.showPresetEditor()) return;
+  await presetEditor.open({ presetId, tab });
+}
+
+const presetHub = createPresetHub({
+  canManage: () => !playerActionContext().busy && !playerActionContext().confirmationUncertain
+    && ["idle", "pending", "needs_init", "needs_model", "error"].includes(state.mode),
+  onBusyChange() { renderControls({ updateNavigation: false }); },
+  onStartPreset: (payload) => journeyLibrary.startFromPreset(payload),
+  onOpenEditor: openPresetEditor,
+  showConfirm: showConfirmModal,
+  showToast,
+  reportError: error => reportClientError(error, "preset_hub_failed"),
+});
+
+const presetEditor = createPresetEditor({
+  canManage: () => !playerActionContext().busy && !playerActionContext().confirmationUncertain
+    && ["idle", "pending", "needs_init", "needs_model", "error"].includes(state.mode),
+  onBusyChange() { renderControls({ updateNavigation: false }); },
+  onBack: () => openPresetHub("user"),
+  onSaved: (savedId) => presetHub.invalidateUserPresets(savedId),
+  onStartPreset: (payload) => journeyLibrary.startFromPreset(payload),
+  showConfirm: showConfirmModal,
+  showToast,
+  reportError: error => reportClientError(error, "preset_editor_failed"),
+});
+presetEditor.bind();
 
 function setOperationMode(mode) {
   setStateMode(mode);
@@ -2868,13 +2930,23 @@ async function confirmDiscardUnsavedPendingEdit() {
   });
 }
 
-async function enterJourney(saveId, alreadyActive = false) {
-  if (!state.saves.some(save => save.save_id === saveId)) throw new Error("这段旅程已不在列表中，请重新读取。");
-  if (!state.modelConfig?.configured) { resumeJourney = saveId; openModelSettings(); return; }
+async function enterJourney(saveId, alreadyActive = false, options = null) {
+  const save = state.saves.find(item => item.save_id === saveId);
+  if (!save) throw new Error("这段旅程已不在列表中，请重新读取。");
+  const offline = !state.modelConfig?.configured;
+  if (offline && !save.initialized) {
+    resumeJourney = { id: saveId, options };
+    await openModelSettings();
+    return;
+  }
+  const canEnter = () => {
+    const context = playerActionContext();
+    return canChangePlayerState(offline && context.mode === "needs_model" ? { ...context, mode: "idle" } : context);
+  };
   if (saveId !== state.activeSave || !state.playerState) {
-    if (!canChangePlayerState(playerActionContext())) return;
+    if (!canEnter()) return;
     const target = pendingTarget();
-    if (!await confirmDiscardUnsavedPendingEdit() || !isCurrentPendingTarget(target) || !canChangePlayerState(playerActionContext())) return;
+    if (!await confirmDiscardUnsavedPendingEdit() || !isCurrentPendingTarget(target) || !canEnter()) return;
     playerWriteBusy = true; setOperationMode("switching");
     try {
       if (!alreadyActive && saveId !== state.activeSave) await request("/api/player/saves/switch", { method: "POST", body: JSON.stringify({ save_id: saveId }) });
@@ -2884,9 +2956,14 @@ async function enterJourney(saveId, alreadyActive = false) {
     } finally { playerWriteBusy = false; renderControls(); }
   }
   if (!state.playerState || state.activeSave !== saveId) return;
-  if (state.playerState.needs_init) { await initialization.open(); return; }
+  if (options && els.errorCard.querySelector('[data-retry="entry"]')) clearError();
+  if (state.playerState.needs_init) {
+    await initialization.open();
+    if (options?.startOpening && appNavigation.isCreation()) await initialization.startPresetOpening();
+    return;
+  }
   if (!appNavigation.isReading() && !await appNavigation.showReading()) return;
-  if (state.uncertainConfirmation?.saveId === saveId) await els.errorCard.querySelector(".error-retry-btn")?.onclick();
+  if (state.uncertainConfirmation?.saveId === saveId) await els.errorCard.querySelector('[data-retry="confirmation"]')?.onclick();
 }
 
 async function openLeftDrawer() {
@@ -4227,6 +4304,7 @@ const openJourneyLibrary = async event => {
 };
 $("journeyLibraryBrand").onclick = openJourneyLibrary;
 $("libraryNavBtn").onclick = openJourneyLibrary;
+if ($("presetsNavBtn")) $("presetsNavBtn").onclick = () => openPresetHub();
 $("currentJourneyNavBtn").onclick = () => {
   if (!appNavigation.isReading() && !appNavigation.isCreation() && !$("currentJourneyNavBtn").disabled) journeyLibrary.continueCurrent();
 };

@@ -16,6 +16,10 @@ export function createAppNavigation({ saveId, beforeLeave, onChange }) {
     library.hidden = current !== "library"; library.inert = library.hidden;
     const creation = document.getElementById("creationPage");
     creation.hidden = current !== "creation"; creation.inert = creation.hidden;
+    const presetHub = document.getElementById("presetHubPage");
+    if (presetHub) { presetHub.hidden = current !== "presets"; presetHub.inert = presetHub.hidden; }
+    const presetEditor = document.getElementById("presetEditorPage");
+    if (presetEditor) { presetEditor.hidden = current !== "presetEditor"; presetEditor.inert = presetEditor.hidden; }
     const models = current === "models" || current === "modelEditor";
     const modelPage = document.getElementById("modelPage");
     modelPage.hidden = !models; modelPage.inert = !models;
@@ -24,8 +28,14 @@ export function createAppNavigation({ saveId, beforeLeave, onChange }) {
     document.getElementById("addModelServiceBtn").hidden = current !== "models";
     document.getElementById("modelPageTitle").textContent = current === "modelEditor" ? "配置模型服务" : "模型服务";
     document.getElementById("modelBackBtn").hidden = current !== "modelEditor";
-    for (const [id, active] of [["libraryNavBtn", current === "library"], ["currentJourneyNavBtn", isReading || current === "creation"], ["libraryModelsBtn", models]]) {
+    for (const [id, active] of [
+      ["libraryNavBtn", current === "library"],
+      ["presetsNavBtn", current === "presets" || current === "presetEditor"],
+      ["currentJourneyNavBtn", isReading || current === "creation"],
+      ["libraryModelsBtn", models],
+    ]) {
       const button = document.getElementById(id);
+      if (!button) continue;
       if (active) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current");
     }
     document.body.dataset.page = current;
@@ -69,7 +79,15 @@ export function createAppNavigation({ saveId, beforeLeave, onChange }) {
         if (!restoreFocus) return;
         const focus = position?.focus || (!isReading && positions.get(current)?.focus);
         if (focus?.isConnected && !focus.disabled && !focus.closest("[hidden], [inert]")) focus.focus({ preventScroll: true });
-        else document.getElementById(isReading ? "currentJourneyNavBtn" : current === "library" ? "journeyLibraryTitle" : current === "creation" ? "creationTitle" : "modelPageTitle").focus({ preventScroll: true });
+        else {
+          const fallbackId = isReading ? "currentJourneyNavBtn"
+            : current === "library" ? "journeyLibraryTitle"
+            : current === "creation" ? "creationTitle"
+            : current === "presets" ? "presetHubTitle"
+            : current === "presetEditor" ? "presetEditorTitle"
+            : "modelPageTitle";
+          document.getElementById(fallbackId)?.focus({ preventScroll: true });
+        }
       };
       restore();
       window.requestAnimationFrame(() => restore(false));
@@ -84,6 +102,10 @@ export function createAppNavigation({ saveId, beforeLeave, onChange }) {
     isCreation: () => current === "creation",
     showCreation: () => show("creation"),
     isLibrary: () => current === "library",
+    isPresets: () => current === "presets",
+    isPresetEditor: () => current === "presetEditor",
+    showPresets: () => show("presets"),
+    showPresetEditor: () => show("presetEditor"),
     isModels: () => current === "models" || current === "modelEditor",
     isModelEditor: () => current === "modelEditor",
     show,

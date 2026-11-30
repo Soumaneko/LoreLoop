@@ -23,6 +23,7 @@
       </a>
       <nav class="library-app-nav" aria-label="应用导航">
         <button id="libraryNavBtn" type="button" aria-current="page">旅程库</button>
+        <button id="presetsNavBtn" type="button">预设库</button>
         <button id="currentJourneyNavBtn" type="button" disabled>当前旅程</button>
         <button id="libraryModelsBtn" type="button">模型服务<span id="libraryModelMark"></span></button>
       </nav>
@@ -65,6 +66,15 @@
         </section>
       </div>
       <div id="libraryNotices"></div>
+    </main>
+    <main id="presetHubPage" class="journey-library-page preset-hub-page" hidden inert>
+      <div id="presetHubContent"></div>
+      <div id="presetHubNotices"></div>
+    </main>
+    <main id="presetEditorPage" class="journey-library-page preset-editor-page" hidden inert>
+      <div id="presetEditorContent"></div>
+      <footer id="presetEditorFooter" class="page-actions preset-editor-footer"></footer>
+      <div id="presetEditorNotices"></div>
     </main>
     <main id="modelPage" class="journey-library-page model-page" hidden inert>
       <div class="model-page-heading">
@@ -270,6 +280,7 @@
   </div>
 
   <input id="importSaveInput" type="file" accept=".zip,application/zip" hidden />
+  <input id="importPresetJsonInput" type="file" accept=".json,application/json" hidden />
   <div id="journeyMenu" class="journey-command-menu" role="menu" aria-label="旅程操作" hidden></div>
   <dialog id="renameJourneyDialog" class="modal journey-rename-dialog" aria-labelledby="renameJourneyTitle">
     <form id="renameJourneyForm">

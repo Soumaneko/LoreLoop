@@ -301,3 +301,57 @@ export async function subscribe(path, onEvent) {
   });
   return readStream(response, onEvent);
 }
+
+export async function listOpeningPresets() {
+  return request("/api/player/opening-presets", { timeoutMs: 30_000 });
+}
+
+export async function listUserOpeningPresets() {
+  return request("/api/player/opening-presets/user", { timeoutMs: 30_000 });
+}
+
+export async function getUserOpeningPreset(presetId) {
+  return request(`/api/player/opening-presets/user/${encodeURIComponent(presetId)}`, { timeoutMs: 30_000 });
+}
+
+export async function createUserOpeningPreset(preset) {
+  return request("/api/player/opening-presets/user", {
+    method: "POST",
+    body: JSON.stringify(preset),
+  });
+}
+
+export async function updateUserOpeningPreset(presetId, preset) {
+  return request(`/api/player/opening-presets/user/${encodeURIComponent(presetId)}`, {
+    method: "POST",
+    body: JSON.stringify(preset),
+  });
+}
+
+export async function deleteUserOpeningPreset(presetId) {
+  return request(`/api/player/opening-presets/user/${encodeURIComponent(presetId)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function validateUserOpeningPresetImport(payload) {
+  return request("/api/player/opening-presets/user/import", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function downloadUserOpeningPreset(presetId) {
+  const response = await fetch(
+    `/api/player/opening-presets/user/${encodeURIComponent(presetId)}/export`,
+    { headers: desktopHeaders() },
+  );
+  if (!response.ok) throw await responseError(response);
+  const disposition = response.headers.get("Content-Disposition") || "";
+  const plainName = disposition.match(/filename="?([^";]+)"?/i)?.[1];
+  const filename = (plainName || `opening-preset-${presetId}.json`).split(/[\\/]/).pop() || "opening-preset.json";
+  return {
+    blob: await response.blob(),
+    filename,
+  };
+}

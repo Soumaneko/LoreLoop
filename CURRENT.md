@@ -248,6 +248,40 @@ read-only ZIPs live under `app/opening_presets` and are collected by the desktop
 bundle. The archives are maintained against the current save format and checked
 through real imports.
 
+User opening presets live as editable, versioned JSON in the application's
+`config/opening_presets/` directory. Authoring keys address Settings, their
+facts, NPCs, and Events within a preset. Every new save resolves those keys to
+its own campaign IDs. Import validates one JSON file containing one complete
+preset without writing it. Explicit save publishes it atomically. The preset list
+returns the title, description, ID and opening mode. A deliberate editor or
+export request retrieves the full authoring document.
+
+The authenticated `/api/player/opening-presets/user` route lists and creates
+presets. `GET`, `POST` and `DELETE` on its `/<uuid>` path read, update or
+delete. `GET /<uuid>/export` returns the plain importable JSON document.
+`POST /import` takes the complete versioned preset document as its JSON body
+and returns the validated `preset`.
+`POST /api/player/saves/create` accepts `user_preset_id` and returns the new
+`save_id` through the normal save response. The first save enters the empty
+session. For subsequent saves, the caller switches to the returned ID.
+
+Both user opening modes require a protagonist introduction, a starting location,
+and an authored campaign setup. Active and prepared NPCs require the same core
+profile fields and a description for each supplied ability. Opening Event assets
+are hidden or prepared. Only selected hidden Event hooks reach the opening writer.
+`authored` installs the exact submitted prose and a confirmed Turn 0 baseline
+in a staged save, using the same writer as the bundled preset compiler. It
+uses the author's prepared setup and scene state without a model call and derives
+the opening summary from the submitted prose.
+`auto` installs a frozen initialization draft, then starts through the ordinary
+opening operation after the save is entered. The client can submit an empty
+body to that operation for a preset save. The draft starts at `campaign_setup`
+and the preset supplies the foundation and Settings. Only the opening prose
+uses a model during initialization. The draft and initialization record keep
+the preset bound to the save. Automatic opening and
+rewrite share the opening projection of visible author assets. Authored
+Settings, NPCs and Events are installed in the Turn 0 confirmation transaction.
+
 ## 4. Generation Pipeline
 
 The normal turn graph is:
@@ -1529,6 +1563,18 @@ progress through the normal three-stage lifecycle:
 hidden -> engaged -> resolved
 ```
 
+User presets may also install dormant Event templates in `prepared_events`.
+They have relative duration and optional activation guidance. From Turn 1,
+when the active slot is free, a viable template pool offers the confirmation
+Director only `activate_prepared_event` for adding an Event. The Director may
+skip it. Once there are no viable templates, `create_event` is available again.
+Activation creates a `hidden` Event with a deadline relative to the confirmed
+world clock and marks its template used in the same transaction. Dormant
+templates have no running deadlines and consume no Setting facts. Their table
+shares campaign snapshots, so Undo makes a template available again and Redo
+restores its original Event and deadline. Existing archives and snapshots with
+neither the table nor its schema entry open with an empty pool.
+
 Confirmation handles Event changes in this order:
 
 ```text
@@ -1603,7 +1649,9 @@ actors) become `introduced` and receive an NPCProfile; used spontaneous cards ar
 backfilled at the same stage. Existing profiles are preserved, unmatched names
 and unused materials do not create profiles. Draft promotion retains the selected
 initial disclosure level (event actors use `face_to_face`). These writes share the
-confirmation transaction and rollback cache policy. A receipt is usable only when
+confirmation transaction and rollback cache policy. An authored prepared NPC
+needs an `appeared` receipt and retains authored aliases on promotion.
+A receipt is usable only when
 its source text hash matches the accepted text; edited prose and legacy results
 without a source hash skip this automatic creation step and still confirm normally.
 The staged NPC is not pre-added to CurrentState participants: whether the

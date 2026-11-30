@@ -477,31 +477,33 @@ export function createInitialization({
     }
   }
 
-  async function initialize() {
+  async function initialize({ fromPreset = false } = {}) {
     if (currentOperation) return;
-    if (!initConfigSnapshot) {
+    if (!fromPreset && !initConfigSnapshot) {
       els.initError.textContent = "请先生成并确认公开世界惯例";
       els.initError.hidden = false;
       return;
     }
-    let campaignSetup;
-    try {
-      campaignSetup = campaignSetupCommitted
-        ? state.playerState.initialization.campaign_setup
-        : readCampaignSetup();
-      validateCampaignSetupForSubmit(campaignSetup);
-    } catch (error) {
-      els.initError.textContent = error.message;
-      els.initError.hidden = false;
-      return;
+    let payload = {};
+    if (!fromPreset) {
+      try {
+        const campaignSetup = campaignSetupCommitted
+          ? state.playerState.initialization.campaign_setup
+          : readCampaignSetup();
+        validateCampaignSetupForSubmit(campaignSetup);
+        payload = { config: initConfigSnapshot, campaign_setup: campaignSetup };
+      } catch (error) {
+        els.initError.textContent = error.message;
+        els.initError.hidden = false;
+        return;
+      }
     }
-    const payload = { config: initConfigSnapshot, campaign_setup: campaignSetup };
-    if (!state.modelConfig?.configured) { await requestModels(initialize); return; }
+    if (!state.modelConfig?.configured) { await requestModels(() => initialize({ fromPreset })); return; }
     let completed = false;
     let submitted = false;
     startOperation("opening");
     try {
-      if (!campaignSetupCommitted) await persistInitializationDraft();
+      if (!fromPreset && !campaignSetupCommitted) await persistInitializationDraft();
       submitted = true;
       const operationId = await stream("/api/player/init", {
         ...payload,
@@ -648,6 +650,7 @@ export function createInitialization({
   }
 
   return { bind, loadDraft: loadInitializationDraft, open, canLeave: saveBeforeLeave,
+    startPresetOpening: () => initialize({ fromPreset: true }),
     isBusy: () => Boolean(currentOperation),
     status: () => currentOperation === "recovery" ? els.initStageHint.textContent
       : !els.initError.hidden ? els.initError.textContent : "",

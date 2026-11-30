@@ -1,13 +1,14 @@
 import { request, downloadSave, importSaveArchive } from "./api.js";
 
 export function createJourneyLibrary({ state, canManage, canContinue, onBusyChange, onEnter, onSync,
-  onModels, showConfirm, showToast, reportError }) {
+  onModels, onPresets, onPresetError, showConfirm, showToast, reportError }) {
   const $ = id => document.getElementById(id);
   const content = $("journeyLibraryContent");
   const menu = $("journeyMenu");
   const dialog = $("renameJourneyDialog");
   let activeId = null, loaded = false, busy = false, error = "", task = null;
   let menuSave = null, renameSave = null, entryRetry = null, listRetry = false;
+  let entryPreset = null;
   let openingPresets = null, presetsPromise = null, presetsError = "", welcomeAnimated = false;
   let initialSplashDone = false;
   let splashPlayed = false;
@@ -135,6 +136,11 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
     }
     closeMenu(); content.replaceChildren();
     const actions = node("div", "journey-heading-actions");
+    if (!isEmpty && onPresets) {
+      const fromPreset = button("从预设开始", "journey-secondary", () => onPresets());
+      fromPreset.id = "fromPresetsBtn";
+      actions.append(fromPreset);
+    }
     for (const [label, action] of [[isEmpty ? "自行创建世界" : "新建旅程", () => openTask("new")], ["导入存档", () => $("importSaveInput").click()]]) {
       const el = button(label, label === "导入存档" ? "journey-quiet" : "journey-secondary", action);
       el.dataset.libraryWrite = ""; el.id = label === "导入存档" ? "importSaveBtn" : "newJourneyBtn"; actions.append(el);
@@ -222,7 +228,7 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
       const current = state.saves.find(save => save.save_id === activeId);
       const uncertain = state.uncertainConfirmation?.saveId === state.activeSave;
       enter.disabled = busy || !canContinue();
-      enter.textContent = !state.modelConfig?.configured ? "配置后继续" : uncertain ? "核实保存结果"
+      enter.textContent = !state.modelConfig?.configured && !current?.initialized ? "配置后继续" : uncertain ? "核实保存结果"
         : ["generating", "confirming"].includes(state.mode) ? "查看进度" : current?.initialized ? "继续旅程" : "继续创建";
       status.textContent = uncertain ? "这一回合是否已保存还未确定，请先核实。" : state.mode === "generating" ? "故事正在生成中，你可以查看当前进度。"
         : state.mode === "confirming" ? "正在保存这一回合，请稍候。" : !current?.initialized ? "创建尚未完成，可以从上次的位置继续。" : "";
@@ -378,6 +384,7 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
   }
   async function enterJourney(save) {
     if (busy) return;
+    if (entryRetry === save.save_id && entryPreset) return retryEntry();
     try {
       await onEnter(save.save_id, activeId === save.save_id);
       if (!task && entryRetry === save.save_id) { entryRetry = null; error = ""; render(); }
@@ -387,32 +394,36 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
   async function retryEntry() {
     if (!entryRetry || busy) return;
     const id = entryRetry;
+    const preset = entryPreset;
     setBusy(true);
     try {
-      await onSync(); task = null; entryRetry = null; error = ""; render(); setBusy(false);
-      await onEnter(id, activeId === id);
+      await onSync(); task = null; entryRetry = null; entryPreset = null; error = ""; render(); setBusy(false);
+      await onEnter(id, activeId === id, preset);
     } catch (cause) {
       entryRetry = id;
+      entryPreset = preset;
       errorMessage(cause, "旅程已保存，但暂时无法打开。请重试。\n");
+      if (preset) onPresetError?.(cause, retryEntry);
       if (!task) render();
     }
     finally { setBusy(false); }
   }
-  async function mutate(write, message, enter = false) {
+  async function mutate(write, message, enter = false, preset = null) {
     if (busy || !canManage()) return;
     setBusy(true); closeMenu(); let committed = false;
     try {
       const payload = await write(); committed = true; update(payload);
-      if (enter) entryRetry = payload.save.save_id;
+      if (enter) { entryRetry = payload.save.save_id; entryPreset = preset; }
       if (payload.active !== state.activeSave) await onSync(payload);
       if (enter) {
-        const id = entryRetry; task = null; entryRetry = null; error = ""; render(); setBusy(false);
-        try { await onEnter(id, payload.active === id); }
-        catch (cause) { entryRetry = id; throw cause; }
+        const id = entryRetry; task = null; entryRetry = null; entryPreset = null; error = ""; render(); setBusy(false);
+        try { await onEnter(id, payload.active === id, preset); }
+        catch (cause) { entryRetry = id; entryPreset = preset; throw cause; }
       } else { error = ""; render(); }
       showToast(message);
     } catch (cause) {
       errorMessage(cause, committed ? `${message}，但暂时无法打开。请重试。\n` : "");
+      if (preset) onPresetError?.(cause, committed && entryRetry ? retryEntry : null);
       if (committed) {
         if (task) { const retry = button("重新读取", "journey-secondary", retryEntry); retry.id = "retryJourneyEntryBtn"; content.append(retry); }
         else { if (!entryRetry) listRetry = true; render(); }
@@ -461,6 +472,12 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
     document.addEventListener("keydown", event => { if (event.key === "Escape" && !menu.hidden) { event.preventDefault(); const id = menuSave?.save_id; closeMenu(); document.querySelector(`[data-journey-menu="${id}"]`)?.focus(); } });
   }
   return { bind, update, refresh, render, refreshControls, canLeave, home, closeMenu, clearWelcomeAnimation,
+    startFromPreset(payload) {
+      const key = payload.user_preset_id || payload.preset_id;
+      if (entryRetry && entryPreset?.key === key) return retryEntry();
+      return mutate(() => post("create", { name: "", ...payload }), "旅程已创建", true,
+        { key, startOpening: Boolean(payload.user_preset_id) });
+    },
     continueCurrent: () => {
       const current = state.saves.find(save => save.save_id === activeId);
       if (current) return enterJourney(current);
