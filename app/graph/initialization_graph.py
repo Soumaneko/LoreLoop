@@ -35,7 +35,8 @@ def build_initialization_graph():
 
 
 def initialization_stream(payload: dict[str, Any]):
-    with get_campaign_runtime().confirmation_lock:
+    runtime = get_campaign_runtime()
+    with runtime.confirmation_lock:
         state = prepare_initialization_state(payload)
         yield {
             "step": "initialization_started",

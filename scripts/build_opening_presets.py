@@ -137,8 +137,8 @@ def build_preset(content, manager, destination):
     from app.domain.action_preview.schemas import ActionPreviewResult
     from app.domain.continuity import ContinuityProjection, ContinuityService
     from app.domain.current_state import CurrentState
-    from app.domain.scene_summary.schemas import SceneSummary
     from app.graph.initialization_graph import initialization_stream
+    from app.runtime.authored_opening import commit_authored_opening
     from app.runtime.session import get_campaign_runtime
 
     save = manager.create(content["public"]["name"])
@@ -159,23 +159,10 @@ def build_preset(content, manager, destination):
         )
     state = CurrentState.model_validate(opening_state)
     scene = pending.scene_result
-    scene_id = state.scene.scene_id
-    summary = SceneSummary(
-        content=content["opening_summary"], level=1,
-        scene_ids=[scene_id], turn_start=0, turn_end=0,
-    )
     preview_data = content.get("opening_action_preview")
     preview = ActionPreviewResult.model_validate(preview_data) if preview_data is not None else None
-    with runtime.uow(write=True) as uow, uow.transaction() as connection:
-        uow.current_state.save(state)
-        uow.short_term.add_turn(
-            scene_id=scene_id, turn_index=0, user_input="", scene_text=scene.scene_text,
-            closing_prompt=scene.closing_prompt, action_preview=preview,
-        )
-        uow.confirmed_history.upsert_turn(
-            scene_id=scene_id, turn_index=0, user_input="", scene_text=scene.scene_text,
-        )
-        uow.scene_summary.save_one(summary)
+
+    def install_assets(uow):
         paragraphs = {
             document.paragraph_index: document
             for document in uow.confirmed_history.documents_for_turn(0)
@@ -193,13 +180,11 @@ def build_preset(content, manager, destination):
             evidence_documents={doc.document_id: doc for doc in paragraphs.values()},
         )
         save_authored_assets(uow, content, state, scene.scene_text)
-        # Record the authored confirmation without capturing a player Undo snapshot.
-        runtime.history.record_confirmation(
-            connection, pending.turn_id, scene_text=scene.scene_text,
-            initialization_fingerprint=record.fingerprint,
-            state_after=state.model_dump(mode="json"),
-        )
-    runtime.initialization.save(record.model_copy(update={"phase": "completed"}))
+    commit_authored_opening(
+        runtime.paths, record, state, scene, turn_id=pending.turn_id,
+        summary=content["opening_summary"], action_preview=preview,
+        install_assets=install_assets,
+    )
     runtime.complete_confirmation(pending)
     runtime.pending_openings.remove(pending.turn_id)
     assert runtime.initialization.load().phase == "completed"

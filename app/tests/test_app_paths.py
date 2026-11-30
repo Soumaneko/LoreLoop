@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import stat
 from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
@@ -77,6 +79,7 @@ def test_application_paths_separate_resources_and_user_data(tmp_path):
 
     assert paths.saves_dir == tmp_path / "saves"
     assert paths.config_dir == tmp_path / "config"
+    assert paths.opening_presets_dir == tmp_path / "config" / "opening_presets"
     assert paths.logs_dir == tmp_path / "logs"
     assert paths.debug_prompts_dir == tmp_path / "debug_prompts"
     assert paths.webview_dir == tmp_path / "webview"
@@ -94,8 +97,27 @@ def test_ensure_user_directories_creates_only_user_layout(tmp_path):
 
     for name in ("saves", "config", "logs", "webview"):
         assert (tmp_path / name).is_dir()
+    assert (tmp_path / "config" / "opening_presets").is_dir()
     assert not (tmp_path / "prompts").exists()
     assert not (tmp_path / "player_static").exists()
+
+
+def test_user_opening_presets_directory_is_private_and_not_a_resource(tmp_path):
+    paths = resolve_application_paths({DATA_DIR_ENV: str(tmp_path)})
+
+    ensure_user_directories(paths)
+
+    if os.name == "nt":
+        pytest.skip("POSIX directory permissions")
+    if stat.S_IMODE(paths.opening_presets_dir.stat().st_mode) != 0o700:
+        raise AssertionError("user opening presets directory must be private")
+    assert paths.opening_presets_dir.is_relative_to(paths.data_root)
+    validate_resource_paths(paths)
+    missing = replace(
+        paths,
+        opening_presets_dir=tmp_path / "missing-user-presets",
+    )
+    validate_resource_paths(missing)
 
 
 def test_desktop_resource_validation_does_not_require_debug_assets(tmp_path):

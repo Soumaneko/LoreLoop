@@ -17,6 +17,7 @@ from app.domain.core_memory import (
     build_core_memory,
 )
 from app.domain.opening_foundation import OpeningFoundation
+from app.domain.opening_preset.schemas import OpeningPreset
 
 from .serialization import model_data
 
@@ -41,6 +42,7 @@ class InitializationRecord(BaseModel):
     core_memory: CoreMemory
     foundation: OpeningFoundation | None = None
     foundation_token_usage: dict | None = None
+    opening_preset: OpeningPreset | None = None
 
 
 class InitializationStore:
@@ -55,6 +57,10 @@ class InitializationStore:
             except FileNotFoundError:
                 return None
             record = InitializationRecord.model_validate(payload)
+            if record.opening_preset is not None and record.fingerprint != initialization_fingerprint(
+                record.config, record.campaign_setup, record.opening_preset,
+            ):
+                raise RuntimeError("The frozen opening preset does not match its initialization fingerprint")
             campaign = self.path.parent / "campaign.db"
             if record.phase == "opening_pending" and campaign.is_file():
                 with closing(sqlite3.connect(campaign.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
@@ -88,12 +94,13 @@ class InitializationStore:
 def initialization_fingerprint(
     config: InitConfig,
     proposal: CampaignSetupProposal,
+    opening_preset: OpeningPreset | None = None,
 ) -> str:
+    payload = {"config": model_data(config), "campaign_setup": model_data(proposal)}
+    if opening_preset is not None:
+        payload["opening_preset"] = model_data(opening_preset)
     canonical = json.dumps(
-        {
-            "config": model_data(config),
-            "campaign_setup": model_data(proposal),
-        },
+        payload,
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),
@@ -104,12 +111,14 @@ def initialization_fingerprint(
 def commit_campaign_setup(
     config: InitConfig,
     proposal: CampaignSetupProposal,
+    *,
+    opening_preset: OpeningPreset | None = None,
 ) -> InitializationRecord:
     from .session import get_campaign_runtime
 
     runtime = get_campaign_runtime()
     store = runtime.initialization
-    fingerprint = initialization_fingerprint(config, proposal)
+    fingerprint = initialization_fingerprint(config, proposal, opening_preset)
     core_memory = build_core_memory(config, proposal)
     existing = store.load()
 
@@ -148,6 +157,7 @@ def commit_campaign_setup(
         config=config,
         campaign_setup=proposal,
         core_memory=core_memory,
+        opening_preset=opening_preset,
     )
     store.save(record)
     with runtime.uow() as uow:

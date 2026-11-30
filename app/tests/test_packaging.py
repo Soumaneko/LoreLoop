@@ -207,6 +207,7 @@ def test_frozen_bundle_collects_all_opening_preset_resources():
 
     spec = (ROOT / "packaging" / "loreloop.spec").read_text(encoding="utf-8")
     assert 'collect_data_tree(opening_presets_root, "app/opening_presets")' in spec
+    assert "opening_presets_dir" not in spec and '"config/opening_presets"' not in spec
     build_script = (ROOT / "scripts" / "build_windows.ps1").read_text(encoding="utf-8")
     assert r"_internal\app\opening_presets\$PresetFile" in build_script
     catalog = json.loads((PRESETS_DIR / "catalog.json").read_text(encoding="utf-8"))

@@ -15,6 +15,7 @@ from app.domain.core_memory import (
     build_identity_core_memory,
 )
 from app.runtime.initialization import commit_campaign_setup
+from app.runtime.initialization_draft import load_frozen_opening_preset
 from app.runtime.serialization import model_data
 from app.runtime.session import PendingOpening, get_campaign_runtime
 from app.runtime.settings import experience_mode
@@ -50,13 +51,14 @@ def generate_campaign_setup_stream(payload: dict[str, Any]):
     with runtime.confirmation_lock:
         if runtime.initialization.load() is not None:
             raise RuntimeError("Campaign setup is already committed")
-        config = InitConfig.model_validate(payload)
+        preset = load_frozen_opening_preset(runtime.paths.initialization_draft_json)
+        config = preset.config if preset is not None else InitConfig.model_validate(payload)
         trace_id = str(uuid.uuid4())
         yield {
             "step": "campaign_setup_started",
             "data": {"trace_id": trace_id},
         }
-        proposal = CampaignSetupAgent(
+        proposal = preset.campaign_setup if preset is not None else CampaignSetupAgent(
             runtime.services.gateway(session_type="init")
         ).generate(
             config=config,
@@ -150,10 +152,14 @@ def _player_input_error_message(exc: ValidationError) -> str:
 
 def prepare_initialization_state(payload: dict[str, Any]) -> InitializationState:
     runtime = get_campaign_runtime()
-    config_payload = payload.get("config")
+    existing = runtime.initialization.load()
+    preset = (existing.opening_preset if existing is not None
+              else load_frozen_opening_preset(runtime.paths.initialization_draft_json))
+    config_payload = model_data(preset.config) if preset else payload.get("config")
     if not isinstance(config_payload, dict):
         raise ClientValidationError("初始化配置缺失，请重新填写后再提交。")
-    proposal_payload = payload.get("campaign_setup")
+    proposal_payload = (model_data(preset.campaign_setup) if preset is not None
+                        else payload.get("campaign_setup"))
     if not isinstance(proposal_payload, dict):
         raise ClientValidationError("公开世界惯例缺失，请先生成后再提交。")
 
@@ -165,7 +171,7 @@ def prepare_initialization_state(payload: dict[str, Any]) -> InitializationState
         proposal = CampaignSetupProposal.model_validate(proposal_payload)
     except ValidationError as exc:
         raise ClientValidationError(_player_input_error_message(exc)) from exc
-    record = commit_campaign_setup(config, proposal)
+    record = commit_campaign_setup(config, proposal, opening_preset=preset)
     if record.phase == "completed":
         raise RuntimeError("Initialization is already complete")
     if runtime.pending_openings.values():

@@ -6,8 +6,12 @@ from app.core.llm.token_usage import (
     bind_token_usage_trace,
     get_trace_token_usage,
 )
-from app.domain.core_memory import build_initial_current_state
 from app.domain.opening_foundation import OpeningFoundationAgent
+from app.domain.opening_preset.materialize import (
+    build_preset_foundation,
+    build_opening_state,
+    project_opening_context,
+)
 from app.domain.opening_setting import OpeningSettingAgent
 from app.domain.scene_writer.opening import OpeningSceneAgent
 from app.domain.world_setting import WorldSettingCreator
@@ -32,12 +36,14 @@ def opening_foundation_node(
     foundation = record.foundation
     reused = foundation is not None
     if foundation is None:
-        foundation = OpeningFoundationAgent(
-            initialization_gateway(state)
-        ).generate(
-            core_memory=state["core_memory"],
-            trace_id=state["foundation_trace_id"],
-        )
+        preset = record.opening_preset
+        if preset is not None:
+            foundation = build_preset_foundation(preset)
+        else:
+            foundation = OpeningFoundationAgent(initialization_gateway(state)).generate(
+                core_memory=state["core_memory"],
+                trace_id=state["foundation_trace_id"],
+            )
         record = record.model_copy(update={
             "phase": "foundation_ready",
             "foundation": foundation,
@@ -47,13 +53,11 @@ def opening_foundation_node(
         })
         runtime.initialization.save(record)
 
-    current_state = build_initial_current_state(
+    current_state = build_opening_state(
         state["config"],
-        location=foundation.starting_location.name,
-        currency_unit=state["campaign_setup"].currency_unit,
-        inventory=foundation.initial_resources.inventory,
-        money=foundation.initial_resources.money,
-        fixed_assets=foundation.initial_resources.fixed_assets,
+        state["campaign_setup"],
+        foundation,
+        record.opening_preset,
     )
     with state["runtime_services"].stores.current_state as state_store:
         state_store.save(current_state)
@@ -73,6 +77,7 @@ def opening_scene_node(state: InitializationState) -> InitializationState:
         current_state=state["current_state"],
         core_memory=state["core_memory"],
         opening_foundation=state["opening_foundation"],
+        opening_context=project_opening_context(state["initialization_record"].opening_preset),
         trace_id=state["opening_trace_id"],
     )
     return {
@@ -85,7 +90,12 @@ def opening_scene_node(state: InitializationState) -> InitializationState:
 
 
 def opening_setting_node(state: InitializationState) -> InitializationState:
-    runtime = get_campaign_runtime()
+    preset = state["initialization_record"].opening_preset
+    if preset is not None:
+        return {"events": [{
+            "step": "opening_settings_done",
+            "data": {"reused": True, "count": len(preset.settings)},
+        }]}
     with state["runtime_services"].stores.world_setting as store:
         existing = store.list_all()
     if existing:

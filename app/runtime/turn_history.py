@@ -213,12 +213,32 @@ class CampaignHistory:
         state_after: dict | None = None,
     ) -> None:
         """Write the selected version alongside its domain writes, without committing."""
-        if not connection.in_transaction:
-            raise RuntimeError("Confirmation must be recorded inside its campaign transaction")
         with self._connect() as conn:
             row = conn.execute("SELECT * FROM turn_transactions WHERE turn_id=?", (turn_id,)).fetchone()
         if row is None:
             raise RuntimeError(f"Pending turn not found: {turn_id}")
+        self._insert_confirmation(
+            connection, turn_id, row["kind"], row["group_id"], row["turn_index"],
+            scene_text, initialization_fingerprint,
+            state_changes, state_warnings, state_before, state_after,
+        )
+
+    def record_authored_opening(
+        self, connection: sqlite3.Connection, turn_id: str, *, scene_text: str,
+        initialization_fingerprint: str, state_after: dict,
+    ) -> None:
+        self._insert_confirmation(
+            connection, turn_id, "opening", turn_id, 0,
+            scene_text, initialization_fingerprint, None, None, None, state_after,
+        )
+
+    def _insert_confirmation(
+        self, connection, turn_id, kind, group_id, turn_index,
+        scene_text, initialization_fingerprint, state_changes, state_warnings,
+        state_before, state_after,
+    ) -> None:
+        if not connection.in_transaction:
+            raise RuntimeError("Confirmation must be recorded inside its campaign transaction")
         connection.execute(
             """
             INSERT INTO turn_confirmations (
@@ -226,7 +246,7 @@ class CampaignHistory:
                 state_changes_json, state_warnings_json, state_before_json, state_after_json, created_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (turn_id, row["kind"], row["group_id"], row["turn_index"], scene_text,
+            (turn_id, kind, group_id, turn_index, scene_text,
              initialization_fingerprint,
              *[json.dumps(value, ensure_ascii=False) if value is not None else None
                for value in (state_changes, state_warnings, state_before, state_after)], _now()),
@@ -236,7 +256,7 @@ class CampaignHistory:
             """UPDATE turn_confirmations SET state_changes_json=NULL,
                 state_warnings_json=NULL, state_before_json=NULL, state_after_json=NULL
                 WHERE turn_index <= ?""",
-            (row["turn_index"] - self.max_undo,),
+            (turn_index - self.max_undo,),
         )
 
     def record_runtime_notice(self, operation_id: str, operation_type: str, code: str, message: str) -> dict[str, str]:

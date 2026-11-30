@@ -160,6 +160,13 @@ class DebugHandler(TokenAuthedPlayerHandler):
             return
         super().do_POST()
 
+    def do_DELETE(self) -> None:
+        path = urlparse(self.path).path
+        if path.startswith("/api/") and not self._authorized():
+            self._forbidden()
+            return
+        super().do_DELETE()
+
     def log_message(self, format: str, *args: Any) -> None:
         print(f"[debug-server] {self.address_string()} - {format % args}")
 

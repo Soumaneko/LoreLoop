@@ -4,6 +4,7 @@ import uuid
 
 from app.core.cancellation import commit_if_not_cancelled
 from app.core.llm.token_usage import get_trace_token_usage
+from app.domain.opening_preset.materialize import project_opening_context
 from app.domain.scene_writer.opening import OpeningSceneAgent
 from app.runtime.serialization import model_data
 from app.runtime.session import PendingOpening, get_campaign_runtime
@@ -45,6 +46,7 @@ def rewrite_opening_stream(turn_id: str):
             current_state=source.current_state,
             core_memory=core_memory,
             opening_foundation=initialization.foundation,
+            opening_context=project_opening_context(initialization.opening_preset),
             trace_id=trace_id,
         )
 

@@ -22,6 +22,7 @@ class ApplicationPaths:
     data_root: Path
     saves_dir: Path
     config_dir: Path
+    opening_presets_dir: Path
     logs_dir: Path
     debug_prompts_dir: Path
     webview_dir: Path
@@ -59,6 +60,7 @@ def resolve_application_paths(
         data_root=data_root,
         saves_dir=data_root / "saves",
         config_dir=data_root / "config",
+        opening_presets_dir=data_root / "config" / "opening_presets",
         logs_dir=data_root / "logs",
         debug_prompts_dir=data_root / "debug_prompts",
         webview_dir=data_root / "webview",
@@ -72,10 +74,13 @@ def ensure_user_directories(paths: ApplicationPaths) -> None:
     for directory in (
         paths.saves_dir,
         paths.config_dir,
+        paths.opening_presets_dir,
         paths.logs_dir,
         paths.webview_dir,
     ):
-        directory.mkdir(parents=True, exist_ok=True)
+        if directory == paths.opening_presets_dir and (directory.is_symlink() or directory.parent.is_symlink()):
+            continue
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         try:
             directory.chmod(0o700)
         except OSError:

@@ -1,3 +1,4 @@
+import json
 from typing import cast
 
 from app.core.llm import LLMGateway
@@ -19,6 +20,7 @@ class OpeningSceneAgent:
         current_state: CurrentState,
         core_memory: CoreMemory,
         opening_foundation: OpeningFoundation,
+        opening_context: dict | None = None,
         trace_id: str | None = None,
     ) -> SceneWriterResult:
         schema = schema_json(SceneWriterResult)
@@ -32,6 +34,7 @@ class OpeningSceneAgent:
                     "opening_foundation_json": opening_foundation.model_dump_json(
                         indent=2
                     ),
+                    "authored_opening_context_json": json.dumps(opening_context or {}, ensure_ascii=False),
                     "output_schema_json": schema,
                 },
                 output_schema=SceneWriterResult,

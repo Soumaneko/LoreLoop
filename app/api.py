@@ -48,6 +48,15 @@ from app.runtime.model_config import (
 )
 from app.runtime.models_dev_catalog import catalog_response as model_presets
 from app.runtime.opening_presets import list_opening_presets
+from app.runtime.user_opening_presets import (
+    create_user_opening_preset,
+    delete_user_opening_preset,
+    export_user_opening_preset,
+    get_user_opening_preset,
+    list_user_opening_presets,
+    update_user_opening_preset,
+    validate_user_opening_preset_import,
+)
 from app.runtime.initialization_draft import (
     load_initialization_draft,
     save_initialization_draft,
@@ -421,11 +430,15 @@ __all__ = [
     "cancel_operation",
     "create_save",
     "copy_save",
+    "create_user_opening_preset",
     "delete_save",
+    "delete_user_opening_preset",
     "export_save_archive",
+    "export_user_opening_preset",
     "discard_pending_turn",
     "get_operation",
     "get_maintenance_job",
+    "get_user_opening_preset",
     "import_save_archive",
     "load_debug_state",
     "load_player_history",
@@ -433,6 +446,7 @@ __all__ = [
     "load_player_state",
     "load_initialization_draft",
     "load_reader_preferences",
+    "list_user_opening_presets",
     "activate_model_config",
     "delete_model_config",
     "list_model_configs",
@@ -469,4 +483,6 @@ __all__ = [
     "test_model_connection",
     "undo_last_turn",
     "update_player_record",
+    "update_user_opening_preset",
+    "validate_user_opening_preset_import",
 ]

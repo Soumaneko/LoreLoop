@@ -188,10 +188,21 @@ def stream_confirmation_pipeline(
     """
     runtime = get_campaign_runtime()
     uow = runtime.uow(write=write_db)
+    opening_assets = None
+    if write_db and pipeline_input.complete_initialization:
+        initialization = runtime.initialization.load()
+        if initialization and initialization.opening_preset is not None:
+            from app.domain.opening_preset.materialize import OpeningAssets
+
+            opening_assets = OpeningAssets.resolve(initialization.opening_preset, save_id=runtime.campaign_id)
     event_count = 0
     commit_result = None
     with uow:
         with uow.transaction(immediate=write_db):
+            if opening_assets is not None:
+                opening_assets.install_settings_and_npcs(
+                    uow, scene_id=pipeline_input.state_before.scene.scene_id,
+                )
             state: ConfirmationState = prepare_confirmation_state(
                 pipeline_input,
                 write_db=write_db,
@@ -219,6 +230,9 @@ def stream_confirmation_pipeline(
                 event_count += 1
                 yield event
 
+            if opening_assets is not None:
+                opening_assets.record_npc_mentions(uow, state["effective_scene_text"])
+                opening_assets.install_events(uow, clock=state["updated_state"].world_clock)
             director_graph = build_confirmation_director_graph()
             for event in stream_confirmation_graph(director_graph, state):
                 event_count += 1

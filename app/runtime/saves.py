@@ -28,6 +28,7 @@ from .save_archive import (
     create_consistent_snapshot,
     export_save as write_save_archive,
     extract_archive,
+    validate_save_directory,
 )
 from .save_manifest import (
     SaveManifestRepository,
@@ -108,7 +109,12 @@ class SaveManager:
         *,
         activate: bool = True,
         preset_id: str | None = None,
+        user_preset_id: str | None = None,
     ) -> SaveInfo:
+        if user_preset_id is not None:
+            if preset_id is not None:
+                raise ClientValidationError("请只选择一种开局预设。")
+            return self._create_from_user_preset(user_preset_id, name)
         if preset_id is not None:
             from .opening_presets import opening_preset
 
@@ -129,6 +135,36 @@ class SaveManager:
                 if self.active_id != save_id:
                     shutil.rmtree(path, ignore_errors=True)
                 raise
+
+    def _create_from_user_preset(self, preset_id: str, name: str) -> SaveInfo:
+        from .authored_opening import build_user_authored_opening
+        from .initialization_draft import write_opening_preset_draft
+        from .user_opening_presets import load_user_opening_preset
+
+        preset = load_user_opening_preset(preset_id)
+        with self._save_task():
+            clean_name = self._available_name(name) if name.strip() else self._unique_name(preset.name)
+            save_id = str(uuid4())
+            destination = self._save_path(save_id)
+            staging = Path(tempfile.mkdtemp(prefix=".import-", dir=self.root))
+            try:
+                paths = self._initialize_directory(staging, clean_name, save_id)
+                if preset.opening.mode == "authored":
+                    build_user_authored_opening(paths, save_id, preset)
+                else:
+                    write_opening_preset_draft(paths.initialization_draft_json, preset)
+                validate_save_directory(staging)
+                os.replace(staging, destination)
+            except BaseException:
+                shutil.rmtree(staging, ignore_errors=True)
+                raise
+            if self.active_id is None:
+                try:
+                    self._activate(save_id, CampaignPaths.from_data_dir(destination))
+                except BaseException:
+                    shutil.rmtree(destination, ignore_errors=True)
+                    raise
+            return self._describe(destination)
 
     def switch(self, save_id: str) -> SaveInfo:
         with self._save_task():
@@ -234,14 +270,7 @@ class SaveManager:
 
     def import_from(self, archive: str | Path, name: str, *, unique_name: bool = False) -> SaveInfo:
         with self._save_task():
-            if unique_name:
-                base_name = validate_save_name(name)
-                names = {item.name.casefold() for item in self.list()}
-                suffix = 2
-                while name.casefold() in names:
-                    name = f"{base_name} {suffix}"
-                    suffix += 1
-            clean_name = self._available_name(name)
+            clean_name = self._unique_name(name) if unique_name else self._available_name(name)
             save_id = str(uuid4())
             destination = self._save_path(save_id)
             staging = Path(tempfile.mkdtemp(prefix=".import-", dir=self.root))
@@ -305,18 +334,30 @@ class SaveManager:
         save_id = str(uuid4())
         path = self._save_path(save_id)
         path.mkdir(parents=False, exist_ok=False)
-        paths = CampaignPaths.from_data_dir(path)
         try:
-            SaveManifestRepository(path).create(display_name, save_id=save_id)
-            # New saves start with both databases even when they are not
-            # activated immediately (SPEC: new saves start as an empty
-            # campaign.db and a fresh control.db).
-            ensure_campaign_database(paths)
-            ensure_control_database(paths)
+            self._initialize_directory(path, display_name, save_id)
         except BaseException:
             shutil.rmtree(path, ignore_errors=True)
             raise
         return path
+
+    @staticmethod
+    def _initialize_directory(path: Path, name: str, save_id: str) -> CampaignPaths:
+        paths = CampaignPaths.from_data_dir(path)
+        SaveManifestRepository(path).create(name, save_id=save_id)
+        ensure_campaign_database(paths)
+        ensure_control_database(paths)
+        return paths
+
+    def _unique_name(self, name: str) -> str:
+        base_name = name = validate_save_name(name)
+        names = {item.name.casefold() for item in self.list()}
+        suffix = 2
+        while name.casefold() in names:
+            ending = f" {suffix}"
+            name = f"{base_name[:80 - len(ending)].rstrip()}{ending}"
+            suffix += 1
+        return name
 
     def _available_name(self, name: str, *, excluding: str | None = None) -> str:
         clean = validate_save_name(name)
@@ -429,6 +470,7 @@ def create_save(payload: dict[str, Any]) -> dict[str, Any]:
         str(payload.get("name", "")),
         activate=bool(payload.get("activate", True)),
         preset_id=payload.get("preset_id"),
+        user_preset_id=payload.get("user_preset_id"),
     )
     return {"save": save.as_dict(), **_get_save_manager().payload()}
 

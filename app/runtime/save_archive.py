@@ -147,7 +147,7 @@ def extract_archive(
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with bundle.open(info) as source, target.open("xb") as output:
                     shutil.copyfileobj(source, output, length=1024 * 1024)
-        _validate_save_payload(destination)
+        validate_save_directory(destination)
     except BaseException as exc:
         _remove_staging_contents(destination)
         cause = exc.__cause__ or exc
@@ -307,7 +307,7 @@ def _validate_campaign_payload(data_dir: Path) -> None:
         CurrentState.model_validate_json(row[0])
 
 
-def _validate_save_payload(data_dir: Path) -> None:
+def validate_save_directory(data_dir: Path) -> None:
     from .initialization_draft import InitializationDraft, _draft_config_version
 
     _assert_current_layout(data_dir)

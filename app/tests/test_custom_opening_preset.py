@@ -1,0 +1,264 @@
+import json
+
+import pytest
+
+from app.domain.opening_preset.schemas import OpeningPreset
+from app.domain.scene_writer.schemas import SceneWriterResult
+from app.graph import confirmation_graph, initialization_graph
+from app.graph.opening_rewrite import rewrite_opening_stream
+from app.runtime import authored_opening, user_opening_presets
+from app.runtime.initialization_draft import load_initialization_draft, save_initialization_draft
+from app.runtime.player_records import load_player_records
+from app.runtime.player_state import load_player_state
+from app.runtime.saves import SaveManager
+from app.tests.factories.domains import make_pending_turn
+from app.tests.test_initialization_graph import RecordingGateway, _payload
+from app.tests.test_turn_confirmation import _prepare_persistence_test
+
+
+def _preset_payload(mode):
+    base = _payload()
+    base["config"]["protagonist_introduction"] = "来自北方的旅人。"
+    return {
+        **base,
+        "schema_version": 1,
+        "name": "自定义起点",
+        "opening": {
+            "mode": mode,
+            "location": {"name": "东门", "description": "东门正等人开锁。"},
+            "world_clock": {"day": 3, "phase": "黄昏"},
+            "participant_keys": ["guard"],
+            **({"scene_text": "  东门的守卫林九敲了敲铜钟。\n\n大门还没开。\n"}
+               if mode == "authored" else {}),
+        },
+        "settings": [{
+            "key": "gate", "kind": "location", "name": "东门", "summary": "城镇的大门。",
+            "public_facts": [{"key": "bell", "text": "门前挂铜钟。"}],
+            "hidden_facts": [{"key": "tunnel", "text": "门下有藏身暗道。"}],
+        }],
+        "npcs": [
+            {"key": "guard", "status": "active", "name": "林九", "role": "守卫",
+             "appearance": "穿铁甲", "personality_trait": "谨慎", "core_motivation": "守住城门",
+             "hidden_secret": "暗中改了班表", "conflict_style": "先交涉", "social_style": "简短",
+             "disclosure_level": "intimate", "source_setting_keys": ["gate"]},
+            {"key": "reserve", "status": "prepared", "name": "吴行", "role": "巡夜人",
+             "appearance": "着蓑衣", "personality_trait": "寡言", "core_motivation": "还债",
+             "hidden_secret": "夜里离队", "conflict_style": "退让", "social_style": "慢热"},
+        ],
+        "events": [{
+            "key": "night", "status": "prepared", "title": "夜行探门",
+            "conception": "夜里有人打探东门。", "subject": "吴行", "intent": "离城",
+            "plan": "打探守门时辰", "macro_intent": "绕开盘查", "current_situation": ["守卫已调班。"],
+            "hook_pool": [{"hook_id": "steps", "kind": "auditory", "content": "夜里听见轻响。",
+                           "trigger_anchors": ["东门"]}],
+            "world_impact": {"description": "吴行于夜间出城。"},
+            "actors": ["reserve"], "source_setting_keys": ["gate"],
+            "source_facts": [{"setting_key": "gate", "fact_key": "tunnel"}],
+            "duration_phases": 4, "activation_hint": "旅人问及守门安排时",
+        }],
+    }
+
+
+@pytest.fixture
+def preset_manager(campaign_runtime, tmp_path, monkeypatch):
+    monkeypatch.setattr(user_opening_presets, "_presets_dir", lambda: tmp_path / "presets")
+    return SaveManager(tmp_path / "saves", runtime=campaign_runtime)
+
+
+def test_authored_opening_has_immutable_baseline_and_independent_assets(
+    campaign_runtime, preset_manager, monkeypatch, tmp_path,
+):
+    payload = _preset_payload("authored")
+    preset_id = user_opening_presets.create_user_opening_preset(payload)["id"]
+    first = preset_manager.create("", user_preset_id=preset_id)
+    original = payload["opening"]["scene_text"]
+    assert first.initialized and first.active
+    assert load_player_state()["history"][0]["turn_index"] == 0
+    assert campaign_runtime.history.status()["can_undo"] is False
+    assert not campaign_runtime.pending_openings.values()
+
+    with campaign_runtime.uow() as uow:
+        event, = uow.prepared_event.list_available()
+        first_setting, = uow.world_setting.list_all()
+        draft, = uow.director_npc.list_prepared()
+        assert uow.director_event.list_all() == []
+        assert event.actors[0].ref.resource_id == draft.draft_id
+        assert event.source_setting_ids == [first_setting.setting_id]
+        assert event.source_setting_fact_ids == ["fact_2"]
+        assert uow.current_state.load().scene.participant_names == ["卢西安", "林九"]
+        assert uow.confirmed_history.documents_for_turn(0)
+        summary, = uow.scene_summary.list_active()
+        assert summary.content == original[:1200]
+    assert load_player_state()["history"][0]["scene_text"] == original
+    assert "藏身暗道" not in json.dumps(load_player_records(), ensure_ascii=False)
+    payload["opening"]["scene_text"] = "后来改过的首章。"
+    payload["npcs"][0]["name"] = "林七"
+    user_opening_presets.update_user_opening_preset(preset_id, payload)
+    second = preset_manager.create("", user_preset_id=preset_id)
+    assert second.name == f"{first.name} 2"
+    assert preset_manager.active_id == first.save_id
+    assert load_player_state()["history"][0]["scene_text"] == original
+
+    preset_manager.switch(second.save_id)
+    with campaign_runtime.uow() as uow:
+        second_setting, = uow.world_setting.list_all()
+        new_state = uow.current_state.load()
+        assert second_setting.setting_id != first_setting.setting_id
+        assert new_state.scene.participant_names == ["卢西安", "林七"]
+    pending = make_pending_turn(
+        turn_id="turn-one", group_id="group-one", state_before=new_state,
+        user_input="朝守卫走去", scene_result=SceneWriterResult(scene_text="你踏上了门前石阶。"),
+    )
+    _prepare_persistence_test(monkeypatch, pending_turn=pending)
+    list(confirmation_graph.confirm_stream(pending.turn_id))
+    campaign_runtime.undo()
+    assert [turn["turn_index"] for turn in load_player_state()["history"]] == [0]
+    assert not campaign_runtime.history.status()["can_undo"]
+
+    archive = tmp_path / "authored.zip"
+    preset_manager.export_to(first.save_id, archive)
+    imported = preset_manager.import_from(archive, "导入副本")
+    preset_manager.switch(imported.save_id)
+    assert load_player_state()["history"][0]["scene_text"] == original
+    with campaign_runtime.uow() as uow:
+        assert uow.prepared_event.list_available()[0].template_id == event.template_id
+        assert not uow.director_event.list_all()
+
+
+def test_failed_authored_install_preserves_existing_save(preset_manager, monkeypatch):
+    current = preset_manager.create("原旅程")
+    preset_id = user_opening_presets.create_user_opening_preset(_preset_payload("authored"))["id"]
+    original = authored_opening.commit_authored_opening
+
+    def fail_after_writes(*args, **kwargs):
+        original(*args, **kwargs)
+        raise OSError("authored installation interrupted")
+
+    monkeypatch.setattr(authored_opening, "commit_authored_opening", fail_after_writes)
+    with pytest.raises(OSError, match="installation interrupted"):
+        preset_manager.create("", user_preset_id=preset_id)
+    assert preset_manager.active_id == current.save_id
+    assert {entry.name for entry in preset_manager.root.iterdir() if entry.is_dir()} == {current.save_id}
+
+
+def test_generated_opening_reuses_frozen_context_and_installs_only_on_confirmation(
+    campaign_runtime, preset_manager, monkeypatch,
+):
+    payload = _preset_payload("auto")
+    active_event = {
+        **payload["events"][0], "key": "watch", "title": "夜巡",
+        "opening_hook_ids": ["steps"], "actors": ["guard"],
+    }
+    del active_event["status"]
+    payload["events"].append(active_event)
+    preset_id = user_opening_presets.create_user_opening_preset(payload)["id"]
+    saved = preset_manager.create("", user_preset_id=preset_id)
+    other_save = preset_manager.create("其它旅程", activate=False)
+    first_draft = load_initialization_draft()
+    assert first_draft["stage"] == "campaign_setup"
+    assert first_draft["campaign_setup"]["currency_unit"] == "金币"
+    assert "opening_preset" not in first_draft
+    assert "夜里离队" not in json.dumps(save_initialization_draft(first_draft), ensure_ascii=False)
+
+    payload["settings"][0]["public_facts"][0]["text"] = "改版事实。"
+    user_opening_presets.update_user_opening_preset(preset_id, payload)
+    gateway = RecordingGateway(fail_first_opening=True)
+    campaign_runtime.replace_gateway_factory(lambda: gateway)
+    with pytest.raises(RuntimeError, match="opening failed"):
+        list(initialization_graph.initialization_stream({}))
+    assert campaign_runtime.initialization.load().opening_preset.settings[0].public_facts[0].text == "门前挂铜钟。"
+    preset_manager.switch(other_save.save_id)
+    assert campaign_runtime.initialization.load() is None
+    preset_manager.switch(saved.save_id)
+    campaign_runtime.replace_gateway_factory(lambda: gateway)
+    list(initialization_graph.initialization_stream({}))
+
+    first, = campaign_runtime.pending_openings.values()
+    assert first.current_state.world_clock.day == 3
+    assert first.current_state.scene.location == "东门"
+    list(rewrite_opening_stream(first.turn_id))
+    contexts = [data["authored_opening_context_json"] for task, data in gateway.calls
+                if task == "opening_scene"]
+    assert len(contexts) == 3 and len(set(contexts)) == 1
+    assert [task for task, _ in gateway.calls] == ["opening_scene"] * 3
+    assert "门前挂铜钟" in contexts[0] and "林九" in contexts[0]
+    assert "夜里听见轻响" in contexts[0]
+    for token in ("暗道", "吴行", "改了班表", "夜行探门", "改版事实"):
+        assert token not in contexts[0]
+    with campaign_runtime.uow() as uow:
+        assert not uow.world_setting.list_all() and not uow.npc_profile.list_all()
+        assert not uow.prepared_event.list_available()
+
+    pending = max(campaign_runtime.pending_openings.values(), key=lambda item: item.version_index)
+    _prepare_persistence_test(monkeypatch, opening_pending=pending)
+    original = campaign_runtime.history.record_confirmation
+
+    def fail_confirmation(*args, **kwargs):
+        original(*args, **kwargs)
+        raise RuntimeError("injected confirmation failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(campaign_runtime.history, "record_confirmation", fail_confirmation)
+        with pytest.raises(RuntimeError, match="injected confirmation failure"):
+            list(confirmation_graph.confirm_opening_stream(pending.turn_id, scene_text="林九敲响了东门的铜钟。"))
+    with campaign_runtime.uow() as uow:
+        assert not uow.world_setting.list_all() and not uow.npc_profile.list_all()
+        assert not uow.prepared_event.list_available()
+
+    list(confirmation_graph.confirm_opening_stream(pending.turn_id, scene_text="林九敲响了东门的铜钟。"))
+    assert campaign_runtime.initialization.load().phase == "completed"
+    assert load_player_state()["history"][0]["scene_text"] == "林九敲响了东门的铜钟。"
+    with campaign_runtime.uow() as uow:
+        assert len(uow.world_setting.list_all()) == len(uow.npc_profile.list_all()) == 1
+        assert len(uow.prepared_event.list_available()) == 1
+        event, = uow.director_event.list_active()
+        assert event.title == "夜巡" and event.stage == "hidden"
+        assert event.deadline_clock == pending.current_state.world_clock.advance_phase(4)
+
+
+@pytest.mark.parametrize("mode", ["auto", "authored"])
+@pytest.mark.parametrize("path", [("config", "protagonist_introduction"), ("opening", "location"), ("campaign_setup",)])
+def test_opening_preset_requires_complete_setup_in_both_modes(mode, path):
+    payload = _preset_payload(mode)
+    fields = payload if len(path) == 1 else payload[path[0]]
+    del fields[path[-1]]
+    with pytest.raises(ValueError, match=path[-1]):
+        OpeningPreset.model_validate(payload)
+
+
+@pytest.mark.parametrize("npc_index", [0, 1], ids=["active", "prepared"])
+def test_preset_npcs_require_full_profiles_and_ability_descriptions(npc_index):
+    payload = _preset_payload("auto")
+    npc = payload["npcs"][npc_index]
+    role = npc.pop("role")
+    with pytest.raises(ValueError, match="role"):
+        OpeningPreset.model_validate(payload)
+    npc["role"] = role
+    npc["known_abilities"] = [{"name": "巡查"}]
+    with pytest.raises(ValueError, match="description"):
+        OpeningPreset.model_validate(payload)
+
+
+@pytest.mark.parametrize("asset,field,value", [
+    ("opening", "summary", "作者摘要"),
+    ("npcs", "relations", []),
+    ("events", "opening_involvement", "在城门介入"),
+    ("events", "status", "engaged"),
+])
+def test_removed_preset_fields_and_event_stage_are_rejected(asset, field, value):
+    payload = _preset_payload("authored")
+    target = payload[asset] if asset == "opening" else payload[asset][0]
+    target[field] = value
+    with pytest.raises(ValueError, match=field):
+        OpeningPreset.model_validate(payload)
+
+
+def test_stable_keys_reject_dangling_and_undisclosed_participant():
+    payload = _preset_payload("auto")
+    payload["opening"]["participant_keys"] = ["reserve"]
+    with pytest.raises(ValueError, match=r"opening.participant_keys.0"):
+        OpeningPreset.model_validate(payload)
+    payload["opening"]["participant_keys"] = ["guard"]
+    payload["settings"][0]["hidden_facts"] = []
+    with pytest.raises(ValueError, match=r"events.0.source_facts.0"):
+        OpeningPreset.model_validate(payload)

@@ -20,14 +20,19 @@ from app.api import (
     cancel_operation,
     copy_save,
     create_save,
+    create_user_opening_preset,
     delete_save,
+    delete_user_opening_preset,
     discard_pending_turn,
     export_save_archive,
+    export_user_opening_preset,
     get_operation,
+    get_user_opening_preset,
     import_save_archive,
     list_operations,
     list_saves,
     list_opening_presets,
+    list_user_opening_presets,
     load_player_history,
     load_player_records,
     load_player_state,
@@ -64,6 +69,8 @@ from app.api import (
     test_model_connection,
     undo_last_turn,
     update_player_record,
+    update_user_opening_preset,
+    validate_user_opening_preset_import,
 )
 from app.core.client_error import ClientValidationError, describe_error
 from app.core.diagnostics import record_local_failure
@@ -80,11 +87,17 @@ from app.runtime.app_paths import APP_PATHS
 PLAYER_STATIC_DIR = APP_PATHS.player_static_dir
 
 
-def _json_response(handler: BaseHTTPRequestHandler, status: int, data: dict[str, Any]) -> None:
+def _json_response(
+    handler: BaseHTTPRequestHandler, status: int, data: dict[str, Any], *,
+    download_filename: str | None = None,
+) -> None:
     payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
     handler.send_response(status)
     handler.send_header("Content-Type", "application/json; charset=utf-8")
     handler.send_header("Content-Length", str(len(payload)))
+    if download_filename is not None:
+        handler.send_header("Content-Disposition", f'attachment; filename="{download_filename}"')
+        handler.send_header("Cache-Control", "no-store")
     handler.end_headers()
     handler.wfile.write(payload)
 
@@ -218,6 +231,22 @@ class PlayerHandler(BaseHTTPRequestHandler):
         if path == "/api/player/opening-presets":
             self._handle_player_json(list_opening_presets)
             return
+        if path == "/api/player/opening-presets/user":
+            self._handle_player_json(list_user_opening_presets)
+            return
+        if path.startswith("/api/player/opening-presets/user/"):
+            preset_id = path.removeprefix("/api/player/opening-presets/user/")
+            if preset_id.endswith("/export"):
+                preset_id = preset_id.removesuffix("/export")
+                self._handle_player_json(
+                    lambda: export_user_opening_preset(preset_id),
+                    download_filename=f"opening-preset-{preset_id}.json",
+                )
+            else:
+                self._handle_player_json(
+                    lambda: get_user_opening_preset(preset_id)
+                )
+            return
         if path == "/api/player/records":
             view = parse_qs(parsed_url.query).get("view", ["general"])[0]
             self._handle_player_json(
@@ -331,6 +360,22 @@ class PlayerHandler(BaseHTTPRequestHandler):
                 }
             )
             return
+        if path == "/api/player/opening-presets/user/import":
+            self._handle_player_json(
+                lambda: validate_user_opening_preset_import(_read_json(self))
+            )
+            return
+        if path == "/api/player/opening-presets/user":
+            self._handle_player_json(
+                lambda: create_user_opening_preset(_read_json(self))
+            )
+            return
+        if path.startswith("/api/player/opening-presets/user/"):
+            preset_id = path.removeprefix("/api/player/opening-presets/user/")
+            self._handle_player_json(
+                lambda: update_user_opening_preset(preset_id, _read_json(self))
+            )
+            return
         if path == "/api/player/difficulty":
             self._handle_player_json(lambda: save_difficulty(_read_json(self)))
             return
@@ -410,6 +455,12 @@ class PlayerHandler(BaseHTTPRequestHandler):
     def do_DELETE(self) -> None:
         parsed_url = urlparse(self.path)
         path = parsed_url.path
+        if path.startswith("/api/player/opening-presets/user/"):
+            preset_id = path.removeprefix("/api/player/opening-presets/user/")
+            self._handle_player_json(
+                lambda: delete_user_opening_preset(preset_id)
+            )
+            return
         if path.startswith("/api/player/model-configs/"):
             config_id = _path_id(path, "/api/player/model-configs/", "")
             self._handle_player_json(
@@ -448,9 +499,13 @@ class PlayerHandler(BaseHTTPRequestHandler):
         except Exception:
             self.send_error(500)
 
-    def _handle_player_json(self, fn) -> None:
+    def _handle_player_json(self, fn, *, download_filename: str | None = None) -> None:
         try:
-            _json_response(self, 200, {"ok": True, "data": fn()})
+            data = fn()
+            if download_filename is None:
+                _json_response(self, 200, {"ok": True, "data": data})
+            else:
+                _json_response(self, 200, data, download_filename=download_filename)
         except Exception as exc:
             status, code, message = _project_client_error(exc, label="player request")
             _json_response(

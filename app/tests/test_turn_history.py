@@ -82,10 +82,12 @@ def test_undo_and_redo_restore_confirmed_turn_snapshot(tmp_path):
     data_dir.mkdir()
     game_db = data_dir / "campaign.db"
     _write_value(game_db, "before")
-    # Restore must also accept a save from before Event decks existed.
+    # Restore accepts snapshots predating Event decks and dormant templates.
     with closing(sqlite3.connect(game_db)) as conn, conn:
         conn.execute("DROP TABLE event_creative_decks")
         conn.execute("DELETE FROM schema_versions WHERE component='event_creative_decks'")
+        conn.execute("DROP TABLE prepared_events")
+        conn.execute("DELETE FROM schema_versions WHERE component='prepared_event'")
     settings = data_dir / "settings.json"
     core = data_dir / "core_memory.json"
     core.write_text('{"items":[]}', encoding="utf-8")
@@ -119,6 +121,7 @@ def test_undo_and_redo_restore_confirmed_turn_snapshot(tmp_path):
     assert _read_value(game_db) == "before"
     with CampaignUnitOfWork(CampaignPaths.from_data_dir(data_dir)) as stores:
         assert stores.event_creative_decks.load() == EventCreativeDecks()
+        assert stores.prepared_event.list_available() == []
     assert core.read_text() == '{"items":[]}'
     assert settings.read_text() == '{"dice_display":"off"}'
     assert notes.read_bytes() == b"owner data"
