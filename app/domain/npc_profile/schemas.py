@@ -50,6 +50,13 @@ class KnownAbility(BaseModel):
     description: str = Field(default="", max_length=180)
 
 
+def discard_legacy_npc_relations(value):
+    if isinstance(value, dict) and "authored_relations" in value:
+        value = dict(value)
+        value.pop("authored_relations")
+    return value
+
+
 class LLMKnownAbility(BaseModel):
     """LLM-output ability: description is required and shows up in the JSON Schema.
 
@@ -115,6 +122,9 @@ class NPCProfileDirectorView(NPCProfilePublicView):
     source_setting_ids: list[str] = Field(default_factory=list)
     created_turn: int | None = None
     introduced_turn: int | None = None
+
+    _read_legacy_relations = model_validator(mode="before")(discard_legacy_npc_relations)
+
 
 
 class NPCProfileUpdateInput(BaseModel):
@@ -189,6 +199,8 @@ class NPCProfile(BaseModel):
     created_turn: int | None = None
     introduced_turn: int | None = None
     disclosure_level: NPCDisclosureLevel = "remote"
+
+    _read_legacy_relations = model_validator(mode="before")(discard_legacy_npc_relations)
 
     source_scene_ids: list[str] = Field(default_factory=list)
     updated_at: str = ""

@@ -37,6 +37,13 @@
 6. 事件维护的事实依据：
     维护已有事件时，区分已经发生的事实与对事件走向的判断。fact_changes 描述正文确认的重要事实变化，guidance 说明操作选择的原因。以事件为单位说明，省去场景中的零碎动作和日常互动。创作背景与未来安排的权限用于创建任务，维护任务依据已确认剧情，保留事实实际成立的范围。
 
+7. 备用事件优先：
+    当 `resources.prepared_events` 非空且当前没有活动事件时，只能用 `activate_prepared_event` 启用其中一个模板，不要创建新事件。
+    - 从候选中挑选与本轮正文最相关、时机最合适的一个，`template_id` 必须原样使用观察中给出的稳定 ID。
+    - 模板已经写好计划、演员、事实引用、触发线索与预期影响；`guidance` 只说明本轮启用它的时机与落点，不要重写模板内容。
+    - 若无合适模板，返回空 `requests` 略过；不要为了用掉模板而强行启用。
+    - 只有在可用技能中没有 `activate_prepared_event` 时，才使用 `create_event`。
+
 只输出符合 Schema 的 JSON。
 
 [[include: director/_shared/director_decide_shared_v1.txt]]

@@ -1,10 +1,11 @@
 from functools import partial
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 from app.core.ids import new_hex_id
 from app.core.time import utc_now
+from app.domain.npc_profile.schemas import discard_legacy_npc_relations
 
 DirectorNPCStatus = Literal["prepared", "introduced", "retired"]
 
@@ -59,7 +60,13 @@ class DirectorNPCDraft(BaseModel):
     known_abilities: list[KnownAbility] = Field(default_factory=list, max_length=5)
     appearance: str = Field(min_length=1)
     name: str = Field(min_length=1)
+    aliases: list[str] = Field(default_factory=list, max_length=12)
+    last_known_location: str | None = None
+    attitude_to_player: str | None = None
+    director_notes: str | None = None
     source_setting_ids: list[str] = Field(default_factory=list, max_length=4)
+    _read_legacy_relations = model_validator(mode="before")(discard_legacy_npc_relations)
+    authored_prepared: bool = False
     status: DirectorNPCStatus = "prepared"
     created_turn: int = Field(ge=0)
     introduced_turn: int | None = Field(default=None, ge=0)
@@ -70,6 +77,7 @@ class DirectorNPCDraft(BaseModel):
         return DirectorNPCPrivateProfile(
             draft_id=self.draft_id,
             name=self.name,
+            aliases=list(self.aliases),
             role=self.role,
             appearance=self.appearance,
             personality_trait=self.personality_trait,
@@ -80,6 +88,7 @@ class DirectorNPCDraft(BaseModel):
             conflict_style=self.conflict_style,
             social_style=self.social_style,
             source_setting_ids=list(self.source_setting_ids),
+            authored_prepared=self.authored_prepared,
             created_turn=self.created_turn,
             introduced_turn=self.introduced_turn,
         )
@@ -179,5 +188,17 @@ class DirectorNPCPrivateProfile(BaseModel):
     appearance: str
     name: str
     source_setting_ids: list[str] = Field(default_factory=list)
+    _read_legacy_relations = model_validator(mode="before")(discard_legacy_npc_relations)
+    authored_prepared: bool = False
+    aliases: list[str] = Field(default_factory=list)
     created_turn: int
     introduced_turn: int | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_empty_authored_fields(self, handler):
+        data = handler(self)
+        if not self.authored_prepared:
+            data.pop("authored_prepared", None)
+        if not self.aliases:
+            data.pop("aliases", None)
+        return data

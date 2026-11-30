@@ -23,6 +23,7 @@ def npc_profile_from_director_draft(
 ) -> NPCProfile:
     return NPCProfile(
         name=draft.name,
+        aliases=list(draft.aliases),
         role=draft.role,
         appearance=draft.appearance,
         personality_trait=draft.personality_trait,
@@ -32,6 +33,9 @@ def npc_profile_from_director_draft(
         hidden_secret=draft.hidden_secret,
         conflict_style=draft.conflict_style,
         social_style=draft.social_style,
+        last_known_location=draft.last_known_location,
+        attitude_to_player=draft.attitude_to_player,
+        director_notes=draft.director_notes,
         source_director_npc_id=draft.draft_id,
         source_setting_ids=list(draft.source_setting_ids),
         created_turn=draft.created_turn,

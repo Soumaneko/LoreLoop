@@ -256,6 +256,18 @@ class BindEventActorArguments(BaseModel):
     npc_id: str = Field(min_length=1)
 
 
+class ActivatePreparedEventArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    template_id: str = Field(
+        min_length=1,
+        description=(
+            "从 resources.prepared_events 中选取的备用事件模板稳定 ID。"
+            "只能使用当前观察中列出的 template_id；不要编造或改写。"
+        ),
+    )
+
+
 class MaintainEventArguments(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -392,6 +404,21 @@ _DIRECTOR_SKILL_SPECS: tuple[DirectorSkillSpec, ...] = (
         phases=_CONFIRMATION,
         mutates=True,
         arguments_model=CreateEventArguments,
+        max_requests_per_batch=1,
+    ),
+    DirectorSkillSpec(
+        name="activate_prepared_event",
+        description=(
+            "从 resources.prepared_events 中启用一个已规划的备用事件模板。"
+            "当前没有活动事件且存在可用备用模板时，优先使用本技能，不要另行创建新事件。"
+            "模板已经写清计划、演员、事实引用、触发线索与预期影响；"
+            "arguments.template_id 必须原样使用观察中列出的稳定 ID。"
+            "在请求级 guidance 中说明本轮启用该模板的时机与落点；"
+            "若本轮没有合适的模板，返回空 requests 略过即可。"
+        ),
+        phases=_CONFIRMATION,
+        mutates=True,
+        arguments_model=ActivatePreparedEventArguments,
         max_requests_per_batch=1,
     ),
     DirectorSkillSpec(

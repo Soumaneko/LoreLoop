@@ -11,6 +11,7 @@
 3. NPC 引入与资源管理规则：
    - `resources.drafts`：尚未登场的 prepared 导演 NPC 草稿。
      - Draft-First 优先法则：当本轮需要引入新 NPC 且 `resources.drafts` 中存在能匹配当前情境的草稿时，必须优先使用 `npc_id` 引入草稿！严禁弃用可用草稿而随意捏造同质化即兴角色。
+     - 标有 `authored_prepared` 的作者候场人物仅在适合实际登场时安排。调用 `introduce_npc` 时指导其如何入场，避免只在传闻里提及。
      - 即兴新建：仅当 `resources.drafts` 为空，或现存草稿的身份/阵营完全无法匹配场景时，才允许填写 `spontaneous` 字段即兴提供轻量人物卡。
      - `view_mode` 是该 NPC 首次披露授权：起用草稿时可选 `remote`/`face_to_face`/`intimate`；即兴新建（`spontaneous`）必须且只能使用 `face_to_face`（初次当面接触）。
    - `resources.npcs`：已登场的普通 NPC 档案（`source: "npc_profile"`），严禁对已登场 NPC 重复调用 `introduce_npc`；每条携带 `disclosure_level`（`remote` < `face_to_face` < `intimate`）。

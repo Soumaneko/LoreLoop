@@ -19,6 +19,7 @@ from app.core.llm.errors import (
     LLMOutputParseError,
     LLMOutputValidationError,
 )
+from app.core.text import normalize_compact_key
 from app.domain.core_memory.schemas import CoreMemory
 from app.domain.creative_brief import draw_creative_brief
 from app.domain.current_state.schemas import CurrentState
@@ -33,6 +34,7 @@ from app.domain.director import (
 from app.domain.director.agent import DirectorWarning
 from app.domain.director.skills import _guidance_text
 from app.domain.director.skill_specs import (
+    ActivatePreparedEventArguments,
     BindEventActorArguments,
     CreateEventArguments,
     CreateNPCArguments,
@@ -45,6 +47,7 @@ from app.domain.director_event.schemas import (
     DirectorActorRef,
     utc_now,
 )
+from app.domain.director_event.prepared import PreparedEvent
 from app.domain.director_event.selector import (
     build_event_creation_inputs,
     event_eligible_setting_ids,
@@ -130,15 +133,20 @@ class DirectorConfirmationExecutor:
         # reads are plain SELECTs and may run concurrently; writes are deferred
         # to ``apply_director_mutations`` after every request succeeds.
         self._event_store: Any = stores.director_event
+        self._prepared_event_store: Any = stores.prepared_event
         self._director_npc_store: Any = stores.director_npc
         self._npc_profile_store: Any = stores.npc_profile
         self._setting_store: Any = stores.world_setting
         self._settings_by_id: dict[str, WorldSetting] = {}
+        self._prepared_events_by_id: dict[str, PreparedEvent] = {}
+        self._prepared_event_candidates: list[PreparedEvent] = []
         self._event_new_actors: list[NewEventActorInput] = []
         self._event_creative_decks: EventCreativeDecks | None = None
 
     def run(self) -> tuple[object, DirectorSkillExecutionBatch]:
         self.last_warnings = []
+        self._prepared_events_by_id = {}
+        self._prepared_event_candidates = []
         log_store = self._stores.director_log
         recent_director_log = log_store.recent()
         if self._director_log_entry:
@@ -155,6 +163,8 @@ class DirectorConfirmationExecutor:
         active_events = [
             event for event in all_events if event.stage != "resolved"
         ]
+        if not active_events and self._turn_index >= 1:
+            self._prepared_event_candidates = self._collect_prepared_events()
         eligible_event_setting_ids = event_eligible_setting_ids(
             available_settings,
             all_events,
@@ -254,22 +264,39 @@ class DirectorConfirmationExecutor:
             handler=self._create_npc,
         )
         if not active_events:
-            brief, self._event_creative_decks = draw_event_creative_brief(
-                self._stores.event_creative_decks.load(),
-            )
-            description = next(spec.description for spec in get_director_skill_specs()
-                               if spec.name == "create_event")
-            register_skill(
-                self._service,
-                "create_event",
-                handler=self._create_event,
-                description=description + event_creative_brief_description(brief),
-                arguments_validator=lambda args: _require_event_setting_available(
-                    args,
-                    known_setting_ids=set(self._settings_by_id),
-                    eligible_setting_ids=eligible_event_setting_ids,
-                ),
-            )
+            if self._prepared_event_candidates:
+                description = next(
+                    spec.description
+                    for spec in get_director_skill_specs()
+                    if spec.name == "activate_prepared_event"
+                )
+                register_skill(
+                    self._service,
+                    "activate_prepared_event",
+                    handler=self._activate_prepared_event,
+                    description=description,
+                    arguments_validator=lambda args: _require_available_prepared_event(
+                        args,
+                        available_template_ids=set(self._prepared_events_by_id),
+                    ),
+                )
+            else:
+                brief, self._event_creative_decks = draw_event_creative_brief(
+                    self._stores.event_creative_decks.load(),
+                )
+                description = next(spec.description for spec in get_director_skill_specs()
+                                   if spec.name == "create_event")
+                register_skill(
+                    self._service,
+                    "create_event",
+                    handler=self._create_event,
+                    description=description + event_creative_brief_description(brief),
+                    arguments_validator=lambda args: _require_event_setting_available(
+                        args,
+                        known_setting_ids=set(self._settings_by_id),
+                        eligible_setting_ids=eligible_event_setting_ids,
+                    ),
+                )
         if active_events:
             description = next(spec.description for spec in get_director_skill_specs()
                                if spec.name == "maintain_event")
@@ -419,6 +446,132 @@ class DirectorConfirmationExecutor:
             "actor_names": actor_names,
         }
 
+    def _collect_prepared_events(self) -> list[PreparedEvent]:
+        """Return usable dormant templates and warn about stale references."""
+        candidates: list[PreparedEvent] = []
+        for template in self._prepared_event_store.list_available():
+            resolved = self._resolve_prepared_event(template)
+            if resolved is None:
+                self.last_warnings.append(DirectorWarning(
+                    code="prepared_event_unavailable",
+                    message=(
+                        f"备用事件模板 {template.template_id} 的引用已失效，"
+                        "本轮忽略该模板。"
+                    ),
+                ))
+                continue
+            self._prepared_events_by_id[template.template_id] = resolved
+            candidates.append(resolved)
+        scene = normalize_compact_key(self._scene_text)
+
+        def relevance(template):
+            names = [actor.name for actor in template.actors]
+            anchors = [anchor for hook in template.event.hook_pool for anchor in hook.trigger_anchors]
+            terms = {normalize_compact_key(term) for term in (*names, *anchors)} - {""}
+            return sum(term in scene for term in terms)
+
+        return sorted(candidates, key=relevance, reverse=True)
+
+    def _resolve_prepared_event(
+        self,
+        template: PreparedEvent,
+    ) -> PreparedEvent | None:
+        settings: list[WorldSetting] = []
+        for setting_id in template.source_setting_ids:
+            setting = self._settings_by_id.get(setting_id)
+            if setting is None:
+                return None
+            settings.append(setting)
+        fact_ids = template.source_setting_fact_ids
+        fact_texts = template.source_fact_texts
+        if fact_ids:
+            if len(settings) != 1:
+                return None
+            setting = settings[0]
+            facts = {
+                f"fact_{index}": text for index, text in enumerate(
+                    setting.public_facts + setting.hidden_facts, start=1,
+                )
+            }
+            if fact_texts:
+                ids_by_text = {text: key for key, text in facts.items()}
+                if not set(fact_texts.values()).issubset(ids_by_text):
+                    return None
+                fact_texts = {ids_by_text[fact_texts[key]]: fact_texts[key] for key in fact_ids}
+                fact_ids = list(fact_texts)
+            elif not set(fact_ids).issubset(facts):
+                return None
+        actors: list[DirectorActorRef] = []
+        for actor in template.actors:
+            resolved_actor = self._resolve_prepared_actor(actor)
+            if resolved_actor is None:
+                return None
+            actors.append(resolved_actor)
+        return template.model_copy(update={
+            "actors": actors, "source_setting_fact_ids": fact_ids, "source_fact_texts": fact_texts,
+        })
+
+    def _resolve_prepared_actor(
+        self,
+        actor: DirectorActorRef,
+    ) -> DirectorActorRef | None:
+        ref = actor.ref
+        if ref is None or ref.kind != "npc":
+            return actor
+        draft = self._director_npc_store.get_by_id(ref.resource_id)
+        if draft is not None and draft.status != "retired":
+            promoted = self._npc_profile_store.get_by_source_director_npc_id(
+                draft.draft_id
+            )
+            if promoted is not None and promoted.active:
+                return DirectorActorRef(
+                    name=promoted.name,
+                    ref=DirectorResourceRef(
+                        kind="npc",
+                        resource_id=promoted.npc_id,
+                    ),
+                )
+            if draft.status == "prepared":
+                return DirectorActorRef(
+                    name=draft.name,
+                    ref=DirectorResourceRef(kind="npc", resource_id=draft.draft_id),
+                )
+        profile = self._npc_profile_store.get_by_id(ref.resource_id)
+        if profile is not None and profile.active:
+            return DirectorActorRef(
+                name=profile.name,
+                ref=DirectorResourceRef(kind="npc", resource_id=profile.npc_id),
+            )
+        return None
+
+    def _activate_prepared_event(
+        self,
+        args: ActivatePreparedEventArguments,
+        guidance: str | None = None,
+    ):
+        template = self._prepared_events_by_id.get(args.template_id)
+        if template is None:
+            raise ValueError(
+                "activate_prepared_event references an unavailable prepared Event"
+            )
+        event = template.to_event(
+            turn_index=self._turn_index,
+            current_clock=self._current_state.world_clock,
+        )
+        used = template.mark_used(
+            turn_index=self._turn_index,
+            event_id=event.event_id,
+        )
+        with self._plan_lock:
+            self._plan.events.append(event)
+            self._plan.prepared_event_updates.append(used)
+        return {
+            "template_id": template.template_id,
+            "event_id": event.event_id,
+            "title": event.title,
+            "actor_names": [actor.name for actor in event.actors],
+        }
+
     def _resolve_event_actors(self, actor_inputs):
         """Resolve every requested actor into Selector inputs and bound refs.
 
@@ -479,13 +632,14 @@ class DirectorConfirmationExecutor:
         """Names reserved against new-NPC creation for name deduplication."""
         return [
             {
-                "name": npc.name,
+                "name": name,
                 "role": npc.role,
                 "core_motivation": npc.core_motivation,
                 "hidden_secret": npc.hidden_secret,
             }
             for npc in self._director_npc_store.list_all()
             if npc.status != "retired"
+            for name in (npc.name, *npc.aliases)
         ] + [
             {
                 "name": staged.name,
@@ -610,6 +764,10 @@ class DirectorConfirmationExecutor:
                         **profile.director_view().model_dump(mode="json"),
                     }
                     for profile in npc_detail_profiles
+                ],
+                "prepared_events": [
+                    template.candidate_view()
+                    for template in self._prepared_event_candidates
                 ],
                 "settings": [
                     {
@@ -745,6 +903,17 @@ def _require_event_setting_available(
         raise ValueError("create_event references an unknown Setting")
     if setting_id not in eligible_setting_ids:
         raise ValueError("create_event Setting has no unused facts")
+
+
+def _require_available_prepared_event(
+    args: ActivatePreparedEventArguments,
+    *,
+    available_template_ids: set[str],
+) -> None:
+    if args.template_id not in available_template_ids:
+        raise ValueError(
+            "activate_prepared_event requires an available prepared Event template_id"
+        )
 
 
 def _require_active_event(store, event_id: str) -> None:

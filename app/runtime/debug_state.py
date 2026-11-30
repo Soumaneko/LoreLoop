@@ -113,7 +113,10 @@ def _load_debug_state(runtime) -> dict:
             )
             and not runtime.pending_openings.values()
         ),
-        "initialization": model_data(initialization),
+        "initialization": (
+            initialization.model_dump(mode="json", exclude={"opening_preset"})
+            if initialization else None
+        ),
         "current_state": model_data(current_state),
         "core_memory": model_data(core_memory) if core_memory is not None else None,
         "short_term_memory": model_data(short_term),

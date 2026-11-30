@@ -15,6 +15,8 @@ from .schemas import (
 from .design import DirectorEventDesigner
 from .composition import DirectorEventComposer
 from .store import DirectorEventStore
+from .prepared import PreparedEvent
+from .prepared_store import PreparedEventStore
 
 __all__ = [
     "DirectorActorRef",
@@ -29,5 +31,7 @@ __all__ = [
     "DirectorEventFact",
     "DirectorEventStore",
     "EventHook",
+    "PreparedEvent",
+    "PreparedEventStore",
     "WorldImpact",
 ]

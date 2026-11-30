@@ -340,6 +340,7 @@ def _introduce_npc(
             for key, value in payload.items()
             if key in allowed or key in NPC_VIEW_ALWAYS_KEPT
         }
+    payload.pop("authored_prepared", None)
     payload["view_mode"] = args.view_mode
     return DirectorStageMaterial(
         kind="npc",
@@ -529,7 +530,7 @@ def _validate_introduce_npc(
                     f"spontaneous NPC name '{name}' conflicts with an existing NPC alias of '{p.name}'"
                 )
         if any(
-            normalize_compact_key(d.name) == compact_name
+            any(normalize_compact_key(name) == compact_name for name in (d.name, *d.aliases))
             for d in director_npc_store.list_all()
             if d.status == "prepared"
         ):

@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 
 from app.domain.director.schemas import DirectorResourceRef
 from app.domain.director_event.schemas import DirectorEvent
+from app.domain.director_event.prepared import PreparedEvent
 from app.domain.director_event.creative_brief import EventCreativeDecks
 from app.domain.director_npc.schemas import DirectorNPCDraft
 from app.domain.npc_profile.schemas import NPCProfile
@@ -32,6 +33,7 @@ class DirectorPendingMutationPlan:
     settings: list[WorldSetting] = field(default_factory=list)
     npc_drafts: list[DirectorNPCDraft] = field(default_factory=list)
     events: list[DirectorEvent] = field(default_factory=list)
+    prepared_event_updates: list[PreparedEvent] = field(default_factory=list)
     event_creative_decks: EventCreativeDecks | None = None
     event_updates: list[DirectorEvent] = field(default_factory=list)
     profile_upserts: list[NPCProfile] = field(default_factory=list)
@@ -75,6 +77,36 @@ def _validate_director_plan(
     director_event_store = uow.director_event
     if any(director_event_store.get_by_id(item.event_id) for item in events):
         raise RuntimeError("Director commit would overwrite an existing Event")
+    if len(events) > 1:
+        raise ValueError("Director commit may create at most one Event")
+    resolved_event_ids = {
+        update.event_id for update in plan.event_updates if not update.is_active()
+    }
+    remaining_active = [
+        event
+        for event in director_event_store.list_active()
+        if event.event_id not in resolved_event_ids
+    ]
+    if events and remaining_active:
+        raise ValueError(
+            "Director commit would create an Event while another Event is active"
+        )
+    prepared_update_ids = [
+        template.template_id for template in plan.prepared_event_updates
+    ]
+    if len(prepared_update_ids) != len(set(prepared_update_ids)):
+        raise ValueError("Director commit contains duplicate prepared Event updates")
+    created_event_ids = {event.event_id for event in events}
+    for update in plan.prepared_event_updates:
+        current = uow.prepared_event.get_by_id(update.template_id)
+        if current is None:
+            raise ValueError("prepared Event update references an unknown template")
+        if not current.is_available():
+            raise ValueError("prepared Event update references an activated template")
+        if update.used_event_id not in created_event_ids:
+            raise ValueError(
+                "prepared Event update must reference an Event created in this batch"
+            )
     update_ids = [event.event_id for event in plan.event_updates]
     if len(update_ids) != len(set(update_ids)):
         raise ValueError("Director commit contains duplicate Event updates")
@@ -114,6 +146,10 @@ def _apply_director_plan(
         store = uow.director_event
         for event in events:
             store.save(event)
+    if plan.prepared_event_updates:
+        store = uow.prepared_event
+        for template in plan.prepared_event_updates:
+            store.save(template)
     if plan.event_creative_decks is not None:
         uow.event_creative_decks.save(plan.event_creative_decks)
     for event in plan.event_updates:
