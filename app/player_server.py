@@ -28,6 +28,7 @@ from app.api import (
     export_user_opening_preset,
     get_operation,
     get_user_opening_preset,
+    generate_preset_campaign_setup,
     import_save_archive,
     list_operations,
     list_saves,
@@ -365,6 +366,12 @@ class PlayerHandler(BaseHTTPRequestHandler):
                 lambda: validate_user_opening_preset_import(_read_json(self))
             )
             return
+        if path == "/api/player/opening-presets/user/campaign-setup":
+            self._handle_player_json(
+                lambda: {"campaign_setup": generate_preset_campaign_setup(_read_json(self)).model_dump(mode="json")},
+                campaign_scoped=False,
+            )
+            return
         if path == "/api/player/opening-presets/user":
             self._handle_player_json(
                 lambda: create_user_opening_preset(_read_json(self))
@@ -499,7 +506,8 @@ class PlayerHandler(BaseHTTPRequestHandler):
         except Exception:
             self.send_error(500)
 
-    def _handle_player_json(self, fn, *, download_filename: str | None = None) -> None:
+    def _handle_player_json(self, fn, *, download_filename: str | None = None,
+                            campaign_scoped: bool = True) -> None:
         try:
             data = fn()
             if download_filename is None:
@@ -507,7 +515,10 @@ class PlayerHandler(BaseHTTPRequestHandler):
             else:
                 _json_response(self, 200, data, download_filename=download_filename)
         except Exception as exc:
-            status, code, message = _project_client_error(exc, label="player request")
+            if campaign_scoped:
+                status, code, message = _project_client_error(exc, label="player request")
+            else:
+                status, code, message = describe_error(exc)
             _json_response(
                 self,
                 status,

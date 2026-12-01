@@ -666,8 +666,22 @@ def test_preset_editor_round_trip_matches_backend_contract():
     script = '''
 const m = await import(process.argv[1]);
 const draft = m.normalizeLoadedPreset(JSON.parse(process.argv[2]));
-console.log(JSON.stringify({payload: m.serializePresetForSave(draft), phases: m.CLOCK_PHASES}));
+const serialized = m.serializePresetForSave(draft);
+const validCheck = m.validatePresetDraft(serialized, draft);
+const broken = m.clonePreset(draft);
+broken.settings[0].name = "";
+broken.settings[0].summary = "";
+const brokenCheck = m.validatePresetDraft(m.serializePresetForSave(broken), broken);
+console.log(JSON.stringify({payload: serialized, phases: m.CLOCK_PHASES, validCheck, brokenCheck}));
 '''
     result = json.loads(_run_js(script, (STATIC_DIR / "preset_draft.js").resolve().as_uri(), json.dumps(payload)))
+    assert result["payload"]["opening"]["world_clock"] == {"day": 1, "phase": "黄昏"}
+    payload["opening"]["world_clock"]["day"] = 1
     assert OpeningPreset.model_validate(result["payload"]) == OpeningPreset.model_validate(payload)
     assert result["phases"] == list(get_args(WorldPhase))
+    assert result["validCheck"]["valid"] is True
+    assert result["brokenCheck"]["valid"] is False
+    assert result["brokenCheck"]["first"]["step"] == "settings"
+    assert result["brokenCheck"]["first"]["index"] == 0
+    assert "settings.0.name" in result["brokenCheck"]["errors"]
+    assert "settings.0.summary" in result["brokenCheck"]["errors"]

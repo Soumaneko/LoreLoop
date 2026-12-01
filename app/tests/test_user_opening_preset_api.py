@@ -1,11 +1,15 @@
 import io
 import json
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
 
-from app import debug_server, player_server
+from app import api, debug_server, player_server
 from app.core.client_error import ClientValidationError
+from app.core.llm import MockLLM
+from app.core.llm.errors import LLMProviderError
+from app.domain.core_memory import CampaignSetupProposal
 from app.runtime import saves, user_opening_presets
 from app.tests.test_custom_opening_preset import _preset_payload
 from app.tests.test_server_security import _body, _make_handler
@@ -85,6 +89,52 @@ def test_import_accepts_one_complete_preset_and_only_validates(repository):
     assert not list(repository.glob("*.json"))
 
 
+@pytest.mark.parametrize("outcome", ["success", "unconfigured", "provider_failure"])
+def test_preset_campaign_setup_is_independent_of_saves(monkeypatch, outcome):
+    def unexpected_campaign():
+        pytest.fail("preset generation accessed the active campaign")
+
+    monkeypatch.setattr(api, "get_campaign_runtime", unexpected_campaign)
+    monkeypatch.setattr(player_server, "get_campaign_runtime", unexpected_campaign)
+    preset = _preset_payload("auto")
+    proposal = CampaignSetupProposal.model_validate(preset["campaign_setup"]).model_dump(mode="json")
+    path = f"{BASE}/campaign-setup"
+    calls = []
+    secret = "private-test-credential"
+
+    class Factory:
+        is_configured = outcome != "unconfigured"
+        config = SimpleNamespace(api_key=secret)
+
+        def __call__(self):
+            calls.append("model")
+            if outcome == "provider_failure":
+                raise LLMProviderError(f"unexpected provider failure: {secret}")
+            mock = MockLLM()
+            mock.set_responses([json.dumps(proposal)])
+            return mock.build_gateway()
+
+    monkeypatch.setattr(api, "effective_gateway_factory", Factory)
+    invalid = _request("POST", path, {**preset["config"], "protagonist_introduction": " "})
+    assert invalid.recorded_status == 400
+    assert "主角介绍" in _body(invalid)["error"]["message"]
+    assert calls == []
+
+    result = _request("POST", path, preset["config"])
+    if outcome == "success":
+        assert _body(result)["data"] == {"campaign_setup": proposal}
+        assert calls == ["model"]
+    elif outcome == "unconfigured":
+        assert result.recorded_status == 400
+        assert "模型设置" in _body(result)["error"]["message"]
+        assert calls == []
+    else:
+        assert result.recorded_status == 500
+        assert _body(result)["error"]["code"] == "provider_error"
+        assert secret not in _body(result)["error"]["message"]
+        assert calls == ["model"]
+
+
 def test_saves_create_route_starts_user_preset_by_id(campaign_runtime, repository, tmp_path, monkeypatch):
     manager = saves.SaveManager(tmp_path / "saves", runtime=campaign_runtime)
     monkeypatch.setattr(saves, "_get_save_manager", lambda: manager)
@@ -125,13 +175,15 @@ def test_noncanonical_ids_and_symlinks_cannot_open_or_modify_files(repository):
 
 
 @pytest.mark.parametrize("handler_class", [debug_server.DebugHandler, player_server.DesktopPlayerHandler])
-def test_preset_routes_apply_token_and_host_to_export_and_delete(repository, handler_class):
+def test_preset_routes_apply_token_and_host(repository, handler_class):
     created = user_opening_presets.create_user_opening_preset(_preset_payload("auto"))
     item = f"{BASE}/{created['id']}"
     denied = (
         _request("GET", f"{item}/export", handler_class=handler_class, auth=None),
         _request("DELETE", item, handler_class=handler_class, host="invalid.example:8765"),
         _request("DELETE", item, handler_class=handler_class, auth="wrong"),
+        _request("POST", f"{BASE}/campaign-setup", {}, handler_class=handler_class, auth=None),
+        _request("POST", f"{BASE}/campaign-setup", {}, handler_class=handler_class, host="invalid.example:8765"),
     )
     assert all(handler.recorded_status == 403 for handler in denied)
     assert user_opening_presets.get_user_opening_preset(created["id"]) == created

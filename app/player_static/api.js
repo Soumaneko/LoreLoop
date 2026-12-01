@@ -341,6 +341,14 @@ export async function validateUserOpeningPresetImport(payload) {
   });
 }
 
+export async function generatePresetCampaignSetup(config) {
+  return request("/api/player/opening-presets/user/campaign-setup", {
+    method: "POST",
+    body: JSON.stringify(config),
+    timeoutMs: 250_000,
+  });
+}
+
 export async function downloadUserOpeningPreset(presetId) {
   const response = await fetch(
     `/api/player/opening-presets/user/${encodeURIComponent(presetId)}/export`,

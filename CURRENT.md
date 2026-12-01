@@ -261,6 +261,12 @@ presets. `GET`, `POST` and `DELETE` on its `/<uuid>` path read, update or
 delete. `GET /<uuid>/export` returns the plain importable JSON document.
 `POST /import` takes the complete versioned preset document as its JSON body
 and returns the validated `preset`.
+`POST /campaign-setup` validates an `InitConfig` with a protagonist introduction
+and returns a generated `campaign_setup` proposal using the effective model
+configuration. It operates independently of active save state, including error
+handling. The editor fills the proposal into the draft for manual review.
+Import and export are reached from My Presets. The editor has four authoring
+steps and writes day 1 with the selected opening phase when saving.
 `POST /api/player/saves/create` accepts `user_preset_id` and returns the new
 `save_id` through the normal save response. The first save enters the empty
 session. For subsequent saves, the caller switches to the returned ID.

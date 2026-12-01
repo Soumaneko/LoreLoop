@@ -3,6 +3,9 @@
 from typing import Any
 
 from app.core.client_error import ClientValidationError
+from app.core.crash_logging import _redact_known_secrets
+from app.core.llm.errors import LLMProviderError
+from app.domain.core_memory import CampaignSetupAgent, CampaignSetupProposal
 from app.graph.confirmation_graph import confirm_stream
 from app.graph.generation_graph import (
     feedback_rewrite_stream,
@@ -15,6 +18,7 @@ from app.graph.opening_rewrite import rewrite_opening_stream
 from app.graph.initialization_helpers import (
     generate_campaign_setup_stream,
     preview_initialization_config,
+    validate_initialization_config,
 )
 from app.runtime.debug_state import load_debug_state
 from app.runtime.player_records import (
@@ -41,6 +45,7 @@ from app.runtime.reader_preferences import (
 from app.runtime.model_config import (
     activate_model_config,
     delete_model_config,
+    effective_gateway_factory,
     list_model_configs,
     model_config_status,
     save_model_config,
@@ -324,6 +329,19 @@ def record_player_diagnostic(payload: dict[str, Any]) -> dict[str, bool]:
     return {"recorded": True}
 
 
+def generate_preset_campaign_setup(payload: dict[str, Any]) -> CampaignSetupProposal:
+    config = validate_initialization_config(payload)
+    if not config.protagonist_introduction:
+        raise ClientValidationError("请先填写主角介绍。")
+    factory = effective_gateway_factory()
+    if not factory.is_configured:
+        raise ClientValidationError("请先在模型设置中配置并测试连接，再生成世界惯例。")
+    try:
+        return CampaignSetupAgent(factory()).generate(config=config)
+    except LLMProviderError as exc:
+        raise type(exc)(_redact_known_secrets(str(exc), secrets=(factory.config.api_key,))) from None
+
+
 def start_campaign_setup_operation(
     payload: dict,
     *,
@@ -479,6 +497,7 @@ __all__ = [
     "start_rephrase_operation",
     "start_reroll_operation",
     "start_campaign_setup_operation",
+    "generate_preset_campaign_setup",
     "switch_save",
     "test_model_connection",
     "undo_last_turn",

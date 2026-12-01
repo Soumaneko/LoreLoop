@@ -90,13 +90,35 @@ export function clonePreset(preset) {
   return JSON.parse(JSON.stringify(preset));
 }
 
+export function campaignSetupForEditor(proposal, defaults = {}) {
+  const power = proposal?.public_power_baseline;
+  return {
+    ...defaults,
+    ...(proposal || {}),
+    ...(power ? {
+      power_source: power.source,
+      power_prevalence: power.prevalence,
+      power_learning_difficulty: power.learning_difficulty,
+      power_limitation: power.limitation,
+    } : {}),
+    peoples_and_beings: Array.isArray(proposal?.peoples_and_beings)
+      ? proposal.peoples_and_beings
+      : [],
+    dominant_powers: Array.isArray(proposal?.dominant_powers)
+      ? proposal.dominant_powers
+      : [],
+    major_world_conflicts: Array.isArray(proposal?.major_world_conflicts)
+      ? proposal.major_world_conflicts
+      : [],
+  };
+}
+
 export function normalizeLoadedPreset(raw) {
   const base = createEmptyPreset();
   if (!raw || typeof raw !== "object") return base;
   const copy = clonePreset(raw);
   const worldStyle = copy.config?.world_style;
   const customStyle = worldStyle && (worldStyle === "自定义" || !WORLD_STYLES.includes(worldStyle));
-  const power = copy.campaign_setup?.public_power_baseline;
   return {
     ...base,
     ...copy,
@@ -111,25 +133,7 @@ export function normalizeLoadedPreset(raw) {
         ? copy.config.protagonist_abilities
         : [],
     },
-    campaign_setup: {
-      ...base.campaign_setup,
-      ...(copy.campaign_setup || {}),
-      ...(power ? {
-        power_source: power.source,
-        power_prevalence: power.prevalence,
-        power_learning_difficulty: power.learning_difficulty,
-        power_limitation: power.limitation,
-      } : {}),
-      peoples_and_beings: Array.isArray(copy.campaign_setup?.peoples_and_beings)
-        ? copy.campaign_setup.peoples_and_beings
-        : [],
-      dominant_powers: Array.isArray(copy.campaign_setup?.dominant_powers)
-        ? copy.campaign_setup.dominant_powers
-        : [],
-      major_world_conflicts: Array.isArray(copy.campaign_setup?.major_world_conflicts)
-        ? copy.campaign_setup.major_world_conflicts
-        : [],
-    },
+    campaign_setup: campaignSetupForEditor(copy.campaign_setup, base.campaign_setup),
     opening: {
       ...base.opening,
       ...(copy.opening || {}),
@@ -406,14 +410,35 @@ function cleanLines(value) {
     .filter(Boolean);
 }
 
-export function serializePresetForSave(draft) {
-  const mode = draft.opening?.mode === "authored" ? "authored" : "auto";
-  const cfg = draft.config || {};
-  const setup = draft.campaign_setup || {};
-  const opening = draft.opening || {};
+export function serializePresetConfig(cfg = {}) {
   const parsedAge = cfg.protagonist_age === "" || cfg.protagonist_age === null || cfg.protagonist_age === undefined
     ? null
     : Number.parseInt(String(cfg.protagonist_age), 10);
+  return {
+    version: 4,
+    world_name: String(cfg.world_name || "").trim(),
+    ability_system: cfg.ability_system || "魔法",
+    world_style: cfg.world_style === "自定义" ? String(cfg.custom_world_style || "").trim() : cfg.world_style || "古典奇幻",
+    custom_ability_system: cfg.ability_system === "自定义" ? cleanOptionalText(cfg.custom_ability_system) : null,
+    protagonist_name: String(cfg.protagonist_name || "").trim(),
+    protagonist_gender: cfg.protagonist_gender || "男",
+    protagonist_age: Number.isNaN(parsedAge) ? null : parsedAge,
+    protagonist_introduction: String(cfg.protagonist_introduction || "").trim(),
+    protagonist_abilities: (cfg.protagonist_abilities || [])
+      .map((a) => ({
+        name: String(a?.name || "").trim(),
+        description: String(a?.description || "").trim(),
+      }))
+      .filter((a) => a.name),
+    story_expectation: String(cfg.story_expectation || "").trim(),
+    failure_severity: cfg.failure_severity || "适中",
+  };
+}
+
+export function serializePresetForSave(draft) {
+  const mode = draft.opening?.mode === "authored" ? "authored" : "auto";
+  const setup = draft.campaign_setup || {};
+  const opening = draft.opening || {};
 
   const settings = (draft.settings || []).map((s) => ({
     key: s.key,
@@ -491,7 +516,6 @@ export function serializePresetForSave(draft) {
   });
 
   const activeNpcKeys = new Set(npcs.filter((n) => n.status === "active").map((n) => n.key));
-  const day = Number.parseInt(String(opening.world_clock?.day ?? 1), 10);
   const money = Number.parseInt(String(opening.resources?.money ?? ""), 10);
   const resources = {
     money: Number.isNaN(money) ? null : Math.max(0, money),
@@ -516,7 +540,7 @@ export function serializePresetForSave(draft) {
       : null,
     temporary_assets: cleanLines(opening.temporary_assets),
     world_clock: {
-      day: Number.isNaN(day) || day < 1 ? 1 : day,
+      day: 1,
       phase: opening.world_clock?.phase || "清晨",
     },
     participant_keys: (opening.participant_keys || []).filter((k) => activeNpcKeys.has(k)),
@@ -530,25 +554,7 @@ export function serializePresetForSave(draft) {
     schema_version: 1,
     name: String(draft.name || "").trim(),
     description: String(draft.description || "").trim(),
-    config: {
-      version: 4,
-      world_name: String(cfg.world_name || "").trim(),
-      ability_system: cfg.ability_system || "魔法",
-      world_style: cfg.world_style === "自定义" ? String(cfg.custom_world_style || "").trim() : cfg.world_style || "古典奇幻",
-      custom_ability_system: cfg.ability_system === "自定义" ? cleanOptionalText(cfg.custom_ability_system) : null,
-      protagonist_name: String(cfg.protagonist_name || "").trim(),
-      protagonist_gender: cfg.protagonist_gender || "男",
-      protagonist_age: Number.isNaN(parsedAge) ? null : parsedAge,
-      protagonist_introduction: String(cfg.protagonist_introduction || "").trim(),
-      protagonist_abilities: (cfg.protagonist_abilities || [])
-        .map((a) => ({
-          name: String(a?.name || "").trim(),
-          description: String(a?.description || "").trim(),
-        }))
-        .filter((a) => a.name),
-      story_expectation: String(cfg.story_expectation || "").trim(),
-      failure_severity: cfg.failure_severity || "适中",
-    },
+    config: serializePresetConfig(draft.config),
     campaign_setup: {
       version: 2,
       currency_unit: String(setup.currency_unit || "").trim(),
@@ -583,4 +589,119 @@ export function presetSummaryCounts(preset) {
     activeEvents: events.filter((e) => e.status === "hidden").length,
     preparedEvents: events.filter((e) => e.status === "prepared").length,
   };
+}
+
+function compactKey(value) {
+  return String(value || "").replace(/\s+/g, "").toLowerCase();
+}
+
+export function validatePresetDraft(payload, rawDraft = null) {
+  const errors = {};
+  let first = null;
+  const stepErrors = { basic: false, settings: false, npcs: false, events: false };
+
+  const fail = (step, path, message, index = null) => {
+    if (errors[path]) return;
+    errors[path] = message;
+    stepErrors[step] = true;
+    if (!first) first = { step, index, path, message };
+  };
+
+  const cfg = payload.config || {};
+  const setup = payload.campaign_setup || {};
+  const power = setup.public_power_baseline || {};
+  const opening = payload.opening || {};
+
+  if (!payload.name) fail("basic", "name", "请填写预设名称");
+  if (!cfg.world_name) fail("basic", "config.world_name", "请填写世界名称");
+  if (!cfg.world_style) {
+    fail("basic", rawDraft?.config?.world_style === "自定义" ? "config.custom_world_style" : "config.world_style", "请填写世界风格");
+  }
+  if (cfg.ability_system === "自定义" && !cfg.custom_ability_system) {
+    fail("basic", "config.custom_ability_system", "请填写自定义能力体系");
+  }
+  if (!cfg.protagonist_name) fail("basic", "config.protagonist_name", "请填写主角姓名");
+  if (!cfg.protagonist_introduction) fail("basic", "config.protagonist_introduction", "请填写主角介绍");
+  if (!cfg.story_expectation) fail("basic", "config.story_expectation", "请填写故事期待");
+
+  if (!setup.currency_unit) fail("basic", "campaign_setup.currency_unit", "请填写货币单位");
+  if (!setup.civilization_baseline) fail("basic", "campaign_setup.civilization_baseline", "请填写文明与技术基准");
+  if (!setup.peoples_and_beings?.length) {
+    fail("basic", "campaign_setup.peoples_and_beings", "请至少填写 1 项主要存在主体");
+  } else if (setup.peoples_and_beings.length > 6 || setup.peoples_and_beings.some((v) => v.length > 10)) {
+    fail("basic", "campaign_setup.peoples_and_beings", "最多 6 项，每项不超过 10 字");
+  }
+  if (!setup.dominant_powers?.length) {
+    fail("basic", "campaign_setup.dominant_powers", "请至少填写 1 项主导势力");
+  } else if (setup.dominant_powers.length > 3 || setup.dominant_powers.some((v) => v.length > 10)) {
+    fail("basic", "campaign_setup.dominant_powers", "填写 1 至 3 项，每项不超过 10 字");
+  }
+  if (!power.source) fail("basic", "campaign_setup.power_source", "请填写力量来源");
+  if (!power.limitation) fail("basic", "campaign_setup.power_limitation", "请填写力量限制");
+  if (!setup.major_world_conflicts?.length) {
+    fail("basic", "campaign_setup.major_world_conflicts", "请至少填写 1 项世界主要冲突");
+  } else if (setup.major_world_conflicts.length > 2 || setup.major_world_conflicts.some((v) => v.length > 50)) {
+    fail("basic", "campaign_setup.major_world_conflicts", "填写 1 至 2 项，每项不超过 50 字");
+  }
+
+  if (!opening.location?.name) fail("basic", "opening.location.name", "请填写起始地点");
+  if (!opening.location?.description) fail("basic", "opening.location.description", "请填写地点描述");
+  if (opening.mode === "authored" && !String(opening.scene_text || "").trim()) {
+    fail("basic", "opening.scene_text", "请填写开场正文");
+  }
+
+  const seenSettingNames = new Set();
+  (payload.settings || []).forEach((s, i) => {
+    if (!s.name) fail("settings", `settings.${i}.name`, "请填写设定名称", i);
+    else if (s.name.length > 10) fail("settings", `settings.${i}.name`, "设定名称不超过 10 字", i);
+    else {
+      const k = compactKey(s.name);
+      if (seenSettingNames.has(k)) fail("settings", `settings.${i}.name`, "设定名称与其他条目重复", i);
+      seenSettingNames.add(k);
+    }
+    if (!s.summary) fail("settings", `settings.${i}.summary`, "请填写设定概要", i);
+    const totalFacts = (s.public_facts?.length || 0) + (s.hidden_facts?.length || 0);
+    if (!totalFacts) fail("settings", `settings.${i}.facts`, "请至少填写一条公开事实或隐情", i);
+  });
+
+  const seenNpcNames = new Set(cfg.protagonist_name ? [compactKey(cfg.protagonist_name)] : []);
+  (payload.npcs || []).forEach((n, i) => {
+    if (!n.name) fail("npcs", `npcs.${i}.name`, "请填写人物姓名", i);
+    else {
+      const k = compactKey(n.name);
+      if (seenNpcNames.has(k)) fail("npcs", `npcs.${i}.name`, "姓名与主角或其他人物重复", i);
+      seenNpcNames.add(k);
+    }
+    if (!n.role) fail("npcs", `npcs.${i}.role`, "请填写身份", i);
+    if (!n.appearance) fail("npcs", `npcs.${i}.appearance`, "请填写外貌特征", i);
+    if (!n.personality_trait) fail("npcs", `npcs.${i}.personality_trait`, "请填写性格特质", i);
+    if (!n.core_motivation) fail("npcs", `npcs.${i}.core_motivation`, "请填写核心动机", i);
+    if (!n.hidden_secret) fail("npcs", `npcs.${i}.hidden_secret`, "请填写隐藏秘密", i);
+    if (!n.conflict_style) fail("npcs", `npcs.${i}.conflict_style`, "请填写冲突风格", i);
+    if (!n.social_style) fail("npcs", `npcs.${i}.social_style`, "请填写社交风格", i);
+  });
+
+  (payload.events || []).forEach((e, i) => {
+    if (!e.title) fail("events", `events.${i}.title`, "请填写事件标题", i);
+    if (!Number.isInteger(e.duration_phases) || e.duration_phases < 1 || e.duration_phases > 140) {
+      fail("events", `events.${i}.duration_phases`, "持续时段须为 1 至 140 的整数", i);
+    }
+    if (!e.subject) fail("events", `events.${i}.subject`, "请填写事件主体", i);
+    if (!e.conception) fail("events", `events.${i}.conception`, "请填写幕后脉络", i);
+    if (!e.intent) fail("events", `events.${i}.intent`, "请填写推进目标", i);
+    if (!e.plan) fail("events", `events.${i}.plan`, "请填写执行手段", i);
+    if (!e.macro_intent) fail("events", `events.${i}.macro_intent`, "请填写深层意图", i);
+    if (!e.current_situation?.length) fail("events", `events.${i}.current_situation`, "请至少填写一条初始局势", i);
+    if (!e.world_impact?.description) fail("events", `events.${i}.world_impact`, "请填写若无人干预的后果", i);
+    if (!e.hook_pool?.length) {
+      fail("events", `events.${i}.hooks`, "请至少添加一条事件线索", i);
+    } else {
+      e.hook_pool.forEach((h, hi) => {
+        if (!h.content) fail("events", `events.${i}.hook_pool.${hi}.content`, "请填写线索描述", i);
+        if (!h.trigger_anchors?.length) fail("events", `events.${i}.hook_pool.${hi}.trigger_anchors`, "请至少填写一个触发关键词", i);
+      });
+    }
+  });
+
+  return { errors, first, stepErrors, valid: !first };
 }

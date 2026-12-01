@@ -1,6 +1,6 @@
 import {
   createUserOpeningPreset,
-  downloadUserOpeningPreset,
+  generatePresetCampaignSetup,
   getUserOpeningPreset,
   updateUserOpeningPreset,
   validateUserOpeningPresetImport,
@@ -11,6 +11,7 @@ import {
   SETTING_KINDS,
   SETTING_KIND_LABELS,
   WORLD_STYLES,
+  campaignSetupForEditor,
   createEmptyEvent,
   createEmptyFact,
   createEmptyHook,
@@ -24,10 +25,19 @@ import {
   removeEvent,
   removeNpc,
   removeSetting,
+  serializePresetConfig,
   serializePresetForSave,
   setEventStatus,
   setNpcStatus,
+  validatePresetDraft,
 } from "./preset_draft.js";
+
+const STEPS = [
+  ["basic", "基础设定"],
+  ["settings", "世界设定"],
+  ["npcs", "人物"],
+  ["events", "事件"],
+];
 
 const ABILITY_SYSTEMS = ["无超自然", "低超自然", "魔法", "灵能", "科技奇迹", "自定义"];
 const GENDERS = ["男", "女", "其他"];
@@ -149,6 +159,9 @@ export function createPresetEditor({
   let selectedEventIdx = 0;
   let busy = false;
   let editorError = "";
+  let fieldErrors = {};
+  let generatingSetup = false;
+  let setupError = "";
 
   let importFile = null;
   let importPreview = null;
@@ -184,9 +197,58 @@ export function createPresetEditor({
     }));
   }
 
+  function clearFieldError(path, wrap, control) {
+    if (!path || !fieldErrors[path]) return;
+    delete fieldErrors[path];
+    wrap?.classList.remove("is-invalid");
+    control?.removeAttribute("aria-invalid");
+    wrap?.querySelector(".preset-field-error")?.remove();
+  }
+
+  function hasPrefixError(prefix) {
+    return Object.keys(fieldErrors).some((key) => key === prefix || key.startsWith(`${prefix}.`));
+  }
+
+  function hasStepError(step) {
+    if (step === "basic") {
+      return Object.keys(fieldErrors).some(
+        (key) => !key.startsWith("settings.") && !key.startsWith("npcs.") && !key.startsWith("events."),
+      );
+    }
+    return hasPrefixError(step);
+  }
+
+  function boundField(labelText, control, { required = false, note = "", wide = false, errorPath = null } = {}) {
+    const wrap = field(labelText, control, { required, note, wide });
+    if (errorPath) {
+      control.dataset.errorPath = errorPath;
+      const err = fieldErrors[errorPath];
+      if (err) {
+        wrap.classList.add("is-invalid");
+        control.setAttribute("aria-invalid", "true");
+        const msg = node("small", "preset-field-error", err);
+        msg.setAttribute("role", "alert");
+        wrap.append(msg);
+      }
+      const clear = () => clearFieldError(errorPath, wrap, control);
+      control.addEventListener("input", clear);
+      control.addEventListener("change", clear);
+    }
+    return wrap;
+  }
+
+  function focusInvalidField(path) {
+    const target = container?.querySelector(`[data-error-path="${CSS.escape(path)}"]`);
+    if (!target) return;
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (typeof target.focus === "function") target.focus({ preventScroll: true });
+  }
+
   async function open({ presetId: id = null, tab = "basic" } = {}) {
     activeTab = tab || "basic";
     editorError = "";
+    fieldErrors = {};
+    setupError = "";
     importFile = null;
     importPreview = null;
     importError = "";
@@ -224,56 +286,78 @@ export function createPresetEditor({
     if (busy || !canManage()) return;
     editorError = "";
     const payload = serializePresetForSave(draft);
+    const check = validatePresetDraft(payload, draft);
+    if (!check.valid) {
+      fieldErrors = check.errors;
+      activeTab = check.first.step;
+      if (check.first.step === "settings" && check.first.index !== null) selectedSettingIdx = check.first.index;
+      if (check.first.step === "npcs" && check.first.index !== null) selectedNpcIdx = check.first.index;
+      if (check.first.step === "events" && check.first.index !== null) selectedEventIdx = check.first.index;
+      render();
+      focusInvalidField(check.first.path);
+      showToast("请补充标红的必填项");
+      return;
+    }
+    fieldErrors = {};
     setBusy(true);
+    let savedId = null;
     try {
       const saved = presetId
         ? await updateUserOpeningPreset(presetId, payload)
         : await createUserOpeningPreset(payload);
       presetId = saved.id;
+      savedId = saved.id;
       draft = normalizeLoadedPreset(saved.preset);
       markBaseline();
       onSaved?.(presetId);
-      showToast(startAfter ? "预设已保存，正在创建旅程……" : "预设已保存");
-      render();
-      if (startAfter) {
-        setBusy(false);
-        await onStartPreset({ user_preset_id: presetId });
-        return;
-      }
+      showToast(startAfter ? "预设已保存，正在创建存档……" : "预设已保存");
     } catch (cause) {
       reportError?.(cause);
-      editorError = cause?.message || "保存失败，请检查必填项。";
-      render();
-      document.getElementById("presetEditorError")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      editorError = cause?.message || "保存失败，请检查填写内容。";
     } finally {
       setBusy(false);
     }
+    render();
+    if (editorError) {
+      document.getElementById("presetEditorError")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    if (startAfter && savedId) {
+      await onStartPreset({ user_preset_id: savedId });
+    }
   }
 
-  async function handleExportCurrent() {
-    if (busy || !presetId) return;
+  function goToStep(step, focusId = "presetEditorTitle") {
+    if (busy) return;
+    activeTab = step;
+    render();
+    window.scrollTo({ top: 0, behavior: "instant" });
+    document.getElementById(focusId)?.focus({ preventScroll: true });
+  }
+
+  async function generateCampaignSetup() {
+    if (busy || !canManage()) return;
+    const config = serializePresetConfig(draft.config);
+    generatingSetup = true;
+    setupError = "";
     setBusy(true);
+    render();
     try {
-      const file = await downloadUserOpeningPreset(presetId);
-      const url = URL.createObjectURL(file.blob);
-      const link = node("a");
-      link.href = url;
-      link.download = file.filename;
-      document.body.append(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 0);
-      showToast("预设 JSON 已导出");
+      const result = await generatePresetCampaignSetup(config);
+      draft.campaign_setup = campaignSetupForEditor(result.campaign_setup);
+      showToast("世界惯例已回填");
     } catch (cause) {
-      reportError?.(cause);
-      showToast(cause?.message || "导出失败");
+      setupError = cause?.message || "世界惯例生成失败，请重试。";
     } finally {
+      generatingSetup = false;
       setBusy(false);
+      render();
+      document.getElementById("generatePresetCampaignSetupBtn")?.focus({ preventScroll: true });
     }
   }
 
   function selectImportFile(files) {
-    if (busy || !files?.length) return;
+    if (busy || activeTab !== "import" || !files?.length) return;
     importFile = null;
     importPreview = null;
     importError = "";
@@ -321,9 +405,8 @@ export function createPresetEditor({
     importPreview = null;
     importFile = null;
     importError = "";
-    activeTab = "basic";
     showToast("预设已导入，请保存");
-    render();
+    goToStep("basic");
   }
 
   function renderBasicTab() {
@@ -335,15 +418,15 @@ export function createPresetEditor({
     // Group 1: Preset Name & Description
     const g1 = node("div", "creation-group");
     const g1h = node("div", "creation-group-heading");
-    g1h.append(node("h2", "", "预设名称"), node("p", "", "用于在预设库中识别这套开局"));
+    g1h.append(node("h2", "", "预设名称"), node("p", "", "用于在预设列表中识别这套开局"));
     const g1f = node("div", "creation-fields");
     g1f.append(
-      field("预设名称", textInput(draft.name, (v) => {
+      boundField("预设名称", textInput(draft.name, (v) => {
         draft.name = v;
         const h1 = document.getElementById("presetEditorTitle");
         if (h1) h1.textContent = v.trim() || (presetId ? "编辑预设" : "新建预设");
-      }, { placeholder: "例如：雾港钟楼夜", maxLength: 80 }), { required: true, wide: true }),
-      field("简介", textareaInput(draft.description, (v) => { draft.description = v; }, { rows: 2, placeholder: "简短介绍这套开局的氛围与看点", maxLength: 600 }), { wide: true }),
+      }, { placeholder: "例如：雾港钟楼夜", maxLength: 80 }), { required: true, wide: true, errorPath: "name" }),
+      boundField("简介", textareaInput(draft.description, (v) => { draft.description = v; }, { rows: 2, placeholder: "简短介绍这套开局的氛围与看点", maxLength: 600 }), { wide: true }),
     );
     g1.append(g1h, g1f);
 
@@ -351,44 +434,55 @@ export function createPresetEditor({
     const g2 = node("div", "creation-group");
     const g2h = node("div", "creation-group-heading");
     g2h.append(node("h2", "", "世界与主角"), node("p", "", "故事发生在哪里，你将扮演谁"));
-    const g2f = node("div", "creation-fields");
+    const g2f = node("fieldset", "creation-fields preset-fields-group");
+    g2f.disabled = generatingSetup;
     g2f.append(
-      field("世界名称", textInput(cfg.world_name, (v) => { cfg.world_name = v; }, { placeholder: "例如：雾港旧城" }), { required: true }),
-      field("世界风格", selectInput(WORLD_STYLES, cfg.world_style, (v) => { cfg.world_style = v; render(); }), { required: true }),
-      field("能力体系", selectInput(ABILITY_SYSTEMS, cfg.ability_system, (v) => { cfg.ability_system = v; render(); }), { required: true }),
-      field("失败惩罚", selectInput(FAILURE_SEVERITIES, cfg.failure_severity, (v) => { cfg.failure_severity = v; }), { required: true }),
+      boundField("世界名称", textInput(cfg.world_name, (v) => { cfg.world_name = v; }, { placeholder: "例如：雾港旧城" }), { required: true, errorPath: "config.world_name" }),
+      boundField("世界风格", selectInput(WORLD_STYLES, cfg.world_style, (v) => { cfg.world_style = v; render(); }), { required: true, errorPath: "config.world_style" }),
+      boundField("能力体系", selectInput(ABILITY_SYSTEMS, cfg.ability_system, (v) => { cfg.ability_system = v; render(); }), { required: true }),
+      boundField("失败惩罚", selectInput(FAILURE_SEVERITIES, cfg.failure_severity, (v) => { cfg.failure_severity = v; }), { required: true }),
     );
     if (cfg.world_style === "自定义") {
-      g2f.append(field("自定义世界风格", textareaInput(cfg.custom_world_style || "", (v) => { cfg.custom_world_style = v; }, { rows: 2, placeholder: "描述这个世界的美学、氛围与时代特征" }), { required: true, wide: true }));
+      g2f.append(boundField("自定义世界风格", textareaInput(cfg.custom_world_style || "", (v) => { cfg.custom_world_style = v; }, { rows: 2, placeholder: "描述这个世界的美学、氛围与时代特征" }), { required: true, wide: true, errorPath: "config.custom_world_style" }));
     }
     if (cfg.ability_system === "自定义") {
-      g2f.append(field("自定义能力体系", textareaInput(cfg.custom_ability_system || "", (v) => { cfg.custom_ability_system = v; }, { rows: 2, placeholder: "说明这个世界的能力来源、边界与常见形式" }), { required: true, wide: true }));
+      g2f.append(boundField("自定义能力体系", textareaInput(cfg.custom_ability_system || "", (v) => { cfg.custom_ability_system = v; }, { rows: 2, placeholder: "说明这个世界的能力来源、边界与常见形式" }), { required: true, wide: true, errorPath: "config.custom_ability_system" }));
     }
     g2f.append(
-      field("主角姓名", textInput(cfg.protagonist_name, (v) => { cfg.protagonist_name = v; }, { placeholder: "例如：沈砚" }), { required: true }),
-      field("性别", selectInput(GENDERS, cfg.protagonist_gender, (v) => { cfg.protagonist_gender = v; }), { required: true }),
-      field("年龄", textInput(cfg.protagonist_age ?? "", (v) => { cfg.protagonist_age = v; }, { type: "number", min: 0, placeholder: "留空不限" })),
+      boundField("主角姓名", textInput(cfg.protagonist_name, (v) => { cfg.protagonist_name = v; }, { placeholder: "例如：沈砚" }), { required: true, errorPath: "config.protagonist_name" }),
+      boundField("性别", selectInput(GENDERS, cfg.protagonist_gender, (v) => { cfg.protagonist_gender = v; }), { required: true }),
+      boundField("年龄", textInput(cfg.protagonist_age ?? "", (v) => { cfg.protagonist_age = v; }, { type: "number", min: 0, placeholder: "留空不限" })),
       node("div"),
-      field("主角介绍", textareaInput(cfg.protagonist_introduction, (v) => { cfg.protagonist_introduction = v; }, { rows: 2, placeholder: "介绍主角的身份、过往与处境" }), { required: true, wide: true }),
-      field("故事期待", textareaInput(cfg.story_expectation, (v) => { cfg.story_expectation = v; }, { rows: 2, placeholder: "希望这段旅程侧重怎样的体验与走向", maxLength: 1200 }), { required: true, wide: true }),
+      boundField("主角介绍", textareaInput(cfg.protagonist_introduction, (v) => { cfg.protagonist_introduction = v; }, { rows: 2, placeholder: "介绍主角的身份、过往与处境" }), { required: true, wide: true, errorPath: "config.protagonist_introduction" }),
+      boundField("故事期待", textareaInput(cfg.story_expectation, (v) => { cfg.story_expectation = v; }, { rows: 2, placeholder: "希望这段旅程侧重怎样的体验与走向", maxLength: 1200 }), { required: true, wide: true, errorPath: "config.story_expectation" }),
     );
     g2.append(g2h, g2f);
 
     // Group 3: World Conventions (CampaignSetupProposal — required in both modes)
     const g3 = node("div", "creation-group");
-    const g3h = node("div", "creation-group-heading");
+    const g3h = node("div", "creation-group-heading preset-campaign-heading");
     g3h.append(node("h2", "", "世界惯例"), node("p", "", "这个世界的日常秩序与力量边界"));
-    const g3f = node("div", "creation-fields");
+    const generate = button(generatingSetup ? "正在生成……" : "生成世界惯例", "journey-secondary", generateCampaignSetup);
+    generate.id = "generatePresetCampaignSetupBtn";
+    generate.disabled = busy || !canManage();
+    g3h.append(generate);
+    const g3f = node("fieldset", "creation-fields preset-fields-group");
+    g3f.disabled = generatingSetup;
+    if (generatingSetup || setupError) {
+      const status = node("div", `wide preset-inline-status${setupError ? " is-error" : ""}`, setupError || "正在根据基础设定生成世界惯例，请稍候……");
+      status.setAttribute("role", setupError ? "alert" : "status");
+      g3f.append(status);
+    }
     g3f.append(
-      field("货币单位", textInput(setup.currency_unit, (v) => { setup.currency_unit = v; }, { placeholder: "例如：银币", maxLength: 40 }), { required: true }),
-      field("力量普及率", selectInput(POWER_PREVALENCES, setup.power_prevalence, (v) => { setup.power_prevalence = v; }), { required: true }),
-      field("文明与技术基准", textareaInput(setup.civilization_baseline, (v) => { setup.civilization_baseline = v; }, { rows: 2, placeholder: "概括普通人日常可用的技术与生产水平", maxLength: 200 }), { required: true, wide: true }),
-      field("主要存在主体", textareaInput((setup.peoples_and_beings || []).join("\n"), (v) => { setup.peoples_and_beings = v.split(/\r?\n/); }, { rows: 2, placeholder: "每行一项，每项不超过 10 字" }), { required: true, note: "每行一项" }),
-      field("主导势力", textareaInput((setup.dominant_powers || []).join("\n"), (v) => { setup.dominant_powers = v.split(/\r?\n/); }, { rows: 2, placeholder: "每行一项，1 至 3 项，每项不超过 10 字" }), { required: true, note: "1–3 项" }),
-      field("力量来源", textInput(setup.power_source, (v) => { setup.power_source = v; }, { placeholder: "例如：魔法", maxLength: 120 }), { required: true }),
-      field("力量习得难度", selectInput(POWER_DIFFICULTIES, setup.power_learning_difficulty, (v) => { setup.power_learning_difficulty = v; }), { required: true }),
-      field("力量限制", textareaInput(setup.power_limitation, (v) => { setup.power_limitation = v; }, { rows: 2, placeholder: "概括这套力量不能突破的边界", maxLength: 80 }), { required: true, wide: true }),
-      field("世界主要冲突", textareaInput((setup.major_world_conflicts || []).join("\n"), (v) => { setup.major_world_conflicts = v.split(/\r?\n/); }, { rows: 2, placeholder: "每行一项，1 至 2 项，每项不超过 50 字" }), { required: true, wide: true, note: "1–2 项" }),
+      boundField("货币单位", textInput(setup.currency_unit, (v) => { setup.currency_unit = v; }, { placeholder: "例如：银币", maxLength: 40 }), { required: true, errorPath: "campaign_setup.currency_unit" }),
+      boundField("力量普及率", selectInput(POWER_PREVALENCES, setup.power_prevalence, (v) => { setup.power_prevalence = v; }), { required: true }),
+      boundField("文明与技术基准", textareaInput(setup.civilization_baseline, (v) => { setup.civilization_baseline = v; }, { rows: 2, placeholder: "概括普通人日常可用的技术与生产水平", maxLength: 200 }), { required: true, wide: true, errorPath: "campaign_setup.civilization_baseline" }),
+      boundField("主要存在主体", textareaInput((setup.peoples_and_beings || []).join("\n"), (v) => { setup.peoples_and_beings = v.split(/\r?\n/); }, { rows: 2, placeholder: "每行一项，每项不超过 10 字" }), { required: true, note: "每行一项", errorPath: "campaign_setup.peoples_and_beings" }),
+      boundField("主导势力", textareaInput((setup.dominant_powers || []).join("\n"), (v) => { setup.dominant_powers = v.split(/\r?\n/); }, { rows: 2, placeholder: "每行一项，1 至 3 项，每项不超过 10 字" }), { required: true, note: "1–3 项", errorPath: "campaign_setup.dominant_powers" }),
+      boundField("力量来源", textInput(setup.power_source, (v) => { setup.power_source = v; }, { placeholder: "例如：魔法", maxLength: 120 }), { required: true, errorPath: "campaign_setup.power_source" }),
+      boundField("力量习得难度", selectInput(POWER_DIFFICULTIES, setup.power_learning_difficulty, (v) => { setup.power_learning_difficulty = v; }), { required: true }),
+      boundField("力量限制", textareaInput(setup.power_limitation, (v) => { setup.power_limitation = v; }, { rows: 2, placeholder: "概括这套力量不能突破的边界", maxLength: 80 }), { required: true, wide: true, errorPath: "campaign_setup.power_limitation" }),
+      boundField("世界主要冲突", textareaInput((setup.major_world_conflicts || []).join("\n"), (v) => { setup.major_world_conflicts = v.split(/\r?\n/); }, { rows: 2, placeholder: "每行一项，1 至 2 项，每项不超过 50 字" }), { required: true, wide: true, note: "1–2 项", errorPath: "campaign_setup.major_world_conflicts" }),
     );
     g3.append(g3h, g3f);
 
@@ -397,17 +491,12 @@ export function createPresetEditor({
     const g4h = node("div", "creation-group-heading");
     g4h.append(node("h2", "", "开场局面"), node("p", "", "故事拉开帷幕时的地点、时间与在场人物"));
     const g4f = node("div", "creation-fields");
-    const clockWrap = node("div", "preset-clock-row");
-    clockWrap.append(
-      textInput(opening.world_clock?.day ?? 1, (v) => { opening.world_clock.day = v; }, { type: "number", min: 1, placeholder: "第几日" }),
-      selectInput(CLOCK_PHASES, opening.world_clock?.phase || "清晨", (v) => { opening.world_clock.phase = v; }),
-    );
     g4f.append(
-      field("起始地点", textInput(opening.location?.name || "", (v) => { opening.location.name = v; }, { placeholder: "例如：钟楼典当行" }), { required: true }),
-      field("起始时间", clockWrap, { note: "默认第 1 日清晨" }),
-      field("地点描述", textareaInput(opening.location?.description || "", (v) => { opening.location.description = v; }, { rows: 2, placeholder: "描绘开场所在地的环境与氛围" }), { required: true, wide: true }),
-      field("初始金钱", textInput(opening.resources?.money ?? "", (v) => { opening.resources.money = v; }, { type: "number", min: 0 })),
-      field("主角初始状态", textInput(opening.visible_status || "", (v) => { opening.visible_status = v; }, { placeholder: "例如：旅途疲惫、大衣微湿" })),
+      boundField("起始地点", textInput(opening.location?.name || "", (v) => { opening.location.name = v; }, { placeholder: "例如：钟楼典当行" }), { required: true, errorPath: "opening.location.name" }),
+      boundField("起始时间", selectInput(CLOCK_PHASES, opening.world_clock?.phase || "清晨", (v) => { opening.world_clock.phase = v; })),
+      boundField("地点描述", textareaInput(opening.location?.description || "", (v) => { opening.location.description = v; }, { rows: 2, placeholder: "描绘开场所在地的环境与氛围" }), { required: true, wide: true, errorPath: "opening.location.description" }),
+      boundField("初始金钱", textInput(opening.resources?.money ?? "", (v) => { opening.resources.money = v; }, { type: "number", min: 0 })),
+      boundField("主角初始状态", textInput(opening.visible_status || "", (v) => { opening.visible_status = v; }, { placeholder: "例如：旅途疲惫、大衣微湿" })),
     );
 
     const activeNpcs = draft.npcs.filter((n) => n.status === "active");
@@ -441,21 +530,21 @@ export function createPresetEditor({
     autoBtn.setAttribute("aria-pressed", String(opening.mode !== "authored"));
     autoBtn.append(
       node("strong", "", "自动生成开场"),
-      node("small", "", "创建旅程后由系统根据你的设定撰写首章，生成后可自由审阅与修改。"),
+      node("small", "", "创建存档后由系统根据你的设定撰写首章，生成后可自由审阅与修改。"),
     );
     const authoredBtn = button("", "mode-card", () => { opening.mode = "authored"; render(); });
     authoredBtn.setAttribute("aria-pressed", String(opening.mode === "authored"));
     authoredBtn.append(
       node("strong", "", "自行撰写开场"),
-      node("small", "", "直接写好首章正文，创建旅程后立刻从这里开始冒险。"),
+      node("small", "", "直接写好首章正文，创建存档后立刻从这里开始游玩。"),
     );
     modeSwitch.append(autoBtn, authoredBtn);
     g5f.append(modeSwitch);
 
     if (opening.mode === "authored") {
       g5f.append(
-        field("开场正文", textareaInput(opening.scene_text || "", (v) => { opening.scene_text = v; }, { rows: 7, placeholder: "写下故事的第一章正文……" }), { required: true, wide: true }),
-        field("结尾引导语", textInput(opening.closing_prompt || "", (v) => { opening.closing_prompt = v; }, { placeholder: "例如：眼前的局面已然展开，你打算怎么做？", maxLength: 1200 }), { wide: true }),
+        boundField("开场正文", textareaInput(opening.scene_text || "", (v) => { opening.scene_text = v; }, { rows: 7, placeholder: "写下故事的第一章正文……" }), { required: true, wide: true, errorPath: "opening.scene_text" }),
+        boundField("结尾引导语", textInput(opening.closing_prompt || "", (v) => { opening.closing_prompt = v; }, { placeholder: "例如：眼前的局面已然展开，你打算怎么做？", maxLength: 1200 }), { wide: true }),
       );
     }
     g5.append(g5h, g5f);
@@ -483,6 +572,7 @@ export function createPresetEditor({
       btn.setAttribute("aria-selected", String(index === selectedSettingIdx));
       const rowHead = node("div", "asset-item-head");
       rowHead.append(node("span", "asset-item-name", item.name || "未命名设定"));
+      if (hasPrefixError(`settings.${index}`)) rowHead.append(node("span", "error-dot"));
       const kindLabel = SETTING_KIND_LABELS[item.kind] || item.kind;
       const pubCount = (item.public_facts || []).filter((f) => String(f.text || "").trim()).length;
       const hidCount = (item.hidden_facts || []).filter((f) => String(f.text || "").trim()).length;
@@ -521,15 +611,16 @@ export function createPresetEditor({
     editor.append(edHead);
 
     const fields = node("div", "creation-fields");
+    const sp = `settings.${selectedSettingIdx}`;
     fields.append(
-      field("名称", textInput(current.name, (v) => {
+      boundField("名称", textInput(current.name, (v) => {
         current.name = v;
         edHead.querySelector("h3").textContent = v.trim() || "未命名设定";
         const activeBtn = sidebar.querySelector('[aria-selected="true"] .asset-item-name');
         if (activeBtn) activeBtn.textContent = v.trim() || "未命名设定";
-      }, { maxLength: 10, placeholder: "最多 10 字" }), { required: true, note: "最多 10 字" }),
-      field("类型", selectInput(SETTING_KINDS, current.kind, (v) => { current.kind = v; render(); }), { required: true }),
-      field("概要", textareaInput(current.summary, (v) => { current.summary = v; }, { rows: 2, maxLength: 100, placeholder: "用一两句话概括这项设定（最多 100 字）" }), { required: true, wide: true, note: "最多 100 字" }),
+      }, { maxLength: 10, placeholder: "最多 10 字" }), { required: true, note: "最多 10 字", errorPath: `${sp}.name` }),
+      boundField("类型", selectInput(SETTING_KINDS, current.kind, (v) => { current.kind = v; render(); }), { required: true }),
+      boundField("概要", textareaInput(current.summary, (v) => { current.summary = v; }, { rows: 2, maxLength: 100, placeholder: "用一两句话概括这项设定（最多 100 字）" }), { required: true, wide: true, note: "最多 100 字", errorPath: `${sp}.summary` }),
     );
 
     const renderFactList = (title, listKey, max) => {
@@ -545,10 +636,23 @@ export function createPresetEditor({
       }
       wrap.append(bar);
       const list = node("div", "sub-list");
+      const factsErr = listKey === "public_facts" ? fieldErrors[`${sp}.facts`] : null;
       (current[listKey] || []).forEach((fact, fIdx) => {
         const row = node("div", "sub-row");
+        const input = textInput(fact.text, (v) => {
+          fact.text = v;
+          if (v.trim() && fieldErrors[`${sp}.facts`]) {
+            delete fieldErrors[`${sp}.facts`];
+            input.removeAttribute("aria-invalid");
+            wrap.querySelector(".preset-field-error")?.remove();
+          }
+        }, { maxLength: 120, placeholder: "填写一条具体事实" });
+        if (factsErr && fIdx === 0) {
+          input.setAttribute("aria-invalid", "true");
+          input.dataset.errorPath = `${sp}.facts`;
+        }
         row.append(
-          textInput(fact.text, (v) => { fact.text = v; }, { maxLength: 120, placeholder: "填写一条具体事实" }),
+          input,
           button("×", "journey-quiet journey-danger", () => {
             current[listKey].splice(fIdx, 1);
             render();
@@ -557,6 +661,12 @@ export function createPresetEditor({
         list.append(row);
       });
       wrap.append(list);
+      if (factsErr) {
+        const msg = node("small", "preset-field-error", factsErr);
+        msg.setAttribute("role", "alert");
+        if (!wrap.querySelector("[data-error-path]")) msg.dataset.errorPath = `${sp}.facts`;
+        wrap.append(msg);
+      }
       return wrap;
     };
 
@@ -608,9 +718,11 @@ export function createPresetEditor({
       const rowHead = node("div", "asset-item-head");
       rowHead.append(
         node("span", "asset-item-name", npc.name || "未命名人物"),
-        npc.status === "active"
-          ? node("span", "live-dot", "开局登场")
-          : node("span", "dormant-label", "留作伏笔"),
+        hasPrefixError(`npcs.${index}`)
+          ? node("span", "error-dot")
+          : npc.status === "active"
+            ? node("span", "live-dot", "开局登场")
+            : node("span", "dormant-label", "留作伏笔"),
       );
       btn.append(rowHead, node("span", "asset-item-sub", npc.role || "尚未填写身份"));
       sidebar.append(btn);
@@ -663,22 +775,23 @@ export function createPresetEditor({
     statusSwitch.append(activeBtn, prepBtn);
     fields.append(statusSwitch);
 
+    const np = `npcs.${selectedNpcIdx}`;
     fields.append(
-      field("姓名", textInput(current.name, (v) => {
+      boundField("姓名", textInput(current.name, (v) => {
         current.name = v;
         edHead.querySelector("h3").textContent = v.trim() || "未命名人物";
         const activeName = sidebar.querySelector('[aria-selected="true"] .asset-item-name');
         if (activeName) activeName.textContent = v.trim() || "未命名人物";
-      }, { maxLength: 120 }), { required: true }),
-      field("身份", textInput(current.role, (v) => { current.role = v; }, { placeholder: "例如：典当行东家" }), { required: true }),
-      field("外貌特征", textInput(current.appearance, (v) => { current.appearance = v; }, { placeholder: "衣着、神态与醒目特征" }), { required: true }),
-      field("性格特质", textInput(current.personality_trait, (v) => { current.personality_trait = v; }, { maxLength: 60, placeholder: "例如：精明克制、话留三分" }), { required: true }),
-      field("核心动机", textInput(current.core_motivation, (v) => { current.core_motivation = v; }, { placeholder: "这个人物最想达成或守住什么" }), { required: true, wide: true }),
-      field("隐藏秘密", textInput(current.hidden_secret, (v) => { current.hidden_secret = v; }, { placeholder: "外人不知晓的过往、弱点或算计" }), { required: true, wide: true }),
-      field("冲突风格", textInput(current.conflict_style, (v) => { current.conflict_style = v; }, { placeholder: "面对威胁或分歧时的行事方式" }), { required: true }),
-      field("社交风格", textInput(current.social_style, (v) => { current.social_style = v; }, { placeholder: "待人接物与说话方式" }), { required: true }),
-      field("所属势力", textInput(current.faction || "", (v) => { current.faction = v; })),
-      field("别名", textInput((current.aliases || []).join("，"), (v) => { current.aliases = v.split(/[，,]/); }, { placeholder: "多个别名用逗号分隔" })),
+      }, { maxLength: 120 }), { required: true, errorPath: `${np}.name` }),
+      boundField("身份", textInput(current.role, (v) => { current.role = v; }, { placeholder: "例如：典当行东家" }), { required: true, errorPath: `${np}.role` }),
+      boundField("外貌特征", textInput(current.appearance, (v) => { current.appearance = v; }, { placeholder: "衣着、神态与醒目特征" }), { required: true, errorPath: `${np}.appearance` }),
+      boundField("性格特质", textInput(current.personality_trait, (v) => { current.personality_trait = v; }, { maxLength: 60, placeholder: "例如：精明克制、话留三分" }), { required: true, errorPath: `${np}.personality_trait` }),
+      boundField("核心动机", textInput(current.core_motivation, (v) => { current.core_motivation = v; }, { placeholder: "这个人物最想达成或守住什么" }), { required: true, wide: true, errorPath: `${np}.core_motivation` }),
+      boundField("隐藏秘密", textInput(current.hidden_secret, (v) => { current.hidden_secret = v; }, { placeholder: "外人不知晓的过往、弱点或算计" }), { required: true, wide: true, errorPath: `${np}.hidden_secret` }),
+      boundField("冲突风格", textInput(current.conflict_style, (v) => { current.conflict_style = v; }, { placeholder: "面对威胁或分歧时的行事方式" }), { required: true, errorPath: `${np}.conflict_style` }),
+      boundField("社交风格", textInput(current.social_style, (v) => { current.social_style = v; }, { placeholder: "待人接物与说话方式" }), { required: true, errorPath: `${np}.social_style` }),
+      boundField("所属势力", textInput(current.faction || "", (v) => { current.faction = v; })),
+      boundField("别名", textInput((current.aliases || []).join("，"), (v) => { current.aliases = v.split(/[，,]/); }, { placeholder: "多个别名用逗号分隔" })),
     );
 
     if (draft.settings.length) {
@@ -723,9 +836,11 @@ export function createPresetEditor({
       const rowHead = node("div", "asset-item-head");
       rowHead.append(
         node("span", "asset-item-name", ev.title || "未命名事件"),
-        ev.status === "hidden"
-          ? node("span", "live-dot", "开局触发")
-          : node("span", "dormant-label", "备用事件"),
+        hasPrefixError(`events.${index}`)
+          ? node("span", "error-dot")
+          : ev.status === "hidden"
+            ? node("span", "live-dot", "开局触发")
+            : node("span", "dormant-label", "备用事件"),
       );
       btn.append(rowHead, node("span", "asset-item-sub", `预计持续 ${ev.duration_phases || 12} 个时段`));
       sidebar.append(btn);
@@ -768,21 +883,22 @@ export function createPresetEditor({
     statusSwitch.append(activeBtn, prepBtn);
     fields.append(statusSwitch);
 
+    const ep = `events.${selectedEventIdx}`;
     fields.append(
-      field("事件标题", textInput(current.title, (v) => {
+      boundField("事件标题", textInput(current.title, (v) => {
         current.title = v;
         edHead.querySelector("h3").textContent = v.trim() || "未命名事件";
         const activeName = sidebar.querySelector('[aria-selected="true"] .asset-item-name');
         if (activeName) activeName.textContent = v.trim() || "未命名事件";
-      }), { required: true }),
-      field("持续时段", textInput(current.duration_phases ?? 12, (v) => { current.duration_phases = v; }, { type: "number", min: 1, max: 140 }), { required: true, note: "1–140" }),
-      field("事件主旨", textInput(current.subject, (v) => { current.subject = v; }, { placeholder: "一句话概括正在发生什么事" }), { required: true, wide: true }),
-      field("幕后脉络", textareaInput(current.conception, (v) => { current.conception = v; }, { rows: 2, maxLength: 800, placeholder: "说明事件的起因、矛盾与推演方向" }), { required: true, wide: true }),
-      field("推进目标", textInput(current.intent, (v) => { current.intent = v; }, { placeholder: "事件主导方想达成什么" }), { required: true }),
-      field("执行手段", textInput(current.plan, (v) => { current.plan = v; }, { placeholder: "准备通过什么方式推进" }), { required: true }),
-      field("深层意图", textInput(current.macro_intent, (v) => { current.macro_intent = v; }, { placeholder: "这件事在更大局势中的意义" }), { required: true, wide: true }),
-      field("初始局势", textareaInput((current.current_situation || []).join("\n"), (v) => { current.current_situation = v.split(/\r?\n/); }, { rows: 2, placeholder: "每行一条当前已发生的背景事实" }), { required: true, wide: true, note: "每行一条" }),
-      field("若无人干预的后果", textareaInput(current.world_impact?.description || "", (v) => { current.world_impact = { description: v }; }, { rows: 2, placeholder: "事件到期仍未解决时，会对世界造成什么变化" }), { required: true, wide: true }),
+      }), { required: true, errorPath: `${ep}.title` }),
+      boundField("持续时段", textInput(current.duration_phases ?? 12, (v) => { current.duration_phases = v; }, { type: "number", min: 1, max: 140 }), { required: true, note: "1–140", errorPath: `${ep}.duration_phases` }),
+      boundField("事件主体", textInput(current.subject, (v) => { current.subject = v; }, { placeholder: "事件的核心行动方或因果主体，如某位人物、组织、群体或自然现象" }), { required: true, wide: true, errorPath: `${ep}.subject` }),
+      boundField("幕后脉络", textareaInput(current.conception, (v) => { current.conception = v; }, { rows: 2, maxLength: 800, placeholder: "说明事件的起因、矛盾与推演方向" }), { required: true, wide: true, errorPath: `${ep}.conception` }),
+      boundField("推进目标", textInput(current.intent, (v) => { current.intent = v; }, { placeholder: "事件主导方想达成什么" }), { required: true, errorPath: `${ep}.intent` }),
+      boundField("执行手段", textInput(current.plan, (v) => { current.plan = v; }, { placeholder: "准备通过什么方式推进" }), { required: true, errorPath: `${ep}.plan` }),
+      boundField("深层意图", textInput(current.macro_intent, (v) => { current.macro_intent = v; }, { placeholder: "这件事在更大局势中的意义" }), { required: true, wide: true, errorPath: `${ep}.macro_intent` }),
+      boundField("初始局势", textareaInput((current.current_situation || []).join("\n"), (v) => { current.current_situation = v.split(/\r?\n/); }, { rows: 2, placeholder: "每行一条当前已发生的背景事实" }), { required: true, wide: true, note: "每行一条", errorPath: `${ep}.current_situation` }),
+      boundField("若无人干预的后果", textareaInput(current.world_impact?.description || "", (v) => { current.world_impact = { description: v }; }, { rows: 2, placeholder: "事件到期仍未解决时，会对世界造成什么变化" }), { required: true, wide: true, errorPath: `${ep}.world_impact` }),
     );
 
     if (current.status === "prepared") {
@@ -888,11 +1004,42 @@ export function createPresetEditor({
         }));
       }
       top.append(topRight);
-      card.append(
-        top,
-        textInput(hook.content, (v) => { hook.content = v; }, { placeholder: "玩家能够察觉到的具体线索描述" }),
-        textInput((hook.trigger_anchors || []).join("，"), (v) => { hook.trigger_anchors = v.split(/[，,]/); }, { placeholder: "触发关键词（至少 1 个，逗号分隔，例如：码头，雾钟）" }),
-      );
+      const cPath = `${ep}.hook_pool.${hIdx}.content`;
+      const aPath = `${ep}.hook_pool.${hIdx}.trigger_anchors`;
+      const cInput = textInput(hook.content, (v) => {
+        hook.content = v;
+        if (v.trim() && fieldErrors[cPath]) {
+          delete fieldErrors[cPath];
+          cInput.removeAttribute("aria-invalid");
+          card.querySelector(`[data-err-for="${CSS.escape(cPath)}"]`)?.remove();
+        }
+      }, { placeholder: "玩家能够察觉到的具体线索描述" });
+      cInput.dataset.errorPath = cPath;
+      if (fieldErrors[cPath]) cInput.setAttribute("aria-invalid", "true");
+
+      const aInput = textInput((hook.trigger_anchors || []).join("，"), (v) => {
+        hook.trigger_anchors = v.split(/[，,]/);
+        if (v.trim() && fieldErrors[aPath]) {
+          delete fieldErrors[aPath];
+          aInput.removeAttribute("aria-invalid");
+          card.querySelector(`[data-err-for="${CSS.escape(aPath)}"]`)?.remove();
+        }
+      }, { placeholder: "触发关键词（至少 1 个，逗号分隔，例如：码头，雾钟）" });
+      aInput.dataset.errorPath = aPath;
+      if (fieldErrors[aPath]) aInput.setAttribute("aria-invalid", "true");
+
+      card.append(top, cInput);
+      if (fieldErrors[cPath]) {
+        const msg = node("small", "preset-field-error", fieldErrors[cPath]);
+        msg.dataset.errFor = cPath;
+        card.append(msg);
+      }
+      card.append(aInput);
+      if (fieldErrors[aPath]) {
+        const msg = node("small", "preset-field-error", fieldErrors[aPath]);
+        msg.dataset.errFor = aPath;
+        card.append(msg);
+      }
       hookList.append(card);
     });
     hookWrap.append(hookList);
@@ -908,7 +1055,6 @@ export function createPresetEditor({
     const group = node("div", "creation-group");
     const head = node("div", "creation-group-heading");
     head.append(
-      node("h2", "", "导入预设"),
       node("p", "", "每个 JSON 文件须包含一套完整预设。"),
     );
     const fields = node("div", "creation-fields");
@@ -944,7 +1090,7 @@ export function createPresetEditor({
     if (importPreview) {
       const okBox = node("div", "wide journey-notice preset-notice-ok");
       const counts = presetSummaryCounts(importPreview);
-      const msg = `“${importPreview.name}”（设定 ${counts.settings} · 人物 ${counts.npcs} · 事件 ${counts.events}）。确认后将替换编辑器中的内容，保存后才会写入预设库。`;
+      const msg = `“${importPreview.name}”（设定 ${counts.settings} · 人物 ${counts.npcs} · 事件 ${counts.events}）。确认后将建立新预设草稿，保存后才会写入我的预设。`;
       okBox.append(node("span", "", msg), button("确认导入", "primary-action", applyImportPreview));
       fields.append(okBox);
     }
@@ -957,6 +1103,8 @@ export function createPresetEditor({
   function renderFooter() {
     if (!footer) return;
     footer.replaceChildren();
+    footer.hidden = activeTab === "import";
+    if (footer.hidden) return;
     const counts = presetSummaryCounts(draft);
     const summary = node("div", "draft-summary");
     summary.append(
@@ -965,11 +1113,30 @@ export function createPresetEditor({
       document.createTextNode(" · 事件 "), node("strong", "", String(counts.events)),
     );
     const actions = node("div", "journey-heading-actions");
-    const saveBtn = button("保存预设", "journey-secondary", () => savePreset({ startAfter: false }));
-    const startBtn = button("保存并开始旅程", "primary-action", () => savePreset({ startAfter: true }));
-    saveBtn.disabled = busy || !canManage();
-    startBtn.disabled = busy || !canManage();
-    actions.append(saveBtn, startBtn);
+    const index = STEPS.findIndex(([key]) => key === activeTab);
+    const previous = STEPS[index - 1];
+    const next = STEPS[index + 1];
+    if (previous) {
+      const back = button("上一步", "journey-secondary", () => goToStep(previous[0]));
+      back.disabled = busy;
+      actions.append(back);
+    }
+    if (next) {
+      if (presetId) {
+        const quickSave = button("保存修改", "journey-quiet", () => savePreset());
+        quickSave.disabled = busy || !canManage();
+        actions.append(quickSave);
+      }
+      const forward = button(`下一步：${next[1]}`, "primary-action", () => goToStep(next[0]));
+      forward.disabled = busy;
+      actions.append(forward);
+    } else {
+      const saveBtn = button("保存预设", "primary-action", () => savePreset());
+      const startBtn = button("保存并开始游玩", "journey-secondary", () => savePreset({ startAfter: true }));
+      saveBtn.disabled = busy || !canManage();
+      startBtn.disabled = saveBtn.disabled;
+      actions.append(startBtn, saveBtn);
+    }
     footer.append(summary, actions);
   }
 
@@ -978,20 +1145,21 @@ export function createPresetEditor({
     container.replaceChildren();
 
     const backWrap = node("div", "preset-back-row");
-    backWrap.append(button("‹ 返回预设库", "journey-quiet", () => onBack?.()));
+    backWrap.append(button("‹ 返回预设", "journey-quiet", () => onBack?.()));
     container.append(backWrap);
 
     const heading = node("div", "journey-heading");
-    const title = node("h1", "", draft.name.trim() || (presetId ? "编辑预设" : "新建预设"));
+    const importing = activeTab === "import";
+    const title = node("h1", "", importing ? "导入预设" : draft.name.trim() || (presetId ? "编辑预设" : "新建预设"));
     title.id = "presetEditorTitle";
     title.tabIndex = -1;
-    const headActions = node("div", "journey-heading-actions");
-    headActions.append(button("导入 JSON", "journey-secondary", () => { activeTab = "import"; render(); }));
-    if (presetId) {
-      headActions.append(button("导出 JSON", "journey-quiet", handleExportCurrent));
-    }
-    heading.append(title, headActions);
+    heading.append(title);
     container.append(heading);
+    if (importing) {
+      container.append(renderImportTab());
+      renderFooter();
+      return;
+    }
 
     if (editorError) {
       const alert = node("div", "journey-notice preset-notice-error");
@@ -1004,19 +1172,17 @@ export function createPresetEditor({
     const tabs = node("div", "creation-stages preset-editor-tabs");
     tabs.setAttribute("role", "tablist");
     tabs.setAttribute("aria-label", "预设分区");
-    const tabDefs = [
-      ["basic", "1 基础设定", null],
-      ["settings", "2 世界设定", draft.settings.length],
-      ["npcs", "3 人物", draft.npcs.length],
-      ["events", "4 事件", draft.events.length],
-      ["import", "5 导入预设", null],
-    ];
-    for (const [key, label, count] of tabDefs) {
-      const btn = button("", "", () => { activeTab = key; render(); });
+    for (const [index, [key, label]] of STEPS.entries()) {
+      const count = draft[key]?.length;
+      const id = `presetStep-${key}`;
+      const btn = button("", "", () => goToStep(key, id));
+      btn.id = id;
+      btn.disabled = busy;
       btn.setAttribute("role", "tab");
       btn.setAttribute("aria-selected", String(activeTab === key));
-      btn.append(document.createTextNode(label));
-      if (count !== null) btn.append(node("span", "tab-count", String(count)));
+      btn.append(document.createTextNode(`${index + 1} ${label}`));
+      if (count !== undefined) btn.append(node("span", "tab-count", String(count)));
+      if (hasStepError(key)) btn.append(node("span", "error-dot"));
       tabs.append(btn);
     }
     bindTablistArrows(tabs);
@@ -1025,8 +1191,7 @@ export function createPresetEditor({
     if (activeTab === "basic") container.append(renderBasicTab());
     else if (activeTab === "settings") container.append(renderSettingsTab());
     else if (activeTab === "npcs") container.append(renderNpcsTab());
-    else if (activeTab === "events") container.append(renderEventsTab());
-    else container.append(renderImportTab());
+    else container.append(renderEventsTab());
 
     renderFooter();
   }

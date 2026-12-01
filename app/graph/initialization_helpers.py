@@ -150,6 +150,13 @@ def _player_input_error_message(exc: ValidationError) -> str:
     return f"{label}：{_player_error_reason(error)}。"
 
 
+def validate_initialization_config(payload: dict[str, Any]) -> InitConfig:
+    try:
+        return InitConfig.model_validate(payload)
+    except ValidationError as exc:
+        raise ClientValidationError(_player_input_error_message(exc)) from exc
+
+
 def prepare_initialization_state(payload: dict[str, Any]) -> InitializationState:
     runtime = get_campaign_runtime()
     existing = runtime.initialization.load()
@@ -163,10 +170,7 @@ def prepare_initialization_state(payload: dict[str, Any]) -> InitializationState
     if not isinstance(proposal_payload, dict):
         raise ClientValidationError("公开世界惯例缺失，请先生成后再提交。")
 
-    try:
-        config = InitConfig.model_validate(config_payload)
-    except ValidationError as exc:
-        raise ClientValidationError(_player_input_error_message(exc)) from exc
+    config = validate_initialization_config(config_payload)
     try:
         proposal = CampaignSetupProposal.model_validate(proposal_payload)
     except ValidationError as exc:
