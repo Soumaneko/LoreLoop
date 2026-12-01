@@ -102,7 +102,7 @@ export function createPresetHub({
       await Promise.all(tasks);
     } catch (cause) {
       reportError?.(cause);
-      loadError = cause?.message || "暂时无法读取预设库，请稍后重试。";
+      loadError = cause?.message || "暂时无法读取预设，请稍后重试。";
     }
     render();
     if (activeSource === "user" && selectedUserId) {
@@ -152,7 +152,7 @@ export function createPresetHub({
     if (busy || !canManage()) return;
     const confirmed = await showConfirm({
       title: "删除这套预设？",
-      message: `将永久删除“${item.name}”。基于这套预设已创建的旅程不会受影响。`,
+      message: `将永久删除“${item.name}”。基于这套预设已创建的存档不会受影响。`,
       confirmText: "永久删除",
       isDanger: true,
     });
@@ -217,8 +217,8 @@ export function createPresetHub({
     detail.append(opening);
 
     const footer = node("div", "journey-preset-footer");
-    footer.append(node("p", "field-hint", "将以此预设创建一份独立旅程"));
-    const start = button("开始旅程", "primary-action", () => {
+    footer.append(node("p", "field-hint", "将以此预设创建一份独立存档"));
+    const start = button("开始游玩", "primary-action", () => {
       if (busy || !canManage()) return;
       onStartPreset({ preset_id: selected.id });
     });
@@ -241,7 +241,7 @@ export function createPresetHub({
       const empty = node("div", "preset-empty");
       empty.append(
         node("h2", "", "还没有自定义预设"),
-        node("p", "", "你可以自由编排世界设定、人物与事件，保存后随时开启新旅程。"),
+        node("p", "", "你可以自由编排世界设定、人物与事件，保存后随时创建新存档。"),
       );
       const actions = node("div", "journey-heading-actions");
       const createBtn = button("＋ 新建预设", "primary-action", () => onOpenEditor({ presetId: null, tab: "basic" }));
@@ -293,7 +293,7 @@ export function createPresetHub({
       );
       const startWrap = node("div");
       const clock = full.opening?.world_clock;
-      const clockText = clock ? `第 ${clock.day} 日${clock.phase}` : "第 1 日清晨";
+      const clockText = clock?.phase || "清晨";
       startWrap.append(
         node("dt", "", "起始地点与时间"),
         node("dd", "", `${full.opening?.location?.name || "未指定"} · ${clockText}`),
@@ -342,7 +342,7 @@ export function createPresetHub({
     deleteBtn.dataset.presetWrite = "";
     leftActions.append(editBtn, exportBtn, deleteBtn);
 
-    const startBtn = button("开始旅程", "primary-action", () => {
+    const startBtn = button("开始游玩", "primary-action", () => {
       if (busy || !canManage()) return;
       onStartPreset({ user_preset_id: selected.id });
     });
@@ -360,10 +360,10 @@ export function createPresetHub({
 
     const heading = node("div", "journey-heading");
     const headLeft = node("div");
-    const title = node("h1", "", "预设库");
+    const title = node("h1", "", "预设");
     title.id = "presetHubTitle";
     title.tabIndex = -1;
-    headLeft.append(title, node("p", "field-hint", "挑选一个准备好的世界立刻启程，或编排属于自己的开局预设。"));
+    headLeft.append(title, node("p", "field-hint", "挑选一个准备好的世界立刻开局，或编排属于自己的自定义预设。"));
     heading.append(headLeft);
     content.append(heading);
 
@@ -378,7 +378,7 @@ export function createPresetHub({
     }
 
     if (loading && builtinPresets === null && userPresets === null) {
-      content.append(node("p", "journey-help", "正在读取预设库……"));
+      content.append(node("p", "journey-help", "正在读取预设……"));
       return;
     }
 
@@ -414,7 +414,7 @@ export function createPresetHub({
     bindTablistArrows(tabs);
 
     const actions = node("div", "preset-source-actions");
-    actions.hidden = activeSource !== "user";
+    actions.hidden = activeSource !== "user" || !(userPresets?.length);
     actions.append(
       button("导入 JSON", "journey-quiet", () => onOpenEditor({ presetId: null, tab: "import" })),
       button("＋ 新建预设", "journey-secondary", () => onOpenEditor({ presetId: null, tab: "basic" })),

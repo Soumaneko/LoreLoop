@@ -13,7 +13,7 @@
   <div class="app-shell">
     <header class="topbar">
       <div class="app-navigation">
-      <a id="journeyLibraryBrand" class="brand" href="/" aria-label="续章旅程库">
+      <a id="journeyLibraryBrand" class="brand" href="/" aria-label="续章存档">
         <span class="brand-mark" aria-hidden="true">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 12c-2-2.67-4-4-6-4a4 4 0 1 0 0 8c2 0 4-1.33 6-4Zm0 0c2 2.67 4 4 6 4a4 4 0 1 0 0-8c-2 0-4 1.33-6 4Z"/>
@@ -22,18 +22,18 @@
         <span><strong>续章</strong><small>LORELOOP</small></span>
       </a>
       <nav class="library-app-nav" aria-label="应用导航">
-        <button id="libraryNavBtn" type="button" aria-current="page">旅程库</button>
-        <button id="presetsNavBtn" type="button">预设库</button>
-        <button id="currentJourneyNavBtn" type="button" disabled>当前旅程</button>
+        <button id="libraryNavBtn" type="button" aria-current="page">存档</button>
+        <button id="presetsNavBtn" type="button">预设</button>
+        <button id="currentJourneyNavBtn" type="button" disabled>游玩</button>
         <button id="libraryModelsBtn" type="button">模型服务<span id="libraryModelMark"></span></button>
       </nav>
       </div>
-      <div class="world-meta" aria-live="polite" data-reading-only>
+      <div class="world-meta" aria-live="polite" data-reading-only hidden inert>
         <span id="worldTime"></span>
         <i></i>
         <span id="worldLocation"></span>
       </div>
-      <div class="top-actions" data-reading-only>
+      <div class="top-actions" data-reading-only hidden inert>
         <span id="statusPill" class="status-pill" data-mode="idle"><b></b><span>就绪</span></span>
         <div class="time-travel-group" data-reading-only>
           <button id="undoBtn" class="icon-button time-travel-button" type="button" aria-label="撤销上一回合" title="撤销上一回合 (↶)" disabled>
@@ -61,7 +61,7 @@
             </svg>
             <h1 id="journeyLibraryTitle" class="brand-lockup-title" tabindex="-1">续章</h1>
             <div class="brand-lockup-sub">LORELOOP</div>
-            <p class="library-splash-caption">正在读取旅程……</p>
+            <p class="library-splash-caption">正在读取存档……</p>
           </div>
         </section>
       </div>
@@ -172,7 +172,7 @@
       <div id="modelNotices"></div>
     </main>
     <main id="creationPage" class="journey-library-page creation-page" hidden inert>
-      <div class="creation-heading"><h1 id="creationTitle" tabindex="-1">创建旅程</h1><span id="creationJourneyName"></span></div>
+      <div class="creation-heading"><h1 id="creationTitle" tabindex="-1">新建存档</h1><span id="creationJourneyName"></span></div>
       <ol class="creation-stages" aria-label="创建进度"><li data-creation-stage="config"><span>1</span>填写设定</li><li data-creation-stage="campaign_setup"><span>2</span>检查世界惯例</li><li data-creation-stage="opening"><span>3</span>生成开场</li></ol>
       <p id="initStageHint" class="creation-intro"></p>
       <p id="initError" class="creation-error" role="alert" hidden></p>
@@ -281,11 +281,11 @@
 
   <input id="importSaveInput" type="file" accept=".zip,application/zip" hidden />
   <input id="importPresetJsonInput" type="file" accept=".json,application/json" hidden />
-  <div id="journeyMenu" class="journey-command-menu" role="menu" aria-label="旅程操作" hidden></div>
+  <div id="journeyMenu" class="journey-command-menu" role="menu" aria-label="存档操作" hidden></div>
   <dialog id="renameJourneyDialog" class="modal journey-rename-dialog" aria-labelledby="renameJourneyTitle">
     <form id="renameJourneyForm">
-      <h2 id="renameJourneyTitle">重命名旅程</h2>
-      <label>旅程名称<input id="renameJourneyInput" maxlength="80" autocomplete="off" required /></label>
+      <h2 id="renameJourneyTitle">重命名存档</h2>
+      <label>存档名称<input id="renameJourneyInput" maxlength="80" autocomplete="off" required /></label>
       <p id="renameJourneyError" class="journey-form-error" role="alert" hidden></p>
       <div class="journey-task-actions"><button id="cancelRenameJourneyBtn" class="journey-secondary" type="button">取消</button><button class="primary-action" type="submit">保存名称</button></div>
     </form>
@@ -293,7 +293,7 @@
   <div id="drawerBackdrop" class="drawer-backdrop" hidden></div>
 
   <!-- Records Rail: always-on collapsed tabs -->
-  <nav id="recordsRail" class="records-rail" aria-label="世界档案分类" data-reading-only>
+  <nav id="recordsRail" class="records-rail" aria-label="世界档案分类" data-reading-only hidden inert>
     <!-- Hero Button for In-Game Codex -->
     <button id="openLeftDrawerRailBtn" class="records-rail-hero-btn" type="button" title="角色与局内资产" aria-label="局内典籍：角色与局内资产" aria-controls="leftDrawer" aria-expanded="false">
       <span class="codex-icon" aria-hidden="true">
@@ -383,8 +383,8 @@
       </button>
     </div>
     <div id="systemControlHome" class="control-body workspace-page">
-      <section class="control-group" aria-label="旅程与存档">
-        <h3>旅程与存档</h3>
+      <section class="control-group" aria-label="存档管理">
+        <h3>存档管理</h3>
         <div class="setting-row">
           <span class="setting-label">界面模式</span>
           <div class="records-view-toggle" role="group" aria-label="体验模式">
@@ -392,7 +392,7 @@
             <button id="experienceModeCreatorBtn" type="button" title="完整世界管理、导演信息与调用细节">创作者</button>
           </div>
         </div>
-        <button id="drawerJourneyLibraryBtn" class="control-entry" type="button"><span>旅程库</span><span class="control-entry-description">继续或管理旅程</span><span class="control-entry-arrow" aria-hidden="true">›</span></button>
+        <button id="drawerJourneyLibraryBtn" class="control-entry" type="button"><span>存档</span><span class="control-entry-description">切换或管理存档</span><span class="control-entry-arrow" aria-hidden="true">›</span></button>
       </section>
       <section class="control-group" aria-label="判定与生成">
         <h3>判定与生成</h3>

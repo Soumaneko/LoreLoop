@@ -598,14 +598,14 @@ export function createInitialization({
     els.initSubmitBtn.disabled = busy || !staged;
     $("saveCreationDraftBtn").disabled = busy;
     $("saveCreationDraftBtn").textContent = currentOperation === "closing" ? "正在保存……" : "保存并返回";
-    $("saveCreationDraftBtn").title = busy ? "当前操作完成后可返回" : "保存并返回旅程库";
+    $("saveCreationDraftBtn").title = busy ? "当前操作完成后可返回" : "保存并返回存档";
     els.campaignSetupBtn.textContent = currentOperation === "recovery" ? "正在核实……" : currentOperation === "campaign_setup" ? "正在生成……" : "生成世界惯例";
     els.regenerateCampaignSetupBtn.textContent = currentOperation === "regenerate" ? "正在生成……" : "重新生成";
     els.initSubmitBtn.textContent = currentOperation === "recovery" ? "正在核实……" : currentOperation === "opening" ? "正在生成开场……"
       : campaignSetupCommitted ? "继续生成开场" : "确认惯例并生成开场";
     els.initStageHint.textContent = currentOperation === "recovery"
       ? "任务结果尚未核实，请按 Ctrl+Shift+R 重新加载或重启应用继续恢复；当前不能修改或重新提交。"
-      : busy ? (currentOperation === "closing" ? "正在保存填写内容，请稍候。" : "正在创建旅程，请等待当前任务完成。")
+      : busy ? (currentOperation === "closing" ? "正在保存填写内容，请稍候。" : "正在创建存档，请等待当前任务完成。")
       : campaignSetupCommitted ? "初始设定与世界惯例已确认，可以继续生成开场。"
       : staged ? "这些内容会成为故事中稳定的世界常识，确认前可以直接修改。"
       : "先确定故事的世界与主角。标有 * 的内容需要填写，其余可按你的想法补充。";

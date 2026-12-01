@@ -34,7 +34,7 @@ export const modeLabels = {
   generating: "世界回应中",
   pending: "等待确认",
   confirming: "正在确认",
-  switching: "切换旅程",
+  switching: "切换存档",
   error: "需要处理",
 };
 

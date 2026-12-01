@@ -71,7 +71,7 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
       listRetry = false; update(payload); return payload;
     } catch (cause) {
       initialSplashDone = true;
-      listRetry = true; reportError(cause); error = cause.message || "暂时无法读取旅程，请重试。";
+      listRetry = true; reportError(cause); error = cause.message || "暂时无法读取存档，请重试。";
       render(); throw cause;
     } finally { setBusy(false); }
   }
@@ -93,11 +93,11 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
       event.stopPropagation();
       if (menuSave?.save_id === save.save_id) { closeMenu(); return; }
       closeMenu(); menuSave = save; menu.replaceChildren();
-      for (const [label, action] of [["重命名", () => rename(save)], ["复制旅程", () => mutate(() => post("copy", { save_id: save.save_id }), "旅程副本已创建")],
-        ["导出 ZIP", () => exportSave(save)], ["删除旅程", () => remove(save)]]) {
-        const item = button(label, label === "删除旅程" ? "journey-menu-danger" : "", () => { closeMenu(); action(); });
+      for (const [label, action] of [["重命名", () => rename(save)], ["复制存档", () => mutate(() => post("copy", { save_id: save.save_id }), "存档副本已创建")],
+        ["导出 ZIP", () => exportSave(save)], ["删除存档", () => remove(save)]]) {
+        const item = button(label, label === "删除存档" ? "journey-menu-danger" : "", () => { closeMenu(); action(); });
         item.setAttribute("role", "menuitem");
-        if (label === "删除旅程" && state.saves.length <= 1) { item.disabled = true; item.title = "至少保留一段旅程"; }
+        if (label === "删除存档" && state.saves.length <= 1) { item.disabled = true; item.title = "至少保留一份存档"; }
         menu.append(item);
       }
       menu.hidden = false; el.setAttribute("aria-expanded", "true");
@@ -136,23 +136,18 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
     }
     closeMenu(); content.replaceChildren();
     const actions = node("div", "journey-heading-actions");
-    if (!isEmpty && onPresets) {
-      const fromPreset = button("从预设开始", "journey-secondary", () => onPresets());
-      fromPreset.id = "fromPresetsBtn";
-      actions.append(fromPreset);
-    }
-    for (const [label, action] of [[isEmpty ? "自行创建世界" : "新建旅程", () => openTask("new")], ["导入存档", () => $("importSaveInput").click()]]) {
+    for (const [label, action] of [[isEmpty ? "自行创建世界" : "新建存档", () => openTask("new")], ["导入存档", () => $("importSaveInput").click()]]) {
       const el = button(label, label === "导入存档" ? "journey-quiet" : "journey-secondary", action);
       el.dataset.libraryWrite = ""; el.id = label === "导入存档" ? "importSaveBtn" : "newJourneyBtn"; actions.append(el);
       el.prepend(icon(label === "导入存档" ? "M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5" : "M12 5v14M5 12h14"));
     }
     if (!loaded && !listRetry && !error) {
       const splash = node("section", "library-splash"); splash.setAttribute("aria-busy", "true");
-      splash.append(brandLockup({ caption: "正在读取旅程……", animate: true }));
+      splash.append(brandLockup({ caption: "正在读取存档……", animate: true }));
       content.append(splash); refreshControls(); return;
     }
     if (!isEmpty) {
-      const heading = node("div", "journey-heading"); const title = node("h1", "", "旅程库");
+      const heading = node("div", "journey-heading"); const title = node("h1", "", "存档");
       title.id = "journeyLibraryTitle"; title.tabIndex = -1; heading.append(title);
       if (loaded && state.saves.length) heading.append(actions);
       content.append(heading);
@@ -164,7 +159,7 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
         if (entryRetry) await retryEntry(); else { try { await refresh(); } catch (_) { /* The library retains its error. */ } }
       }); retry.id = "retryJourneysBtn"; content.append(retry);
     }
-    if (!loaded) { content.append(node("p", "journey-help", listRetry ? "旅程暂时无法显示，已保存的内容不会丢失。" : "正在读取旅程……")); refreshControls(); return; }
+    if (!loaded) { content.append(node("p", "journey-help", listRetry ? "存档暂时无法显示，已保存的内容不会丢失。" : "正在读取存档……")); refreshControls(); return; }
     if (isEmpty) {
       const animate = !welcomeAnimated; welcomeAnimated = true;
       const animateLockup = animate && !splashPlayed;
@@ -197,15 +192,15 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
         const featured = node("section", "journey-featured");
         const top = node("div", "journey-featured-head"); const names = node("div");
         const nameLine = node("div", "journey-featured-title"); const name = node("h2", "", current.name); name.id = "journeyLibraryName";
-        nameLine.append(name, node("span", "journey-current-tag", "当前旅程")); names.append(nameLine, metadata(current)); top.append(names, more(current));
+        nameLine.append(name, node("span", "journey-current-tag", "当前存档")); names.append(nameLine, metadata(current)); top.append(names, more(current));
         const status = node("p", "journey-status"); status.id = "journeyLibraryStatus"; status.setAttribute("role", "status");
-        const footer = node("div", "journey-featured-footer"); const enter = button("继续旅程", "primary-action", () => enterJourney(current)); enter.id = "continueJourneyBtn";
+        const footer = node("div", "journey-featured-footer"); const enter = button("继续游玩", "primary-action", () => enterJourney(current)); enter.id = "continueJourneyBtn";
         const played = lastPlayed(current);
         footer.append(node("span", "journey-played", played ? `最后游玩 · ${played}` : ""), enter); featured.append(top, status, footer); content.append(featured);
       }
       const others = state.saves.filter(save => save.save_id !== activeId);
       if (others.length) {
-        const section = node("div", "journey-list-heading"); section.append(node("h2", "", current ? "其他旅程" : "你的旅程"), node("span", "journey-played", `${others.length} 段`)); content.append(section);
+        const section = node("div", "journey-list-heading"); section.append(node("h2", "", current ? "其他存档" : "你的存档"), node("span", "journey-played", `${others.length} 份`)); content.append(section);
         for (const save of others) {
           const row = node("article", "journey-row"); row.dataset.saveId = save.save_id;
           const enter = button("", "journey-row-main", () => enterJourney(save)); enter.dataset.libraryWrite = "";
@@ -229,7 +224,7 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
       const uncertain = state.uncertainConfirmation?.saveId === state.activeSave;
       enter.disabled = busy || !canContinue();
       enter.textContent = !state.modelConfig?.configured && !current?.initialized ? "配置后继续" : uncertain ? "核实保存结果"
-        : ["generating", "confirming"].includes(state.mode) ? "查看进度" : current?.initialized ? "继续旅程" : "继续创建";
+        : ["generating", "confirming"].includes(state.mode) ? "查看进度" : current?.initialized ? "继续游玩" : "继续创建";
       status.textContent = uncertain ? "这一回合是否已保存还未确定，请先核实。" : state.mode === "generating" ? "故事正在生成中，你可以查看当前进度。"
         : state.mode === "confirming" ? "正在保存这一回合，请稍候。" : !current?.initialized ? "创建尚未完成，可以从上次的位置继续。" : "";
       status.hidden = !status.textContent;
@@ -243,7 +238,7 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
   async function canLeave() {
     if (busy) return false;
     if (!task) return true;
-    const accepted = entryRetry || !$("journeyTaskName").value.trim() || await showConfirm({ title: "放弃填写？", message: "已填写的旅程名称还没有保存。", confirmText: "放弃填写", cancelText: "继续填写" });
+    const accepted = entryRetry || !$("journeyTaskName").value.trim() || await showConfirm({ title: "放弃填写？", message: "已填写的存档名称还没有保存。", confirmText: "放弃填写", cancelText: "继续填写" });
     if (accepted) { task = null; entryRetry = null; error = ""; render(); }
     return Boolean(accepted);
   }
@@ -257,49 +252,31 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
   function openTask(kind, file = null) {
     if (busy || !canManage()) return;
     task = { kind, file }; error = ""; closeMenu(); content.replaceChildren();
-    const title = node("h1", "", kind === "new" ? "新建旅程" : "导入旅程"); title.id = "journeyLibraryTitle"; title.tabIndex = -1;
+    const title = node("h1", "", kind === "new" ? "新建存档" : "导入存档"); title.id = "journeyLibraryTitle"; title.tabIndex = -1;
     const form = node("form", `journey-task-form${kind === "new" ? " journey-task-form-new" : ""}`);
     if (file) form.append(node("p", "journey-file", file.name));
-    const label = node("label", "", "旅程名称"); const input = node("input"); input.id = "journeyTaskName"; input.required = true; input.maxLength = 80; input.autocomplete = "off"; input.placeholder = "为这段旅程起一个名字";
+    const label = node("label", "", "存档名称"); const input = node("input"); input.id = "journeyTaskName"; input.required = true; input.maxLength = 80; input.autocomplete = "off"; input.placeholder = "为这份存档起一个名字";
     input.value = file ? file.name.replace(/\.zip$/i, "") : ""; label.append(input);
-    const help = node("p", "journey-help", kind === "new" ? "接下来填写世界与主角，名称之后也可以修改。" : "导入后进入这段旅程，已有存档不会被覆盖。");
+    const help = node("p", "journey-help", kind === "new" ? "接下来填写世界与主角，名称之后也可以修改。" : "导入后进入这份存档，已有存档不会被覆盖。");
     const alert = node("p", "journey-form-error"); alert.id = "journeyTaskError"; alert.hidden = true; alert.setAttribute("role", "alert");
     const actions = node("div", "journey-task-actions"); const submit = node("button", "primary-action", kind === "new" ? "自行创建" : "导入并进入"); submit.type = "submit"; submit.dataset.journeyCreate = ""; actions.append(button("取消", "journey-secondary", home), submit);
     form.append(label, help, alert, actions); content.append(title, form);
-    if (kind === "new") {
-      const section = node("section", "journey-presets");
-      const toggle = button("", "journey-preset-toggle", async () => {
-        const expanded = toggle.getAttribute("aria-expanded") !== "true";
-        toggle.setAttribute("aria-expanded", String(expanded)); panel.hidden = !expanded;
-        triangle.textContent = expanded ? "▼" : "▶";
-        submit.className = expanded ? "journey-secondary" : "primary-action";
-        if (expanded) {
-          if (openingPresets) {
-            if (!panel.querySelector(".journey-preset-layout")) renderPresets(panel, openingPresets[0]);
-          } else {
-            await loadPresets();
-          }
-        }
-      });
-      toggle.id = "journeyPresetToggle"; toggle.setAttribute("aria-expanded", "false"); toggle.setAttribute("aria-controls", "journeyPresetPanel");
-      const triangle = node("span", "journey-preset-triangle", "▶"); triangle.setAttribute("aria-hidden", "true");
-      toggle.append(triangle, node("span", "", "从预设开始"), node("small", "", "选一个准备好的故事开局"));
-      const panel = node("div"); panel.id = "journeyPresetPanel"; panel.hidden = true;
-      section.append(toggle, panel); form.append(section);
-      if (openingPresets) renderPresets(panel, openingPresets[0]);
-      input.oninput = updatePresetName;
+    if (kind === "new" && onPresets) {
+      const section = node("section", "journey-presets journey-preset-redirect");
+      const info = node("div");
+      info.append(node("strong", "", "或从预设开始"), node("p", "journey-help", "在预设页挑选内置开局或你的自定义预设"));
+      const goBtn = button("前往预设 ›", "journey-secondary", () => onPresets());
+      goBtn.id = "goToPresetsBtn";
+      section.append(info, goBtn);
+      form.append(section);
     }
     form.onsubmit = event => {
       event.preventDefault(); const name = input.value.trim(); if (!name || busy || entryRetry) return;
-      mutate(() => kind === "new" ? post("create", { name, activate: true }) : importSaveArchive(file, name), kind === "new" ? "旅程已创建" : "旅程已导入", true);
+      mutate(() => kind === "new" ? post("create", { name, activate: true }) : importSaveArchive(file, name), kind === "new" ? "存档已创建" : "存档已导入", true);
     };
     input.focus(); refreshControls();
   }
   function activePresetTarget() {
-    if (task?.kind === "new") {
-      const panel = $("journeyPresetPanel");
-      return panel ? { panel, isWelcome: false } : null;
-    }
     if (!task && loaded && !state.saves.length) {
       const panel = $("welcomePresetPanel");
       return panel ? { panel, isWelcome: true } : null;
@@ -347,7 +324,7 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
     const input = $("journeyTaskName");
     if (!note || !input) return;
     const name = input.value.trim();
-    note.textContent = name ? `将以“${name}”创建旅程。开始后可阅读并确认开场。`
+    note.textContent = name ? `将以“${name}”创建存档。开始后可阅读并确认开场。`
       : `留空名称将使用“${note.dataset.defaultName}”。开始后可阅读并确认开场。`;
   }
   function renderPresets(panel, selected, { isWelcome = false } = {}) {
@@ -371,10 +348,10 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
     detail.append(opening);
     const footer = node("div", "journey-preset-footer"), note = node("p"); note.id = "journeyPresetName"; note.dataset.defaultName = selected.name;
     if (isWelcome) note.textContent = "开始后可直接阅读首章并继续行动，名称之后也可以修改。";
-    const start = button("开始旅程", "primary-action", () => {
+    const start = button("开始游玩", "primary-action", () => {
       if (entryRetry) return;
       const customName = isWelcome ? "" : ($("journeyTaskName")?.value.trim() || "");
-      mutate(() => post("create", { name: customName, preset_id: selected.id }), "旅程已创建", true);
+      mutate(() => post("create", { name: customName, preset_id: selected.id }), "存档已创建", true);
     });
     start.id = "journeyPresetStart"; start.dataset.journeyCreate = "";
     if (isWelcome) start.dataset.libraryWrite = "";
@@ -402,7 +379,7 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
     } catch (cause) {
       entryRetry = id;
       entryPreset = preset;
-      errorMessage(cause, "旅程已保存，但暂时无法打开。请重试。\n");
+      errorMessage(cause, "存档已保存，但暂时无法打开。请重试。\n");
       if (preset) onPresetError?.(cause, retryEntry);
       if (!task) render();
     }
@@ -436,10 +413,10 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
   }
   async function remove(save) {
     if (busy || !canManage() || state.saves.length <= 1) return;
-    const accepted = await showConfirm({ title: "删除这段旅程？", message: `将永久删除“${save.name}”及其全部进度，此操作无法撤销。`, confirmText: "永久删除", isDanger: true });
+    const accepted = await showConfirm({ title: "删除这份存档？", message: `将永久删除“${save.name}”及其全部进度，此操作无法撤销。`, confirmText: "永久删除", isDanger: true });
     if (!accepted || !canManage() || busy || !state.saves.some(item => item.save_id === save.save_id)) return;
     const replacement = state.saves.find(item => item.save_id !== save.save_id);
-    await mutate(() => post("delete", { save_id: save.save_id, confirmation_name: save.name, replacement_save_id: replacement.save_id }), "旅程已删除");
+    await mutate(() => post("delete", { save_id: save.save_id, confirmation_name: save.name, replacement_save_id: replacement.save_id }), "存档已删除");
   }
   async function exportSave(save) {
     if (busy || !canManage()) return;
@@ -458,7 +435,7 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
       event.preventDefault(); const name = $("renameJourneyInput").value.trim();
       if (!name || busy || !canManage()) return;
       setBusy(true);
-      try { update(await post("rename", { save_id: renameSave.save_id, name })); dialog.close(); showToast("旅程名称已更新"); }
+      try { update(await post("rename", { save_id: renameSave.save_id, name })); dialog.close(); showToast("存档名称已更新"); }
       catch (cause) { reportError(cause); $("renameJourneyError").textContent = cause.message || "名称没有保存，请重试。"; $("renameJourneyError").hidden = false; }
       finally { setBusy(false); }
     };
@@ -475,7 +452,7 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
     startFromPreset(payload) {
       const key = payload.user_preset_id || payload.preset_id;
       if (entryRetry && entryPreset?.key === key) return retryEntry();
-      return mutate(() => post("create", { name: "", ...payload }), "旅程已创建", true,
+      return mutate(() => post("create", { name: "", ...payload }), "存档已创建", true,
         { key, startOpening: Boolean(payload.user_preset_id) });
     },
     continueCurrent: () => {

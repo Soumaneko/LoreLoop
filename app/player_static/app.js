@@ -212,7 +212,7 @@ function showError(
     const button = document.createElement("button");
     button.className = "error-retry-btn";
     button.dataset.retry = options.retryEntry ? "entry" : "confirmation";
-    button.textContent = options.retryEntry ? "重试打开旅程" : "核实确认结果";
+    button.textContent = options.retryEntry ? "重试打开存档" : "核实确认结果";
     button.onclick = options.retryEntry || options.recheckConfirmation;
     els.errorCard.appendChild(button);
   }
@@ -2832,7 +2832,7 @@ const journeyLibrary = createJourneyLibrary({
       preserveScroll: true,
       retryEntry: retry,
     });
-    if (retry) els.errorTitle.textContent = "旅程已创建，暂时无法打开";
+    if (retry) els.errorTitle.textContent = "存档已创建，暂时无法打开";
   },
   showConfirm: showConfirmModal, showToast,
   reportError: error => reportClientError(error, "journey_library_failed"),
@@ -2932,7 +2932,7 @@ async function confirmDiscardUnsavedPendingEdit() {
 
 async function enterJourney(saveId, alreadyActive = false, options = null) {
   const save = state.saves.find(item => item.save_id === saveId);
-  if (!save) throw new Error("这段旅程已不在列表中，请重新读取。");
+  if (!save) throw new Error("这份存档已不在列表中，请重新读取。");
   const offline = !state.modelConfig?.configured;
   if (offline && !save.initialized) {
     resumeJourney = { id: saveId, options };
@@ -4361,7 +4361,7 @@ async function refreshGameView() {
   try {
     if (!state.activeSave) {
       await loadAll();
-      showToast("旅程列表已更新");
+      showToast("存档列表已更新");
       return;
     }
     if (!state.modelConfig?.configured) {
@@ -4369,7 +4369,7 @@ async function refreshGameView() {
       if (!state.modelConfig.configured) {
         const saves = await request("/api/player/saves");
         journeyLibrary.update(saves);
-        showToast("旅程列表已更新");
+        showToast("存档列表已更新");
         return;
       }
     }
