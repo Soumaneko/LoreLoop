@@ -37,13 +37,14 @@ def _preset_id(value: object) -> str:
     raise ClientValidationError("预设 ID 必须是规范 UUID。")
 
 
-def _preset_path(preset_id: object, *, must_exist: bool = True) -> Path:
-    path = _checked_directory() / f"{_preset_id(preset_id)}.json"
-    if path.is_symlink():
-        raise ClientValidationError("预设文件不能是符号链接。")
-    if must_exist and not path.is_file():
-        raise ClientValidationError("这个用户预设不存在，请刷新列表后重试。")
-    return path
+def _preset_paths(preset_id: object) -> tuple[Path, Path]:
+    key = _preset_id(preset_id)
+    directory = _checked_directory()
+    paths = directory / f"{key}.json", directory / f"{key}.draft.json"
+    for path in paths:
+        if path.is_symlink():
+            raise ClientValidationError("预设文件不能是符号链接。")
+    return paths
 
 
 def _validated(payload: dict) -> OpeningPreset:
@@ -79,19 +80,55 @@ def validate_user_opening_preset_import(payload: dict) -> dict:
     return {"preset": _validated(document).model_dump(mode="json")}
 
 
+def _read(path: Path) -> OpeningPreset | None:
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except UnicodeDecodeError:
+        raise ClientValidationError("用户预设文件不是 UTF-8 JSON。") from None
+    return _validated(_document(raw, label="preset"))
+
+
+def _is_published(preset: OpeningPreset | None) -> bool:
+    return preset is not None and (preset.opening.mode == "auto" or preset.compiled_opening is not None)
+
+
+def _versions(paths: tuple[Path, Path], *, must_exist=True) -> tuple[OpeningPreset | None, OpeningPreset | None]:
+    published, draft = map(_read, paths)
+    if published and not _is_published(published):
+        draft = draft or published
+        published = None
+    if must_exist and not (published or draft):
+        raise ClientValidationError("这个用户预设不存在，请刷新列表后重试。")
+    return published, draft
+
+
+def _detail(preset_id, published, draft):
+    return {
+        "id": preset_id,
+        "has_published": published is not None,
+        "has_draft": draft is not None,
+        "published": published.model_dump(mode="json") if published else None,
+        "draft": draft.model_dump(mode="json") if draft else None,
+        "preset": (draft or published).model_dump(mode="json"),
+    }
+
+
 def list_user_opening_presets() -> dict:
     presets = []
     with _PRESET_LOCK:
-        for path in sorted(_checked_directory().glob("*.json")):
+        keys = {path.stem.removesuffix(".draft") for path in _checked_directory().glob("*.json")}
+        for key in keys:
             try:
-                preset = load_user_opening_preset(path.stem)
+                published, draft = _versions(_preset_paths(key))
             except ClientValidationError:
                 continue
+            preset = published or draft
             presets.append({
-                "id": path.stem,
-                "name": preset.name,
-                "description": preset.description,
+                "id": key, "name": preset.name, "description": preset.description,
                 "opening_mode": preset.opening.mode,
+                "has_published": published is not None, "has_draft": draft is not None,
             })
     presets.sort(key=lambda item: (item["name"].casefold(), item["id"]))
     return {"presets": presets}
@@ -99,50 +136,141 @@ def list_user_opening_presets() -> dict:
 
 def load_user_opening_preset(preset_id: object) -> OpeningPreset:
     with _PRESET_LOCK:
-        path = _preset_path(preset_id)
-        try:
-            raw = path.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
-            raise ClientValidationError("用户预设文件不是 UTF-8 JSON。") from None
-        return _validated(_document(raw, label="preset"))
+        published, draft = _versions(_preset_paths(preset_id))
+        return draft or published
+
+
+def load_published_user_opening_preset(preset_id: object) -> OpeningPreset:
+    with _PRESET_LOCK:
+        published_path, draft_path = _preset_paths(preset_id)
+        published = _read(published_path)
+        if published is None and not draft_path.is_file():
+            raise ClientValidationError("这个用户预设不存在，请刷新列表后重试。")
+        if not _is_published(published):
+            raise ClientValidationError("该预设尚未完成开场编译，请先在预设编辑器中完成编译。")
+        return published
 
 
 def get_user_opening_preset(preset_id: object) -> dict:
-    return {"id": preset_id, "preset": export_user_opening_preset(preset_id)}
+    with _PRESET_LOCK:
+        return _detail(preset_id, *_versions(_preset_paths(preset_id)))
 
 
 def export_user_opening_preset(preset_id: object) -> dict:
-    return load_user_opening_preset(preset_id).model_dump(mode="json")
+    with _PRESET_LOCK:
+        published_path, draft_path = _preset_paths(preset_id)
+        published = _read(published_path)
+        if _is_published(published):
+            return published.model_dump(mode="json")
+        draft = _read(draft_path) or published
+        if draft is None:
+            raise ClientValidationError("这个用户预设不存在，请刷新列表后重试。")
+        return draft.model_dump(mode="json")
 
 
 def create_user_opening_preset(payload: dict) -> dict:
     return _save_user_opening_preset(str(uuid4()), payload, must_exist=False)
 
 
+def import_user_opening_preset(payload: dict) -> dict:
+    document = validate_user_opening_preset_import(payload)["preset"]
+    return _save_user_opening_preset(str(uuid4()), document, must_exist=False, importing=True)
+
+
 def update_user_opening_preset(preset_id: object, payload: dict) -> dict:
     return _save_user_opening_preset(preset_id, payload, must_exist=True)
 
 
+def discard_user_opening_preset_draft(preset_id: object) -> dict:
+    with _PRESET_LOCK:
+        paths = _preset_paths(preset_id)
+        published, _ = _versions(paths)
+        if published is None:
+            raise ClientValidationError("只有草稿的预设请使用删除预设。")
+        paths[1].unlink(missing_ok=True)
+        return _detail(preset_id, published, None)
+
+
 def delete_user_opening_preset(preset_id: object) -> dict:
     with _PRESET_LOCK:
-        _preset_path(preset_id).unlink()
+        paths = _preset_paths(preset_id)
+        if not any(path.is_file() for path in paths):
+            raise ClientValidationError("这个用户预设不存在，请刷新列表后重试。")
+        for path in reversed(paths):
+            path.unlink(missing_ok=True)
     return {"id": preset_id, "deleted": True}
 
 
-def _save_user_opening_preset(preset_id, payload, *, must_exist: bool) -> dict:
-    preset = _validated(_document(payload, label="preset"))
+def _save_user_opening_preset(preset_id, payload, *, must_exist, importing=False) -> dict:
+    document = _document(payload, label="preset")
+    if not importing and isinstance(document.get("opening"), dict) and document["opening"].get("mode") == "authored":
+        document = {key: value for key, value in document.items() if key != "compiled_opening"}
+    preset = _validated(document)
     with _PRESET_LOCK:
-        path = _preset_path(preset_id, must_exist=must_exist)
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        temporary = None
+        paths = _preset_paths(preset_id)
+        published, draft = _versions(paths, must_exist=must_exist)
+        if _is_published(preset):
+            _publish(paths, preset)
+            return _detail(preset_id, preset, None)
+        if published and not draft:
+            metadata = {"name": preset.name, "description": preset.description}
+            if published.model_copy(update={**metadata, "compiled_opening": None}) == preset:
+                preset = published.model_copy(update=metadata)
+                _publish(paths, preset)
+                return _detail(preset_id, preset, None)
+        _write(paths[1], preset)
+        return _detail(preset_id, published, preset)
+
+
+def _publish(paths, preset):
+    published, draft = paths
+    had_draft = draft.is_file()
+    previous = published.read_bytes() if had_draft and published.is_file() else None
+    _write(published, preset)
+    if had_draft:
         try:
-            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
-                                             prefix=".preset-", delete=False) as file:
-                temporary = Path(file.name)
-                file.write(preset.model_dump_json(indent=2))
-                file.write("\n")
-            os.replace(temporary, path)
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
-    return {"id": preset_id, "preset": preset.model_dump(mode="json")}
+            draft.unlink(missing_ok=True)
+        except OSError:
+            if previous is None:
+                published.unlink()
+            else:
+                _write(published, previous)
+            raise
+
+
+def _write(path: Path, preset: OpeningPreset | bytes) -> None:
+    contents = preset if isinstance(preset, bytes) else (preset.model_dump_json(indent=2) + "\n").encode("utf-8")
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="wb", dir=path.parent,
+                                         prefix=".preset-", delete=False) as file:
+            temporary = Path(file.name)
+            file.write(contents)
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def prepare_user_opening_preset_compile(preset_id, payload):
+    document = _document(payload, label="preset")
+    preset = _validated({key: value for key, value in document.items() if key != "compiled_opening"})
+    if preset.opening.mode != "authored":
+        raise ClientValidationError("只有自带正文的预设需要编译。")
+    with _PRESET_LOCK:
+        paths = _preset_paths(preset_id)
+        _versions(paths)
+        _write(paths[1], preset)
+        return preset
+
+
+def publish_compiled_user_opening_preset(preset_id, preset, *, source_draft):
+    if preset.compiled_opening is None:
+        raise ValueError("发布自带正文预设需要编译产物")
+    with _PRESET_LOCK:
+        paths = _preset_paths(preset_id)
+        if _read(paths[1]) != source_draft:
+            raise ClientValidationError("草稿在编译期间已变更，请重新编译。")
+        _publish(paths, preset)
+        return _detail(preset_id, preset, None)

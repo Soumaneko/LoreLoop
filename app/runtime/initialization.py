@@ -98,7 +98,7 @@ def initialization_fingerprint(
 ) -> str:
     payload = {"config": model_data(config), "campaign_setup": model_data(proposal)}
     if opening_preset is not None:
-        payload["opening_preset"] = model_data(opening_preset)
+        payload["opening_preset"] = opening_preset.model_dump(mode="json", exclude={"compiled_opening"})
     canonical = json.dumps(
         payload,
         ensure_ascii=False,

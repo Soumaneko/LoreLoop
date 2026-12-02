@@ -5,6 +5,8 @@ import hmac
 import html
 import mimetypes
 import os
+import select
+import socket
 import sys
 import tempfile
 from http import HTTPStatus
@@ -20,9 +22,11 @@ from app.api import (
     cancel_operation,
     copy_save,
     create_save,
+    compile_user_opening_preset_stream,
     create_user_opening_preset,
     delete_save,
     delete_user_opening_preset,
+    discard_user_opening_preset_draft,
     discard_pending_turn,
     export_save_archive,
     export_user_opening_preset,
@@ -30,6 +34,7 @@ from app.api import (
     get_user_opening_preset,
     generate_preset_campaign_setup,
     import_save_archive,
+    import_user_opening_preset,
     list_operations,
     list_saves,
     list_opening_presets,
@@ -366,6 +371,14 @@ class PlayerHandler(BaseHTTPRequestHandler):
                 lambda: validate_user_opening_preset_import(_read_json(self))
             )
             return
+        if path == "/api/player/opening-presets/user/import/save":
+            self._handle_player_json(
+                lambda: import_user_opening_preset(_read_json(self)), campaign_scoped=False,
+            )
+            return
+        if path.startswith("/api/player/opening-presets/user/") and path.endswith("/compile"):
+            self._handle_preset_compile(path)
+            return
         if path == "/api/player/opening-presets/user/campaign-setup":
             self._handle_player_json(
                 lambda: {"campaign_setup": generate_preset_campaign_setup(_read_json(self)).model_dump(mode="json")},
@@ -464,9 +477,15 @@ class PlayerHandler(BaseHTTPRequestHandler):
         path = parsed_url.path
         if path.startswith("/api/player/opening-presets/user/"):
             preset_id = path.removeprefix("/api/player/opening-presets/user/")
-            self._handle_player_json(
-                lambda: delete_user_opening_preset(preset_id)
-            )
+            if preset_id.endswith("/draft"):
+                self._handle_player_json(
+                    lambda: discard_user_opening_preset_draft(preset_id.removesuffix("/draft")),
+                    campaign_scoped=False,
+                )
+            else:
+                self._handle_player_json(
+                    lambda: delete_user_opening_preset(preset_id), campaign_scoped=False,
+                )
             return
         if path.startswith("/api/player/model-configs/"):
             config_id = _path_id(path, "/api/player/model-configs/", "")
@@ -505,6 +524,33 @@ class PlayerHandler(BaseHTTPRequestHandler):
             self.wfile.write(payload)
         except Exception:
             self.send_error(500)
+
+    def _handle_preset_compile(self, path: str) -> None:
+        self._send_sse_headers()
+        try:
+            preset_id = _path_id(path, "/api/player/opening-presets/user/", "/compile")
+            events = compile_user_opening_preset_stream(preset_id, _read_json(self))
+            try:
+                for event in events:
+                    self._write_sse_payload({"ok": True, **event})
+                    if event["step"] == "publishing" and self._preset_client_disconnected():
+                        return
+                self._write_sse_payload({"ok": True, "step": "done"})
+            finally:
+                events.close()
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except Exception as exc:
+            _, code, message = describe_error(exc)
+            try:
+                self._write_sse_payload({"ok": False, "error": {"code": code, "message": message}})
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+    def _preset_client_disconnected(self) -> bool:
+        # Check before resuming the generator past its publication boundary.
+        readable, _, _ = select.select([self.connection], [], [], 0)
+        return bool(readable) and not self.connection.recv(1, socket.MSG_PEEK)
 
     def _handle_player_json(self, fn, *, download_filename: str | None = None,
                             campaign_scoped: bool = True) -> None:

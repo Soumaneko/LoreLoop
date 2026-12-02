@@ -116,7 +116,7 @@ export function createPresetHub({
     render();
     try {
       const data = await getUserOpeningPreset(presetId);
-      userDetailCache.set(presetId, data.preset);
+      userDetailCache.set(presetId, data.published || data.preset);
     } catch (cause) {
       reportError?.(cause);
       userDetailCache.set(presetId, { _error: cause?.message || "读取预设详情失败。" });
@@ -267,7 +267,14 @@ export function createPresetHub({
         void ensureUserDetail(item.id);
       });
       option.setAttribute("aria-selected", String(item.id === selected.id));
-      option.append(node("span", "", modeLabel), node("strong", "", item.name));
+      const meta = node("div", "preset-option-meta");
+      meta.append(node("span", "preset-option-mode", modeLabel));
+      if (item.has_draft) {
+        meta.append(node("span", "preset-draft-badge", item.has_published ? "有未编译草稿" : "未编译草稿"));
+      } else if (item.has_published && item.opening_mode === "authored") {
+        meta.append(node("span", "preset-editor-status is-compiled", "已编译正式版"));
+      }
+      option.append(meta, node("strong", "", item.name));
       list.append(option);
     }
 
@@ -284,6 +291,15 @@ export function createPresetHub({
         node("h2", "", full.name || selected.name),
       );
       if (full.description) detail.append(node("p", "", full.description));
+      if (selected.has_draft) {
+        detail.append(node(
+          "div",
+          "preset-inline-status preset-hub-status",
+          selected.has_published
+            ? "当前展示为已编译正式版；另有一份编辑中的未编译草稿，可直接按正式版开档，或进入编辑编译草稿。"
+            : "当前为未编译草稿，完成一次性开场编译后即可创建新存档。",
+        ));
+      }
 
       const dl = node("dl", "journey-preset-character preset-hub-dl");
       const roleWrap = node("div");
@@ -342,9 +358,26 @@ export function createPresetHub({
     deleteBtn.dataset.presetWrite = "";
     leftActions.append(editBtn, exportBtn, deleteBtn);
 
-    const startBtn = button("开始游玩", "primary-action", () => {
+    const startBtn = button(selected.has_published ? "开始新存档" : "去编译", "primary-action", async () => {
       if (busy || !canManage()) return;
-      onStartPreset({ user_preset_id: selected.id });
+      const openCompiler = () => onOpenEditor({ presetId: selected.id, tab: "events", focusCompile: true });
+      if (!selected.has_published) {
+        showToast("该预设尚未编译，请先完成编译。");
+        await openCompiler();
+        return;
+      }
+      if (selected.has_draft) {
+        const choice = await showConfirm({
+          title: "预设有未编译草稿",
+          message: "可以用当前正式版开始新存档，也可以先编译草稿。",
+          confirmText: "按原已编译预设开始存档",
+          cancelText: "先不开档，去编译草稿",
+          cancelResult: "compile",
+        });
+        if (choice === "compile") return openCompiler();
+        if (!choice || busy || !canManage()) return;
+      }
+      await onStartPreset({ user_preset_id: selected.id });
     });
     startBtn.dataset.presetWrite = "";
     footer.append(leftActions, startBtn);

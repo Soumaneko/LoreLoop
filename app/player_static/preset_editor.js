@@ -1,5 +1,8 @@
 import {
+  compileUserOpeningPreset,
   createUserOpeningPreset,
+  discardUserOpeningPresetDraft,
+  importUserOpeningPreset,
   generatePresetCampaignSetup,
   getUserOpeningPreset,
   updateUserOpeningPreset,
@@ -38,6 +41,14 @@ const STEPS = [
   ["npcs", "人物"],
   ["events", "事件"],
 ];
+
+const COMPILE_STEPS = {
+  scene_facts: "提取场景事实",
+  scene_summary: "生成开场摘要",
+  continuity: "分析连续性线索",
+  action_preview: "生成行动建议",
+  npc_profile: "分析人物动态",
+};
 
 const ABILITY_SYSTEMS = ["无超自然", "低超自然", "魔法", "灵能", "科技奇迹", "自定义"];
 const GENDERS = ["男", "女", "其他"];
@@ -151,6 +162,12 @@ export function createPresetEditor({
   const fileInput = document.getElementById("importPresetJsonInput");
 
   let presetId = null;
+  let published = null;
+  let hasDraft = false;
+  let imported = null;
+  let compileAbort = null;
+  let compileStatus = "";
+  let publishing = false;
   let draft = createEmptyPreset();
   let baselineJson = "";
   let activeTab = "basic";
@@ -244,8 +261,12 @@ export function createPresetEditor({
     if (typeof target.focus === "function") target.focus({ preventScroll: true });
   }
 
-  async function open({ presetId: id = null, tab = "basic" } = {}) {
-    activeTab = tab || "basic";
+  async function open({ presetId: id = null, tab = "basic", focusCompile = false } = {}) {
+    published = null;
+    hasDraft = false;
+    imported = null;
+    compileStatus = "";
+    activeTab = id && tab === "import" ? "basic" : tab || "basic";
     editorError = "";
     fieldErrors = {};
     setupError = "";
@@ -271,8 +292,7 @@ export function createPresetEditor({
     setBusy(true);
     try {
       const data = await getUserOpeningPreset(id);
-      draft = normalizeLoadedPreset(data.preset);
-      markBaseline();
+      adoptSaved(data);
     } catch (cause) {
       reportError?.(cause);
       editorError = cause?.message || "暂时无法读取预设内容，请返回重试。";
@@ -280,12 +300,35 @@ export function createPresetEditor({
       setBusy(false);
     }
     render();
+    if (focusCompile) document.getElementById("compilePresetBtn")?.focus();
   }
 
-  async function savePreset({ startAfter = false } = {}) {
+  function adoptSaved(data) {
+    presetId = data.id;
+    published = data.published;
+    hasDraft = data.has_draft;
+    imported = null;
+    draft = normalizeLoadedPreset(data.preset);
+    markBaseline();
+  }
+
+  function sameContent(left, right) {
+    if (!right) return false;
+    const content = preset => {
+      const { name, description, compiled_opening, ...rest } = preset;
+      return JSON.stringify(rest);
+    };
+    return content(left) === content(serializePresetForSave(normalizeLoadedPreset(right)));
+  }
+
+  function canSaveImportedPreset(payload) {
+    return !presetId && sameContent(payload, imported);
+  }
+
+  async function savePreset({ startAfter = false, compile = false } = {}) {
     if (busy || !canManage()) return;
     editorError = "";
-    const payload = serializePresetForSave(draft);
+    let payload = serializePresetForSave(draft);
     const check = validatePresetDraft(payload, draft);
     if (!check.valid) {
       fieldErrors = check.errors;
@@ -299,22 +342,69 @@ export function createPresetEditor({
       return;
     }
     fieldErrors = {};
+    if (compile && !await showConfirm({
+      title: "完成并编译预设",
+      message: "这次将调用模型解析开场摘要、连续性线索、NPC 动态与行动建议。发布后每次开档都会复用结果，只有再次编译时才会调用模型。",
+      confirmText: "开始编译",
+    })) return;
+    if (busy || !canManage()) return;
+    const importAsPublished = !compile && canSaveImportedPreset(payload);
+    if (importAsPublished || (!compile && !hasDraft && sameContent(payload, published))) {
+      payload = { ...(importAsPublished ? imported : published), name: payload.name, description: payload.description };
+    }
     setBusy(true);
     let savedId = null;
     try {
-      const saved = presetId
-        ? await updateUserOpeningPreset(presetId, payload)
-        : await createUserOpeningPreset(payload);
-      presetId = saved.id;
-      savedId = saved.id;
-      draft = normalizeLoadedPreset(saved.preset);
-      markBaseline();
+      if (compile) {
+        if (!presetId) {
+          const created = await createUserOpeningPreset(payload);
+          adoptSaved(created);
+          onSaved?.(presetId);
+        }
+        compileAbort = new AbortController();
+        compileStatus = "正在准备编译……";
+        publishing = false;
+        container.inert = true;
+        renderFooter();
+        let result;
+        await compileUserOpeningPreset(presetId, payload, event => {
+          if (event.step === "preset_compiled") result = event.data;
+          else if (event.step === "draft_saved") {
+            hasDraft = true;
+            markBaseline();
+          } else if (event.step === "publishing") {
+            publishing = true;
+            compileStatus = "正在发布正式版……";
+          } else if (COMPILE_STEPS[event.step]) {
+            compileStatus = `编译中 · ${COMPILE_STEPS[event.step]}`;
+          }
+          renderFooter();
+        }, compileAbort.signal);
+        if (!result) throw new Error("编译未返回发布结果，请打开预设库核实，或重试编译。");
+        adoptSaved(result);
+        showToast("预设已编译并发布");
+      } else {
+        const saved = presetId
+          ? await updateUserOpeningPreset(presetId, payload)
+          : importAsPublished ? await importUserOpeningPreset(payload) : await createUserOpeningPreset(payload);
+        adoptSaved(saved);
+        savedId = saved.has_published && !saved.has_draft ? saved.id : null;
+        showToast(saved.has_draft ? "草稿已保存" : "预设已保存");
+      }
       onSaved?.(presetId);
-      showToast(startAfter ? "预设已保存，正在创建存档……" : "预设已保存");
     } catch (cause) {
-      reportError?.(cause);
-      editorError = cause?.message || "保存失败，请检查填写内容。";
+      if (compile) {
+        if (presetId) onSaved?.(presetId);
+        editorError = compileAbort?.signal.aborted ? "编译已取消。草稿可再次编译。" : cause?.message || "编译失败，请重试。";
+      } else {
+        reportError?.(cause);
+        editorError = cause?.message || "保存失败，请检查填写内容。";
+      }
     } finally {
+      compileAbort = null;
+      compileStatus = "";
+      publishing = false;
+      container.inert = false;
       setBusy(false);
     }
     render();
@@ -322,8 +412,30 @@ export function createPresetEditor({
       document.getElementById("presetEditorError")?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
-    if (startAfter && savedId) {
-      await onStartPreset({ user_preset_id: savedId });
+    if (compile) {
+      await onBack?.();
+      return;
+    }
+    if (startAfter && savedId) await onStartPreset({ user_preset_id: savedId });
+  }
+
+  async function discardDraft() {
+    if (busy || !canManage()) return;
+    if (!await showConfirm({
+      title: "放弃草稿？", message: "将重新载入已编译的正式版。",
+      confirmText: "放弃草稿", isDanger: true,
+    })) return;
+    if (busy || !canManage()) return;
+    setBusy(true);
+    try {
+      adoptSaved(await discardUserOpeningPresetDraft(presetId));
+      onSaved?.(presetId);
+      showToast("草稿已放弃");
+    } catch (cause) {
+      editorError = cause?.message || "放弃草稿失败，请重试。";
+    } finally {
+      setBusy(false);
+      render();
     }
   }
 
@@ -398,6 +510,7 @@ export function createPresetEditor({
 
   function applyImportPreview() {
     if (busy || !importPreview) return;
+    imported = importPreview;
     draft = normalizeLoadedPreset(importPreview);
     selectedSettingIdx = 0;
     selectedNpcIdx = 0;
@@ -1090,7 +1203,12 @@ export function createPresetEditor({
     if (importPreview) {
       const okBox = node("div", "wide journey-notice preset-notice-ok");
       const counts = presetSummaryCounts(importPreview);
-      const msg = `“${importPreview.name}”（设定 ${counts.settings} · 人物 ${counts.npcs} · 事件 ${counts.events}）。确认后将建立新预设草稿，保存后才会写入我的预设。`;
+      const importHint = importPreview.opening?.mode === "authored"
+        ? (importPreview.compiled_opening
+          ? "含已编译开场数据，确认后可直接保存为正式版。"
+          : "确认后将载入草稿，完成编译后可用于创建新存档。")
+        : "确认后将载入表单，保存后即可写入我的预设。";
+      const msg = `“${importPreview.name}”（设定 ${counts.settings} · 人物 ${counts.npcs} · 事件 ${counts.events}）。${importHint}`;
       okBox.append(node("span", "", msg), button("确认导入", "primary-action", applyImportPreview));
       fields.append(okBox);
     }
@@ -1098,6 +1216,17 @@ export function createPresetEditor({
     group.append(head, fields);
     band.append(group);
     return band;
+  }
+
+  function refreshSaveActions() {
+    const save = footer?.querySelector("[data-authored-preset-save]");
+    if (!save) return;
+    const payload = published || imported?.compiled_opening ? serializePresetForSave(draft) : null;
+    const metadataOnly = !hasDraft && published && sameContent(payload, published);
+    const importedCompiled = imported?.compiled_opening && canSaveImportedPreset(payload);
+    save.textContent = metadataOnly || importedCompiled ? "保存预设" : "保存草稿";
+    const compile = footer.querySelector("#compilePresetBtn");
+    if (compile) compile.disabled = save.disabled || Boolean(metadataOnly || importedCompiled);
   }
 
   function renderFooter() {
@@ -1113,6 +1242,16 @@ export function createPresetEditor({
       document.createTextNode(" · 事件 "), node("strong", "", String(counts.events)),
     );
     const actions = node("div", "journey-heading-actions");
+    if (compileAbort) {
+      const status = node("p", "preset-compile-status", compileStatus);
+      status.setAttribute("role", "status");
+      const cancel = button("取消编译", "journey-secondary", () => compileAbort?.abort());
+      cancel.disabled = publishing;
+      actions.append(status, cancel);
+      footer.append(summary, actions);
+      return;
+    }
+    const authored = draft.opening.mode === "authored";
     const index = STEPS.findIndex(([key]) => key === activeTab);
     const previous = STEPS[index - 1];
     const next = STEPS[index + 1];
@@ -1124,6 +1263,7 @@ export function createPresetEditor({
     if (next) {
       if (presetId) {
         const quickSave = button("保存修改", "journey-quiet", () => savePreset());
+        if (authored) quickSave.dataset.authoredPresetSave = "";
         quickSave.disabled = busy || !canManage();
         actions.append(quickSave);
       }
@@ -1131,13 +1271,26 @@ export function createPresetEditor({
       forward.disabled = busy;
       actions.append(forward);
     } else {
-      const saveBtn = button("保存预设", "primary-action", () => savePreset());
-      const startBtn = button("保存并开始游玩", "journey-secondary", () => savePreset({ startAfter: true }));
+      const saveBtn = button("保存预设", authored ? "journey-secondary" : "primary-action", () => savePreset());
       saveBtn.disabled = busy || !canManage();
-      startBtn.disabled = saveBtn.disabled;
-      actions.append(startBtn, saveBtn);
+      if (authored) {
+        saveBtn.dataset.authoredPresetSave = "";
+        if (published && hasDraft) {
+          const discard = button("放弃草稿", "journey-quiet", discardDraft);
+          discard.disabled = saveBtn.disabled;
+          actions.append(discard);
+        }
+        const compile = button("完成并编译预设", "primary-action", () => savePreset({ compile: true }));
+        compile.id = "compilePresetBtn";
+        actions.append(saveBtn, compile);
+      } else {
+        const startBtn = button("保存并开始游玩", "journey-secondary", () => savePreset({ startAfter: true }));
+        startBtn.disabled = saveBtn.disabled;
+        actions.append(startBtn, saveBtn);
+      }
     }
     footer.append(summary, actions);
+    refreshSaveActions();
   }
 
   function render() {
@@ -1154,6 +1307,25 @@ export function createPresetEditor({
     title.id = "presetEditorTitle";
     title.tabIndex = -1;
     heading.append(title);
+    if (!importing && draft.opening.mode === "authored") {
+      const headingActions = node("div", "journey-heading-actions");
+      const badge = node(
+        "span",
+        `preset-editor-status ${published && !hasDraft ? "is-compiled" : "is-draft"}`,
+        published && !hasDraft
+          ? "已编译正式版"
+          : published && hasDraft
+            ? "编辑草稿中 · 正式版已保留"
+            : "未编译草稿",
+      );
+      headingActions.append(badge);
+      if (published && hasDraft && !compileAbort) {
+        const discardTop = button("放弃草稿", "journey-quiet", discardDraft);
+        discardTop.disabled = busy || !canManage();
+        headingActions.append(discardTop);
+      }
+      heading.append(headingActions);
+    }
     container.append(heading);
     if (importing) {
       container.append(renderImportTab());
@@ -1197,6 +1369,8 @@ export function createPresetEditor({
   }
 
   function bind() {
+    container.addEventListener("input", refreshSaveActions);
+    container.addEventListener("change", refreshSaveActions);
     if (fileInput) {
       fileInput.onchange = () => {
         selectImportFile(fileInput.files);

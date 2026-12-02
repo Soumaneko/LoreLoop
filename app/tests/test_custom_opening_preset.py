@@ -2,11 +2,13 @@ import json
 
 import pytest
 
+from app.core.client_error import ClientValidationError
+from app.core.llm import MockLLM
 from app.domain.opening_preset.schemas import OpeningPreset
 from app.domain.scene_writer.schemas import SceneWriterResult
 from app.graph import confirmation_graph, initialization_graph
 from app.graph.opening_rewrite import rewrite_opening_stream
-from app.runtime import authored_opening, user_opening_presets
+from app.runtime import authored_opening, preset_compiler, user_opening_presets
 from app.runtime.initialization_draft import load_initialization_draft, save_initialization_draft
 from app.runtime.player_records import load_player_records
 from app.runtime.player_state import load_player_state
@@ -59,6 +61,61 @@ def _preset_payload(mode):
     }
 
 
+def _compiled_preset_payload():
+    return {**_preset_payload("authored"), "compiled_opening": {"summary": "林九敲钟时，东门还未打开。"}}
+
+
+def _mock_compiler_gateway(monkeypatch):
+    calls = []
+    paragraph = "turn_0_p001"
+    npc_summary = "林九在东门守候，交代自己已接管城门，并敲响门前的铜钟。"
+    responses = {
+        "scene_fact_extract": {
+            "scene_focus": "东门鸣钟",
+            "facts": [{"fact": "林九敲钟。"}],
+            "npc_mentions": [{
+                "primary_surface": "林九", "evidence_fact_ids": ["f1"],
+                "evidence_paragraph_ids": [paragraph],
+            }],
+        },
+        "scene_summarize": {"content": "林九鸣钟，城门仍关闭。"},
+        "continuity_project": [{
+            "operation": "create",
+            "item": {"kind": "open_thread", "subject": "东门", "premise": "东门还没打开。"},
+            "reason": "开场留下的局面", "evidence_ids": ["turn_0_p002"],
+        }],
+        "action_preview": {"previews": [{
+            "level": "普通", "label": "向守卫询问", "good_result": "找到入城办法", "risk": "被盘问",
+        }]},
+    }
+
+    class GatewayFactory:
+        is_configured = True
+
+        def __call__(self):
+            return self
+
+        def run(self, *, task, input_data, **kwargs):
+            calls.append(task)
+            if task == "npc_batch_update":
+                npc, = json.loads(input_data["npc_batch_json"])
+                result = {"updates": [{
+                    "npc_id": npc["npc_id"], "scene_summary": npc_summary, "evidence_ids": [paragraph],
+                    "stable_changes": [{
+                        "field": "role", "value": "新任城门队长", "change_basis": "林九已接管城门",
+                        "evidence_ids": [paragraph],
+                    }],
+                }]}
+            else:
+                result = responses[task]
+            mock = MockLLM()
+            mock.set_responses([json.dumps(result)] * 2)
+            return mock.build_gateway().run(task=task, input_data=input_data, **kwargs)
+
+    monkeypatch.setattr(preset_compiler, "effective_gateway_factory", GatewayFactory)
+    return calls, npc_summary
+
+
 @pytest.fixture
 def preset_manager(campaign_runtime, tmp_path, monkeypatch):
     monkeypatch.setattr(user_opening_presets, "_presets_dir", lambda: tmp_path / "presets")
@@ -69,7 +126,25 @@ def test_authored_opening_has_immutable_baseline_and_independent_assets(
     campaign_runtime, preset_manager, monkeypatch, tmp_path,
 ):
     payload = _preset_payload("authored")
+    payload["opening"]["scene_text"] = payload["opening"]["scene_text"].replace("敲了敲铜钟", "说自己刚成为城门队长，随后敲了敲铜钟")
+    active = {**payload["events"][0], "key": "watch", "status": "hidden", "opening_hook_ids": ["steps"]}
+    payload["events"].append(active)
     preset_id = user_opening_presets.create_user_opening_preset(payload)["id"]
+    with pytest.raises(ClientValidationError, match="编译"):
+        preset_manager.create("", user_preset_id=preset_id)
+    calls, npc_summary = _mock_compiler_gateway(monkeypatch)
+    events = list(preset_compiler.compile_user_opening_preset_stream(preset_id, payload))
+    assert events[-1]["step"] == "preset_compiled"
+    assert calls[:2] == ["scene_fact_extract", "scene_summarize"]
+    assert set(calls[2:]) == {"continuity_project", "action_preview", "npc_batch_update"}
+    assert "turn_0_p" not in json.dumps(events[-1]["data"]["published"]["compiled_opening"])
+    assert events[-1]["data"]["published"]["npcs"][0]["role"] == "守卫"
+
+    def unexpected_model():
+        pytest.fail("compiled opening requested a model")
+
+    monkeypatch.setattr(preset_compiler, "effective_gateway_factory", unexpected_model)
+    campaign_runtime.replace_gateway_factory(unexpected_model)
     first = preset_manager.create("", user_preset_id=preset_id)
     original = payload["opening"]["scene_text"]
     assert first.initialized and first.active
@@ -81,14 +156,26 @@ def test_authored_opening_has_immutable_baseline_and_independent_assets(
         event, = uow.prepared_event.list_available()
         first_setting, = uow.world_setting.list_all()
         draft, = uow.director_npc.list_prepared()
-        assert uow.director_event.list_all() == []
+        active_event, = uow.director_event.list_all()
+        consumed, = active_event.hook_pool
+        assert consumed.consumed and consumed.consumed_turn == 0
         assert event.actors[0].ref.resource_id == draft.draft_id
         assert event.source_setting_ids == [first_setting.setting_id]
         assert event.source_setting_fact_ids == ["fact_2"]
         assert uow.current_state.load().scene.participant_names == ["卢西安", "林九"]
         assert uow.confirmed_history.documents_for_turn(0)
         summary, = uow.scene_summary.list_active()
-        assert summary.content == original[:1200]
+        assert summary.content == "林九鸣钟，城门仍关闭。"
+        assert uow.continuity.turn_processed(0)
+        thread, = uow.continuity.list_active()
+        assert thread.subject == "东门"
+        profile, = uow.npc_profile.list_all()
+        assert profile.last_scene_turn == 0 and profile.last_scene_summary == npc_summary
+        assert profile.role == "新任城门队长"
+        change, = (log for log in uow.npc_profile.list_field_change_logs(turn_index=0) if log.field_name == "role")
+        assert change.new_value == "新任城门队长"
+        assert change.evidence[0].evidence_id == uow.confirmed_history.documents_for_turn(0)[0].document_id
+    assert load_player_state()["action_preview"]["previews"][0]["label"] == "向守卫询问"
     assert load_player_state()["history"][0]["scene_text"] == original
     assert "藏身暗道" not in json.dumps(load_player_records(), ensure_ascii=False)
     payload["opening"]["scene_text"] = "后来改过的首章。"
@@ -104,7 +191,11 @@ def test_authored_opening_has_immutable_baseline_and_independent_assets(
         second_setting, = uow.world_setting.list_all()
         new_state = uow.current_state.load()
         assert second_setting.setting_id != first_setting.setting_id
-        assert new_state.scene.participant_names == ["卢西安", "林七"]
+        assert new_state.scene.participant_names == ["卢西安", "林九"]
+        second_profile, = uow.npc_profile.list_all()
+        assert second_profile.npc_id != profile.npc_id
+        assert second_profile.last_scene_summary == npc_summary
+        assert uow.continuity.list_active()[0].id != thread.id
     pending = make_pending_turn(
         turn_id="turn-one", group_id="group-one", state_before=new_state,
         user_input="朝守卫走去", scene_result=SceneWriterResult(scene_text="你踏上了门前石阶。"),
@@ -122,12 +213,12 @@ def test_authored_opening_has_immutable_baseline_and_independent_assets(
     assert load_player_state()["history"][0]["scene_text"] == original
     with campaign_runtime.uow() as uow:
         assert uow.prepared_event.list_available()[0].template_id == event.template_id
-        assert not uow.director_event.list_all()
+        assert uow.director_event.list_all()[0].hook_pool[0].consumed_turn == 0
 
 
 def test_failed_authored_install_preserves_existing_save(preset_manager, monkeypatch):
     current = preset_manager.create("原旅程")
-    preset_id = user_opening_presets.create_user_opening_preset(_preset_payload("authored"))["id"]
+    preset_id = user_opening_presets.import_user_opening_preset(_compiled_preset_payload())["id"]
     original = authored_opening.commit_authored_opening
 
     def fail_after_writes(*args, **kwargs):
@@ -149,6 +240,7 @@ def test_generated_opening_reuses_frozen_context_and_installs_only_on_confirmati
         **payload["events"][0], "key": "watch", "title": "夜巡",
         "opening_hook_ids": ["steps"], "actors": ["guard"],
     }
+    active_event["hook_pool"] = [*active_event["hook_pool"], {**active_event["hook_pool"][0], "hook_id": "unused"}]
     del active_event["status"]
     payload["events"].append(active_event)
     preset_id = user_opening_presets.create_user_opening_preset(payload)["id"]
@@ -214,6 +306,7 @@ def test_generated_opening_reuses_frozen_context_and_installs_only_on_confirmati
         event, = uow.director_event.list_active()
         assert event.title == "夜巡" and event.stage == "hidden"
         assert event.deadline_clock == pending.current_state.world_clock.advance_phase(4)
+        assert [(hook.consumed, hook.consumed_turn) for hook in event.hook_pool] == [(True, 0), (False, None)]
 
 
 @pytest.mark.parametrize("mode", ["auto", "authored"])

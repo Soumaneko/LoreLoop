@@ -105,8 +105,15 @@ class OpeningAssets:
             },
         )
 
+    def active_profile(self, item, *, scene_id: str) -> NPCProfile:
+        return NPCProfile(
+            **item.model_dump(include=set(NPCProfile.model_fields)),
+            npc_id=self.npc_ids[item.key], created_turn=0, introduced_turn=0,
+            source_setting_ids=[self.setting_ids[key] for key in item.source_setting_keys],
+            source_scene_ids=[scene_id] if item.key in self.preset.opening.participant_keys else [],
+        )
+
     def install_settings_and_npcs(self, uow, *, scene_id: str):
-        present = set(self.preset.opening.participant_keys)
         for item in self.preset.settings:
             uow.world_setting.save(WorldSetting(
                 setting_id=self.setting_ids[item.key],
@@ -119,20 +126,13 @@ class OpeningAssets:
                 created_turn=0,
             ))
         for item in self.preset.npcs:
-            model = NPCProfile if item.status == "active" else DirectorNPCDraft
-            common = item.model_dump(include=set(model.model_fields))
-            common.update(
-                created_turn=0,
-                source_setting_ids=[self.setting_ids[key] for key in item.source_setting_keys],
-            )
             if item.status == "active":
-                uow.npc_profile.upsert(NPCProfile(
-                    **common, npc_id=self.npc_ids[item.key],
-                    introduced_turn=0, source_scene_ids=[scene_id] if item.key in present else [],
-                ))
+                uow.npc_profile.upsert(self.active_profile(item, scene_id=scene_id))
             else:
                 uow.director_npc.save(DirectorNPCDraft(
-                    **common, draft_id=self.npc_ids[item.key], authored_prepared=True,
+                    **item.model_dump(include=set(DirectorNPCDraft.model_fields)),
+                    draft_id=self.npc_ids[item.key], authored_prepared=True, created_turn=0,
+                    source_setting_ids=[self.setting_ids[key] for key in item.source_setting_keys],
                 ))
 
     def install_events(self, uow, *, clock: WorldClock):
@@ -166,6 +166,11 @@ class OpeningAssets:
                 event = composition.to_event(turn_index=0, current_clock=clock, **values)
                 uow.director_event.save(event.model_copy(update={
                     "event_id": self.event_ids[item.key],
+                    "hook_pool": [
+                        hook.model_copy(update={"consumed": True, "consumed_turn": 0})
+                        if hook.hook_id in item.opening_hook_ids else hook
+                        for hook in event.hook_pool
+                    ],
                 }))
 
     def _source_facts(self, item: PresetEvent) -> dict[str, str]:

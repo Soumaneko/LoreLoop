@@ -1,5 +1,8 @@
 import io
 import json
+import sqlite3
+from contextlib import closing
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -10,8 +13,8 @@ from app.core.client_error import ClientValidationError
 from app.core.llm import MockLLM
 from app.core.llm.errors import LLMProviderError
 from app.domain.core_memory import CampaignSetupProposal
-from app.runtime import saves, user_opening_presets
-from app.tests.test_custom_opening_preset import _preset_payload
+from app.runtime import preset_compiler, saves, user_opening_presets
+from app.tests.test_custom_opening_preset import _compiled_preset_payload, _mock_compiler_gateway, _preset_payload
 from app.tests.test_server_security import _body, _make_handler
 
 
@@ -48,6 +51,7 @@ def test_user_preset_crud_and_export_import_round_trip(repository):
     listed = _body(_request("GET", BASE))["data"]
     assert listed == {"presets": [{
         "id": preset_id, "name": payload["name"], "description": "", "opening_mode": "auto",
+        "has_published": True, "has_draft": False,
     }]}
     assert _body(_request("GET", item))["data"] == created
 
@@ -135,10 +139,166 @@ def test_preset_campaign_setup_is_independent_of_saves(monkeypatch, outcome):
         assert calls == ["model"]
 
 
+
+def test_authored_preset_versions_and_legacy_files(repository):
+    payload = _compiled_preset_payload()
+    item = _body(_request("POST", f"{BASE}/import/save", payload))["data"]
+    path = f"{BASE}/{item['id']}"
+    assert item["has_published"] and not item["has_draft"]
+
+    payload["name"] = "改名"
+    renamed = _body(_request("POST", path, payload))["data"]
+    assert renamed["published"]["name"] == "改名"
+    assert renamed["published"]["compiled_opening"] == item["published"]["compiled_opening"]
+    assert not renamed["has_draft"]
+
+    payload["opening"]["scene_text"] += "潮声渐近。"
+    saved = _body(_request("POST", path, payload))["data"]
+    assert saved["has_published"] and saved["has_draft"]
+    assert saved["draft"]["compiled_opening"] is None
+    assert _body(_request("GET", f"{path}/export")) == renamed["published"]
+    assert _body(_request("DELETE", f"{path}/draft"))["data"] == renamed
+
+    legacy_id = str(uuid4())
+    legacy = repository / f"{legacy_id}.json"
+    old = _preset_payload("authored")
+    legacy.write_text(json.dumps(old))
+    detail = _body(_request("GET", f"{BASE}/{legacy_id}"))["data"]
+    assert not detail["has_published"] and detail["has_draft"]
+    assert not (repository / f"{legacy_id}.draft.json").exists()
+    assert _request("DELETE", f"{BASE}/{legacy_id}/draft").recorded_status == 400
+    _request("DELETE", f"{BASE}/{legacy_id}")
+    assert not legacy.exists()
+
+
+@pytest.mark.parametrize("interruption", ["disconnect", "changed_draft", "model_unavailable", "cleanup_failed"])
+def test_compile_interruption_preserves_published_and_draft(repository, monkeypatch, interruption):
+    original = user_opening_presets.import_user_opening_preset(_compiled_preset_payload())
+    payload = _preset_payload("authored")
+    payload["description"] = "编译时的草稿"
+    key = original["id"]
+    published_path = repository / f"{key}.json"
+    original_bytes = (json.dumps(original["published"], ensure_ascii=False) + "\n").encode()
+    published_path.write_bytes(original_bytes)
+    path = f"{BASE}/{key}/compile"
+    _mock_compiler_gateway(monkeypatch)
+    if interruption == "model_unavailable":
+        monkeypatch.setattr(preset_compiler, "effective_gateway_factory",
+                            lambda: SimpleNamespace(is_configured=False))
+    elif interruption == "cleanup_failed":
+        unlink = Path.unlink
+
+        def fail_draft_cleanup(path, *args, **kwargs):
+            if path.name == f"{key}.draft.json":
+                raise PermissionError("injected draft removal failure")
+            return unlink(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "unlink", fail_draft_cleanup)
+
+    def disconnected(_handler):
+        if interruption == "changed_draft":
+            user_opening_presets.update_user_opening_preset(key, {**payload, "description": "更新的草稿"})
+        return interruption == "disconnect"
+
+    monkeypatch.setattr(player_server.PlayerHandler, "_preset_client_disconnected", disconnected)
+    response = _request("POST", path, payload)
+    assert response.recorded_headers["Content-Type"] == "text/event-stream"
+    frames = [json.loads(line[6:]) for line in response.wfile.getvalue().decode().splitlines()
+              if line.startswith("data: ")]
+    assert all(event.get("step") != "preset_compiled" for event in frames)
+    if interruption == "model_unavailable":
+        assert "模型设置" in frames[-1]["error"]["message"]
+    elif interruption == "changed_draft":
+        assert "草稿在编译期间已变更" in frames[-1]["error"]["message"]
+    elif interruption == "cleanup_failed":
+        assert frames[-1]["error"]["code"] == "file_access_failed"
+    else:
+        assert frames[-1]["step"] == "publishing"
+    detail = user_opening_presets.get_user_opening_preset(key)
+    assert detail["published"] == original["published"]
+    assert published_path.read_bytes() == original_bytes
+    assert detail["draft"]["description"] == ("更新的草稿" if interruption == "changed_draft" else payload["description"])
+
+
+def test_compile_stream_publishes_and_preserves_authored_preview(repository, monkeypatch):
+    payload = _preset_payload("authored")
+    payload["opening"]["action_preview"] = {"previews": [{
+        "level": "普通", "label": "询问去处", "good_result": "知道去哪", "risk": "引来盘问",
+    }]}
+    key = user_opening_presets.create_user_opening_preset(payload)["id"]
+    calls, _ = _mock_compiler_gateway(monkeypatch)
+    monkeypatch.setattr(player_server.PlayerHandler, "_preset_client_disconnected", lambda self: False)
+    response = _request("POST", f"{BASE}/{key}/compile", payload, handler_class=debug_server.DebugHandler)
+    frames = [json.loads(line[6:]) for line in response.wfile.getvalue().decode().splitlines()
+              if line.startswith("data: ")]
+    assert [event["step"] for event in frames][-2:] == ["preset_compiled", "done"]
+    assert "action_preview" not in calls
+    result = frames[-2]["data"]
+    assert result["has_published"] and not result["has_draft"]
+    assert result["published"]["opening"]["action_preview"] == payload["opening"]["action_preview"]
+    assert result["published"]["compiled_opening"]["action_preview"] is None
+
+    original_text = result["published"]["opening"]["scene_text"]
+    result["published"]["opening"]["scene_text"] = original_text.replace("铜钟", "铜铃")
+    imported = _body(_request("POST", f"{BASE}/import/save", result["published"]))["data"]
+    assert imported["has_published"] and not imported["has_draft"]
+    assert imported["published"]["compiled_opening"] == result["published"]["compiled_opening"]
+
+
+def test_compiler_deduplicates_portable_evidence_in_order(repository, monkeypatch):
+    payload = _preset_payload("authored")
+    key = user_opening_presets.create_user_opening_preset(payload)["id"]
+    _mock_compiler_gateway(monkeypatch)
+
+    project = preset_compiler.ContinuityProjector.project
+    update = preset_compiler.apply_npc_batch_update
+
+    def repeat_continuity_evidence(self, **kwargs):
+        projection = project(self, **kwargs)
+        entry, = projection.operations
+        first, second = kwargs["current_documents"]
+        entry.evidence_ids = [second.document_id, first.document_id, second.document_id]
+        return projection
+
+    def repeat_npc_evidence(**kwargs):
+        result = update(**kwargs)
+        change = next(change for change in result.accepted_changes if change.field == "role")
+        first, second = kwargs["evidence_documents"]
+        change.evidence_ids = (first, second, first)
+        return result
+
+    monkeypatch.setattr(preset_compiler.ContinuityProjector, "project", repeat_continuity_evidence)
+    monkeypatch.setattr(preset_compiler, "apply_npc_batch_update", repeat_npc_evidence)
+    events = list(preset_compiler.compile_user_opening_preset_stream(key, payload))
+    compiled = events[-1]["data"]["published"]["compiled_opening"]
+    assert compiled["continuity"][0]["evidence_paragraphs"] == [2, 1]
+    npc, = compiled["npc_updates"]
+    role_change = next(change for change in npc["field_changes"] if change["field_name"] == "role")
+    assert role_change["evidence_paragraphs"] == [1, 2]
+
+
+@pytest.mark.parametrize("invalid", ["auto", "npc_key", "paragraph"])
+def test_import_rejects_invalid_compiled_references(repository, invalid):
+    payload = _compiled_preset_payload()
+    if invalid == "auto":
+        payload["opening"] = _preset_payload("auto")["opening"]
+    else:
+        payload["compiled_opening"]["npc_updates"] = [{
+            "npc_key": "reserve" if invalid == "npc_key" else "guard",
+            "field_changes": [{
+                "field_name": "role", "new_value": "队长", "change_basis": "正式上任",
+                "evidence_paragraphs": [3],
+            }],
+        }]
+    result = _request("POST", f"{BASE}/import/save", payload)
+    assert result.recorded_status == 400
+    assert not list(repository.glob("*.json"))
+
+
 def test_saves_create_route_starts_user_preset_by_id(campaign_runtime, repository, tmp_path, monkeypatch):
     manager = saves.SaveManager(tmp_path / "saves", runtime=campaign_runtime)
     monkeypatch.setattr(saves, "_get_save_manager", lambda: manager)
-    created = user_opening_presets.create_user_opening_preset(_preset_payload("authored"))
+    created = user_opening_presets.import_user_opening_preset(_compiled_preset_payload())
     path = "/api/player/saves/create"
     conflict = _request("POST", path, {"preset_id": "fantasy", "user_preset_id": created["id"]})
     assert conflict.recorded_status == 400 and not manager.list()
@@ -146,6 +306,11 @@ def test_saves_create_route_starts_user_preset_by_id(campaign_runtime, repositor
     started = _body(_request("POST", path, {"user_preset_id": created["id"]}))["data"]
     assert started["save"]["save_id"] == started["active"]
     assert started["save"]["initialized"] is True
+    with campaign_runtime.uow() as uow:
+        assert uow.continuity.turn_processed(0)
+        assert not uow.npc_profile.list_field_change_logs(turn_index=0)
+        with closing(sqlite3.connect(uow.paths.campaign_db)) as conn:
+            assert conn.execute("SELECT turn_index FROM npc_field_change_processed_turns").fetchall() == [(0,)]
 
 
 def test_noncanonical_ids_and_symlinks_cannot_open_or_modify_files(repository):
@@ -183,6 +348,7 @@ def test_preset_routes_apply_token_and_host(repository, handler_class):
         _request("DELETE", item, handler_class=handler_class, host="invalid.example:8765"),
         _request("DELETE", item, handler_class=handler_class, auth="wrong"),
         _request("POST", f"{BASE}/campaign-setup", {}, handler_class=handler_class, auth=None),
+        _request("POST", f"{item}/compile", {}, handler_class=handler_class, auth=None),
         _request("POST", f"{BASE}/campaign-setup", {}, handler_class=handler_class, host="invalid.example:8765"),
     )
     assert all(handler.recorded_status == 403 for handler in denied)

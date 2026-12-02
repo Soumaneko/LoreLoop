@@ -252,15 +252,25 @@ User opening presets live as editable, versioned JSON in the application's
 `config/opening_presets/` directory. Authoring keys address Settings, their
 facts, NPCs, and Events within a preset. Every new save resolves those keys to
 its own campaign IDs. Import validates one JSON file containing one complete
-preset without writing it. Explicit save publishes it atomically. The preset list
-returns the title, description, ID and opening mode. A deliberate editor or
-export request retrieves the full authoring document.
+preset without writing it. User presets can have a published version in
+`<uuid>.json` and an editable draft in `<uuid>.draft.json`. An old authored
+JSON without compilation results is read as draft-only. Auto presets are
+published on save. An authored content edit saves a draft, while a metadata-only
+edit to a published preset without a draft preserves its compiled results.
+The list reports the two version states and the editor loads the draft first.
+Export and new saves prefer the published version. Only export falls back to
+a draft when there is no published version.
 
 The authenticated `/api/player/opening-presets/user` route lists and creates
 presets. `GET`, `POST` and `DELETE` on its `/<uuid>` path read, update or
 delete. `GET /<uuid>/export` returns the plain importable JSON document.
 `POST /import` takes the complete versioned preset document as its JSON body
-and returns the validated `preset`.
+and returns the validated `preset`. `POST /import/save` saves that document
+and publishes it when it carries valid compilation results. These results use
+portable paragraph indices and NPC authoring keys and have no UGC fingerprint.
+`POST /<uuid>/compile` saves the submitted draft, streams the model stages
+through SSE, and publishes the complete result only if that draft is still
+current. `DELETE /<uuid>/draft` discards a draft when a published version exists.
 `POST /campaign-setup` validates an `InitConfig` with a protagonist introduction
 and returns a generated `campaign_setup` proposal using the effective model
 configuration. It operates independently of active save state, including error
@@ -277,8 +287,12 @@ profile fields and a description for each supplied ability. Opening Event assets
 are hidden or prepared. Only selected hidden Event hooks reach the opening writer.
 `authored` installs the exact submitted prose and a confirmed Turn 0 baseline
 in a staged save, using the same writer as the bundled preset compiler. It
-uses the author's prepared setup and scene state without a model call and derives
-the opening summary from the submitted prose.
+uses the author's prepared setup and scene state without a model call in save
+creation. Compilation derives and stores the L1 summary, continuity, NPC
+projections, and an action preview when the author did not supply one. The
+confirmed opening transaction resolves evidence against that save's Turn 0
+paragraphs and installs the derived data alongside the author's text.
+Opening hooks selected by the author are consumed on Turn 0 in both modes.
 `auto` installs a frozen initialization draft, then starts through the ordinary
 opening operation after the save is entered. The client can submit an empty
 body to that operation for a preset save. The draft starts at `campaign_setup`

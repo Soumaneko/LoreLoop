@@ -139,9 +139,9 @@ class SaveManager:
     def _create_from_user_preset(self, preset_id: str, name: str) -> SaveInfo:
         from .authored_opening import build_user_authored_opening
         from .initialization_draft import write_opening_preset_draft
-        from .user_opening_presets import load_user_opening_preset
+        from .user_opening_presets import load_published_user_opening_preset
 
-        preset = load_user_opening_preset(preset_id)
+        preset = load_published_user_opening_preset(preset_id)
         with self._save_task():
             clean_name = self._available_name(name) if name.strip() else self._unique_name(preset.name)
             save_id = str(uuid4())

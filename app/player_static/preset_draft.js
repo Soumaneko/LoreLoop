@@ -570,6 +570,7 @@ export function serializePresetForSave(draft) {
       major_world_conflicts: cleanLines(setup.major_world_conflicts),
     },
     opening: openingPayload,
+    ...(mode === "authored" && draft.compiled_opening ? { compiled_opening: draft.compiled_opening } : {}),
     settings,
     npcs,
     events,

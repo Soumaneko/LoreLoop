@@ -2,15 +2,18 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, field_validator, model_validator
 
 from app.core.text import normalize_compact_key
 from app.domain.action_preview import ActionPreviewResult
+from app.domain.confirmed_history import build_turn_documents
+from app.domain.continuity.schemas import ContinuityCreateOperation, ContinuityItemDraft
 from app.domain.core_memory import CampaignSetupProposal, InitConfig
 from app.domain.current_state.schemas import WorldClock
 from app.domain.director_event.composition import DirectorEventComposition
 from app.domain.director_event.schemas import EventHookKind
-from app.domain.npc_profile.schemas import KnownAbility, NPCDisclosureLevel
+from app.domain.npc_profile.changes import AcceptedNPCFieldChange, SCALAR_FIELD_LITERAL
+from app.domain.npc_profile.schemas import NPC_LAST_SCENE_SUMMARY_MAX_LENGTH, KnownAbility, NPCDisclosureLevel
 from app.domain.opening_foundation.schemas import InitialResources, OpeningLocation
 from app.domain.world_setting.schemas import SettingFact, SettingKind
 
@@ -135,6 +138,53 @@ class OpeningOptions(AuthoringModel):
         return self
 
 
+ParagraphIndex = Annotated[int, Field(strict=True, ge=1)]
+_ACCEPTED_CHANGE = TypeAdapter(AcceptedNPCFieldChange)
+
+
+class CompiledContinuityEntry(AuthoringModel):
+    item: ContinuityItemDraft
+    reason: str
+    evidence_paragraphs: list[ParagraphIndex] = Field(min_length=1, max_length=8)
+
+    def resolve(self, documents: dict[int, str]) -> ContinuityCreateOperation:
+        return ContinuityCreateOperation(
+            operation="create", item=self.item, reason=self.reason,
+            evidence_ids=[documents[index] for index in self.evidence_paragraphs],
+        )
+
+
+class CompiledNPCFieldChange(AuthoringModel):
+    field_name: SCALAR_FIELD_LITERAL | Literal["known_abilities"]
+    operation: Literal["set", "add"] = "set"
+    old_value: str | None = None
+    new_value: str | None = None
+    change_basis: str | None = None
+    additions: list[KnownAbility] | None = None
+    source: Literal["proposal", "current_state_sync"] = "proposal"
+    evidence_paragraphs: list[ParagraphIndex] = Field(default_factory=list)
+
+    def resolve(self, *, npc_id: str, name: str, documents: dict[int, str]) -> AcceptedNPCFieldChange:
+        fields = self.model_dump(exclude={"field_name", "evidence_paragraphs"}, exclude_none=True)
+        return _ACCEPTED_CHANGE.validate_python({
+            **fields, "field": self.field_name, "npc_id": npc_id, "canonical_name": name,
+            "turn_index": 0, "evidence_ids": [documents[index] for index in self.evidence_paragraphs],
+        })
+
+
+class CompiledNPCUpdate(AuthoringModel):
+    npc_key: AssetKey
+    last_scene_summary: Annotated[str, Field(min_length=1, max_length=NPC_LAST_SCENE_SUMMARY_MAX_LENGTH)] | None = None
+    field_changes: list[CompiledNPCFieldChange] = Field(default_factory=list)
+
+
+class CompiledOpening(AuthoringModel):
+    summary: Text
+    action_preview: ActionPreviewResult | None = None
+    continuity: list[CompiledContinuityEntry] = Field(default_factory=list)
+    npc_updates: list[CompiledNPCUpdate] = Field(default_factory=list)
+
+
 class OpeningPreset(AuthoringModel):
     schema_version: Literal[1] = 1
     name: str = Field(min_length=1, max_length=80)
@@ -145,6 +195,7 @@ class OpeningPreset(AuthoringModel):
     settings: list[PresetSetting] = Field(default_factory=list, max_length=100)
     npcs: list[PresetNPC] = Field(default_factory=list, max_length=100)
     events: list[PresetEvent] = Field(default_factory=list, max_length=100)
+    compiled_opening: CompiledOpening | None = None
 
     @field_validator("schema_version", mode="before")
     @classmethod
@@ -206,6 +257,36 @@ class OpeningPreset(AuthoringModel):
     def validate_protagonist(self):
         if not self.config.protagonist_introduction:
             raise ValueError("config.protagonist_introduction 主角介绍不能为空")
+        return self
+
+
+    @model_validator(mode="after")
+    def validate_compiled_opening(self):
+        compiled = self.compiled_opening
+        if compiled is None:
+            return self
+        if self.opening.mode != "authored":
+            raise ValueError("仅自带正文预设可包含 compiled_opening")
+        documents = {
+            document.paragraph_index: document.document_id
+            for document in build_turn_documents(
+                scene_id="opening", turn_index=0, user_input="", scene_text=self.opening.scene_text,
+            )
+        }
+        active = {npc.key: npc for npc in self.npcs if npc.status == "active"}
+        require_keys([update.npc_key for update in compiled.npc_updates], active,
+                     "compiled_opening.npc_updates")
+        for entry in compiled.continuity:
+            require_keys(entry.evidence_paragraphs, documents, "compiled_opening.continuity.evidence_paragraphs")
+            entry.resolve(documents)
+        for update in compiled.npc_updates:
+            if len({change.field_name for change in update.field_changes}) != len(update.field_changes):
+                raise ValueError("compiled_opening.npc_updates.field_changes 包含重复字段")
+            for change in update.field_changes:
+                require_keys(change.evidence_paragraphs, documents, "compiled_opening.npc_updates.evidence_paragraphs")
+                change.resolve(npc_id=update.npc_key, name=active[update.npc_key].name, documents=documents)
+                if change.field_name == "last_scene_summary" and change.new_value != update.last_scene_summary:
+                    raise ValueError("NPC 最近场景摘要与字段变更不一致")
         return self
 
 

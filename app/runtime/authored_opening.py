@@ -1,5 +1,10 @@
 from uuid import uuid4
 
+from app.core.client_error import ClientValidationError
+from app.domain.continuity.schemas import ContinuityProjection
+from app.domain.continuity.service import ContinuityService
+from app.domain.npc_profile.changes import AcceptedNPCAbilityAddChange
+from app.domain.npc_profile.schemas import NPCProfile
 from app.domain.core_memory import build_core_memory
 from app.domain.opening_preset.materialize import OpeningAssets, build_preset_foundation, build_opening_state
 from app.domain.opening_preset.schemas import OpeningPreset
@@ -40,6 +45,9 @@ def commit_authored_opening(
 
 
 def build_user_authored_opening(paths: CampaignPaths, save_id: str, preset: OpeningPreset) -> None:
+    compiled = preset.compiled_opening
+    if compiled is None:
+        raise ClientValidationError("该预设尚未完成开场编译，请先在预设编辑器中完成编译。")
     proposal = preset.campaign_setup
     opening = preset.opening
     assert opening.scene_text is not None
@@ -63,11 +71,38 @@ def build_user_authored_opening(paths: CampaignPaths, save_id: str, preset: Open
         assets.install_settings_and_npcs(uow, scene_id=state.scene.scene_id)
         assets.install_events(uow, clock=state.world_clock)
         assets.record_authored_mentions(uow, scene.scene_text)
+        documents = [
+            document for document in uow.confirmed_history.documents_for_turn(0)
+            if document.source_type == "scene_paragraph"
+        ]
+        ids = {document.paragraph_index: document.document_id for document in documents}
+        ContinuityService(None, uow.continuity).apply(
+            ContinuityProjection(operations=[entry.resolve(ids) for entry in compiled.continuity]),
+            turn_index=0, evidence_documents={document.document_id: document for document in documents},
+        )
+        changes = []
+        for update in compiled.npc_updates:
+            profile = uow.npc_profile.get_by_id(assets.npc_ids[update.npc_key])
+            fields = profile.model_dump()
+            if update.last_scene_summary is not None:
+                fields.update(last_scene_summary=update.last_scene_summary, last_scene_turn=0)
+            for change in update.field_changes:
+                accepted = change.resolve(npc_id=profile.npc_id, name=profile.name, documents=ids)
+                if isinstance(accepted, AcceptedNPCAbilityAddChange):
+                    fields["known_abilities"].extend(ability.model_dump() for ability in accepted.additions)
+                else:
+                    fields[accepted.field] = accepted.new_value
+                changes.append(accepted)
+            uow.npc_profile.upsert(NPCProfile.model_validate(fields))
+        uow.npc_profile.record_accepted_field_changes(
+            changes=changes, evidence_documents=documents, turn_index=0,
+            scene_id=state.scene.scene_id, reset_before_record=True,
+        )
 
     commit_authored_opening(
         paths, record, state, scene,
         turn_id=f"opening:{uuid4()}",
-        summary=scene.scene_text[:1200],
-        action_preview=opening.action_preview,
+        summary=compiled.summary,
+        action_preview=opening.action_preview or compiled.action_preview,
         install_assets=install,
     )

@@ -1238,6 +1238,7 @@ function showConfirmModal({
   confirmText = "确定",
   cancelText = "取消",
   isDanger = false,
+  cancelResult = false,
 } = {}) {
   if (els.codexConfirmDialog?.open) return Promise.resolve(false);
   return new Promise((resolve) => {
@@ -1274,7 +1275,7 @@ function showConfirmModal({
     function onCancel(e) {
       if (e) e.preventDefault();
       cleanup();
-      resolve(false);
+      resolve(e?.currentTarget === els.codexConfirmCancelBtn ? cancelResult : false);
     }
 
     function onBackdrop(e) {
@@ -2843,9 +2844,9 @@ async function openPresetHub(source = null) {
   await presetHub.open(source);
 }
 
-async function openPresetEditor({ presetId = null, tab = "basic" } = {}) {
+async function openPresetEditor({ presetId = null, tab = "basic", focusCompile = false } = {}) {
   if (!appNavigation.isPresetEditor() && !await appNavigation.showPresetEditor()) return;
-  await presetEditor.open({ presetId, tab });
+  await presetEditor.open({ presetId, tab, focusCompile });
 }
 
 const presetHub = createPresetHub({

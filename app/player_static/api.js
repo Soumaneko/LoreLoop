@@ -286,9 +286,10 @@ export async function cancelOperation(operationId) {
   );
 }
 
-export async function stream(path, body, onEvent) {
+export async function stream(path, body, onEvent, { signal } = {}) {
   const response = await fetch(path, {
     method: "POST",
+    signal,
     headers: desktopHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(body || {}),
   });
@@ -339,6 +340,20 @@ export async function validateUserOpeningPresetImport(payload) {
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+export function importUserOpeningPreset(preset) {
+  return request("/api/player/opening-presets/user/import/save", {
+    method: "POST", body: JSON.stringify(preset),
+  });
+}
+
+export function discardUserOpeningPresetDraft(id) {
+  return request(`/api/player/opening-presets/user/${encodeURIComponent(id)}/draft`, { method: "DELETE" });
+}
+
+export function compileUserOpeningPreset(id, preset, onEvent, signal) {
+  return stream(`/api/player/opening-presets/user/${encodeURIComponent(id)}/compile`, preset, onEvent, { signal });
 }
 
 export async function generatePresetCampaignSetup(config) {
