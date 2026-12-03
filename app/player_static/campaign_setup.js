@@ -20,7 +20,7 @@ export function validateCampaignSetupForSubmit(setup) {
     ["货币单位", setup?.currency_unit, CAMPAIGN_SETUP_LIMITS.currencyUnit],
     ["力量来源", baseline.source, CAMPAIGN_SETUP_LIMITS.powerSource],
     ["力量限制", baseline.limitation, CAMPAIGN_SETUP_LIMITS.limitation],
-    ["文明与技术基准", setup?.civilization_baseline, CAMPAIGN_SETUP_LIMITS.civilizationBaseline],
+    ["时代与技术水平", setup?.civilization_baseline, CAMPAIGN_SETUP_LIMITS.civilizationBaseline],
   ];
   for (const [label, value, max] of fields) {
     const text = String(value ?? "").trim();

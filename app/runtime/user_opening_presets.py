@@ -147,7 +147,7 @@ def load_published_user_opening_preset(preset_id: object) -> OpeningPreset:
         if published is None and not draft_path.is_file():
             raise ClientValidationError("这个用户预设不存在，请刷新列表后重试。")
         if not _is_published(published):
-            raise ClientValidationError("该预设尚未完成开场编译，请先在预设编辑器中完成编译。")
+            raise ClientValidationError("该预设尚未完成序章解析，请先在预设编辑器中完成解析。")
         return published
 
 
@@ -257,7 +257,7 @@ def prepare_user_opening_preset_compile(preset_id, payload):
     document = _document(payload, label="preset")
     preset = _validated({key: value for key, value in document.items() if key != "compiled_opening"})
     if preset.opening.mode != "authored":
-        raise ClientValidationError("只有自带正文的预设需要编译。")
+        raise ClientValidationError("只有固定序章预设需要解析。")
     with _PRESET_LOCK:
         paths = _preset_paths(preset_id)
         _versions(paths)
@@ -271,6 +271,6 @@ def publish_compiled_user_opening_preset(preset_id, preset, *, source_draft):
     with _PRESET_LOCK:
         paths = _preset_paths(preset_id)
         if _read(paths[1]) != source_draft:
-            raise ClientValidationError("草稿在编译期间已变更，请重新编译。")
+            raise ClientValidationError("草稿在解析期间已变更，请重新解析。")
         _publish(paths, preset)
         return _detail(preset_id, preset, None)

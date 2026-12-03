@@ -130,7 +130,7 @@ def test_authored_opening_has_immutable_baseline_and_independent_assets(
     active = {**payload["events"][0], "key": "watch", "status": "hidden", "opening_hook_ids": ["steps"]}
     payload["events"].append(active)
     preset_id = user_opening_presets.create_user_opening_preset(payload)["id"]
-    with pytest.raises(ClientValidationError, match="编译"):
+    with pytest.raises(ClientValidationError, match="解析"):
         preset_manager.create("", user_preset_id=preset_id)
     calls, npc_summary = _mock_compiler_gateway(monkeypatch)
     events = list(preset_compiler.compile_user_opening_preset_stream(preset_id, payload))

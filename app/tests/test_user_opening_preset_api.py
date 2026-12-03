@@ -207,9 +207,9 @@ def test_compile_interruption_preserves_published_and_draft(repository, monkeypa
               if line.startswith("data: ")]
     assert all(event.get("step") != "preset_compiled" for event in frames)
     if interruption == "model_unavailable":
-        assert "模型设置" in frames[-1]["error"]["message"]
+        assert "模型服务" in frames[-1]["error"]["message"]
     elif interruption == "changed_draft":
-        assert "草稿在编译期间已变更" in frames[-1]["error"]["message"]
+        assert "草稿在解析期间已变更" in frames[-1]["error"]["message"]
     elif interruption == "cleanup_failed":
         assert frames[-1]["error"]["code"] == "file_access_failed"
     else:

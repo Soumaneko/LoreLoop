@@ -104,7 +104,7 @@ def compile_authored_opening_preset_stream(preset: OpeningPreset, *, factory):
         turn_index=0, trace_id=trace_id,
     )
     if any(warning.code == "scene_summary_fallback" for warning in summarizer.last_warnings):
-        raise ClientValidationError("模型未能生成可用的开场摘要，请重试编译。")
+        raise ClientValidationError("模型未能生成可用的序章摘要，请重试解析。")
 
     with ThreadPoolExecutor(max_workers=3) as pool:
         yield {"step": "continuity"}
@@ -147,7 +147,7 @@ def compile_user_opening_preset_stream(preset_id, payload):
     yield {"step": "draft_saved"}
     factory = effective_gateway_factory()
     if not factory.is_configured:
-        raise ClientValidationError("请先在模型设置中配置并测试连接，再编译开场。")
+        raise ClientValidationError("请先在【模型服务】中配置并测试连接，再解析序章。")
     try:
         compiled = yield from compile_authored_opening_preset_stream(source, factory=factory)
     except LLMProviderError as exc:

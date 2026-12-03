@@ -197,17 +197,20 @@ export function createPresetHub({
       list.append(option);
     }
 
-    const detail = node("article", "journey-preset-detail");
+    const detail = node("article", "journey-preset-detail preset-hub-detail");
+    const head = node("div", "preset-detail-head");
+    head.append(node("div", "preset-kicker", presetGenreLine(selected)));
     detail.append(
-      node("div", "preset-kicker", presetGenreLine(selected)),
+      head,
       node("h2", "", selected.name),
-      node("p", "", selected.world),
+      node("p", "preset-lead", selected.world),
     );
-    const dl = node("dl", "journey-preset-character preset-hub-dl");
-    const roleWrap = node("div", "full");
-    roleWrap.append(node("dt", "", "你的角色"), node("dd", "", selected.character));
-    dl.append(roleWrap);
-    detail.append(dl, node("p", "journey-preset-experience", selected.experience));
+    const roleBlock = node("div", "preset-role-block");
+    roleBlock.append(
+      node("span", "preset-section-label", "你的角色"),
+      node("p", "", selected.character),
+    );
+    detail.append(roleBlock, node("p", "journey-preset-experience", selected.experience));
 
     const opening = node("details", "journey-preset-opening");
     opening.append(node("summary", "", "开场试读"));
@@ -217,7 +220,6 @@ export function createPresetHub({
     detail.append(opening);
 
     const footer = node("div", "journey-preset-footer");
-    footer.append(node("p", "field-hint", "将以此预设创建一份独立存档"));
     const start = button("开始游玩", "primary-action", () => {
       if (busy || !canManage()) return;
       onStartPreset({ preset_id: selected.id });
@@ -260,7 +262,7 @@ export function createPresetHub({
     list.setAttribute("role", "listbox");
     list.setAttribute("aria-label", "我的预设列表");
     for (const item of userPresets) {
-      const modeLabel = item.opening_mode === "authored" ? "自行撰写开场" : "自动生成开场";
+      const modeLabel = item.opening_mode === "authored" ? "固定序章" : "动态序章";
       const option = button("", "journey-preset-option", () => {
         selectedUserId = item.id;
         render();
@@ -270,62 +272,79 @@ export function createPresetHub({
       const meta = node("div", "preset-option-meta");
       meta.append(node("span", "preset-option-mode", modeLabel));
       if (item.has_draft) {
-        meta.append(node("span", "preset-draft-badge", item.has_published ? "有未编译草稿" : "未编译草稿"));
-      } else if (item.has_published && item.opening_mode === "authored") {
-        meta.append(node("span", "preset-editor-status is-compiled", "已编译正式版"));
+        meta.append(node("span", "preset-draft-badge", item.has_published ? "有草稿" : "草稿"));
       }
       option.append(meta, node("strong", "", item.name));
       list.append(option);
     }
 
-    const detail = node("article", "journey-preset-detail");
+    const detail = node("article", "journey-preset-detail preset-hub-detail");
     const full = userDetailCache.get(selected.id);
-    const modeLabel = selected.opening_mode === "authored" ? "自行撰写开场" : "自动生成开场";
+    const modeLabel = selected.opening_mode === "authored" ? "固定序章" : "动态序章";
+
+    const buildHead = (kickerText) => {
+      const head = node("div", "preset-detail-head");
+      head.append(node("div", "preset-kicker", kickerText));
+      if (selected.has_draft) {
+        head.append(node(
+          "span",
+          "preset-editor-status is-draft",
+          selected.has_published ? "有待解析草稿 · 当前展示正式版" : "待解析草稿",
+        ));
+      }
+      return head;
+    };
 
     if (full && !full._error) {
       const style = full.config?.world_style || "";
       const worldName = full.config?.world_name || "";
-      const kickerParts = [style, worldName, modeLabel].filter(Boolean);
+      const kickerText = [style, worldName].filter(Boolean).join(" · ") || modeLabel;
       detail.append(
-        node("div", "preset-kicker", kickerParts.join(" · ")),
+        buildHead(kickerText),
         node("h2", "", full.name || selected.name),
       );
-      if (full.description) detail.append(node("p", "", full.description));
-      if (selected.has_draft) {
-        detail.append(node(
-          "div",
-          "preset-inline-status preset-hub-status",
-          selected.has_published
-            ? "当前展示为已编译正式版；另有一份编辑中的未编译草稿，可直接按正式版开档，或进入编辑编译草稿。"
-            : "当前为未编译草稿，完成一次性开场编译后即可创建新存档。",
-        ));
-      }
+      if (full.description) detail.append(node("p", "preset-lead", full.description));
 
-      const dl = node("dl", "journey-preset-character preset-hub-dl");
-      const roleWrap = node("div");
-      roleWrap.append(
-        node("dt", "", "你的角色"),
-        node("dd", "", `${full.config?.protagonist_name || "未命名"} · ${full.config?.protagonist_introduction || ""}`),
-      );
-      const startWrap = node("div");
       const clock = full.opening?.world_clock;
       const clockText = clock?.phase || "清晨";
-      startWrap.append(
-        node("dt", "", "起始地点与时间"),
-        node("dd", "", `${full.opening?.location?.name || "未指定"} · ${clockText}`),
-      );
+      const metaStrip = node("dl", "preset-meta-strip");
+      const metaItems = [
+        ["起始地点", full.opening?.location?.name || "未指定"],
+        ["初始时间", clockText],
+        ["开场方式", modeLabel],
+      ];
+      for (const [label, value] of metaItems) {
+        const cell = node("div");
+        cell.append(node("dt", "", label), node("dd", "", value));
+        metaStrip.append(cell);
+      }
+      detail.append(metaStrip);
+
+      const roleBlock = node("div", "preset-role-block");
+      roleBlock.append(node("span", "preset-section-label", "你的角色"));
+      const roleText = node("p", "");
+      roleText.append(node("strong", "", full.config?.protagonist_name || "未命名"));
+      if (full.config?.protagonist_introduction) {
+        roleText.append(document.createTextNode(` · ${full.config.protagonist_introduction}`));
+      }
+      roleBlock.append(roleText);
+      detail.append(roleBlock);
+
       const counts = presetSummaryCounts(full);
-      const assetsWrap = node("div", "full");
-      assetsWrap.append(
-        node("dt", "", "预设内容"),
-        node(
-          "dd",
-          "",
-          `世界设定 ${counts.settings} 项 · 人物 ${counts.npcs} 位（${counts.activeNpcs} 位开局即登场，${counts.preparedNpcs} 位留作伏笔）· 事件 ${counts.events} 件（${counts.activeEvents} 件开局触发，${counts.preparedEvents} 件备用）`,
-        ),
-      );
-      dl.append(roleWrap, startWrap, assetsWrap);
-      detail.append(dl);
+      const stats = node("div", "preset-stats-grid");
+      const statItems = [
+        ["世界设定", counts.settings, counts.settings ? "条世界观条目" : "尚未添加"],
+        ["人物", counts.npcs, counts.npcs ? `${counts.activeNpcs} 登场 · ${counts.preparedNpcs} 伏笔` : "尚未添加"],
+        ["事件", counts.events, counts.events ? `${counts.activeEvents} 触发 · ${counts.preparedEvents} 备用` : "尚未添加"],
+      ];
+      for (const [label, count, sub] of statItems) {
+        const tile = node("div", "preset-stat-tile");
+        const top = node("div", "preset-stat-top");
+        top.append(node("span", "preset-stat-label", label), node("strong", "preset-stat-num", String(count)));
+        tile.append(top, node("span", "preset-stat-sub", sub));
+        stats.append(tile);
+      }
+      detail.append(stats);
 
       if (full.opening?.mode === "authored" && full.opening?.scene_text) {
         const opening = node("details", "journey-preset-opening");
@@ -337,16 +356,16 @@ export function createPresetHub({
       }
     } else if (full?._error) {
       detail.append(
-        node("div", "preset-kicker", modeLabel),
+        buildHead(modeLabel),
         node("h2", "", selected.name),
         node("p", "journey-form-error", full._error),
       );
     } else {
       detail.append(
-        node("div", "preset-kicker", modeLabel),
+        buildHead(modeLabel),
         node("h2", "", selected.name),
       );
-      if (selected.description) detail.append(node("p", "", selected.description));
+      if (selected.description) detail.append(node("p", "preset-lead", selected.description));
       detail.append(node("p", "journey-help", "正在读取预设详情……"));
     }
 
@@ -358,20 +377,20 @@ export function createPresetHub({
     deleteBtn.dataset.presetWrite = "";
     leftActions.append(editBtn, exportBtn, deleteBtn);
 
-    const startBtn = button(selected.has_published ? "开始新存档" : "去编译", "primary-action", async () => {
+    const startBtn = button(selected.has_published ? "开始新存档" : "去解析", "primary-action", async () => {
       if (busy || !canManage()) return;
-      const openCompiler = () => onOpenEditor({ presetId: selected.id, tab: "events", focusCompile: true });
+      const openCompiler = () => onOpenEditor({ presetId: selected.id, tab: "opening", focusCompile: true });
       if (!selected.has_published) {
-        showToast("该预设尚未编译，请先完成编译。");
+        showToast("该预设尚未完成序章解析，请先解析。");
         await openCompiler();
         return;
       }
       if (selected.has_draft) {
         const choice = await showConfirm({
-          title: "预设有未编译草稿",
-          message: "可以用当前正式版开始新存档，也可以先编译草稿。",
-          confirmText: "按原已编译预设开始存档",
-          cancelText: "先不开档，去编译草稿",
+          title: "预设有未发布的草稿",
+          message: "可直接用原正式版开始新存档，或先去解析草稿。",
+          confirmText: "按原正式版开始存档",
+          cancelText: "先去解析草稿",
           cancelResult: "compile",
         });
         if (choice === "compile") return openCompiler();
@@ -396,7 +415,7 @@ export function createPresetHub({
     const title = node("h1", "", "预设");
     title.id = "presetHubTitle";
     title.tabIndex = -1;
-    headLeft.append(title, node("p", "field-hint", "挑选一个准备好的世界立刻开局，或编排属于自己的自定义预设。"));
+    headLeft.append(title);
     heading.append(headLeft);
     content.append(heading);
 

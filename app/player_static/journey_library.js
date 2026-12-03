@@ -324,7 +324,7 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
     const input = $("journeyTaskName");
     if (!note || !input) return;
     const name = input.value.trim();
-    note.textContent = name ? `将以“${name}”创建存档。开始后可阅读并确认开场。`
+    note.textContent = name ? `将以“${name}”创建存档，进入后即可开始游玩。`
       : `留空名称将使用“${note.dataset.defaultName}”。开始后可阅读并确认开场。`;
   }
   function renderPresets(panel, selected, { isWelcome = false } = {}) {

@@ -47,7 +47,7 @@ def commit_authored_opening(
 def build_user_authored_opening(paths: CampaignPaths, save_id: str, preset: OpeningPreset) -> None:
     compiled = preset.compiled_opening
     if compiled is None:
-        raise ClientValidationError("该预设尚未完成开场编译，请先在预设编辑器中完成编译。")
+        raise ClientValidationError("该预设尚未完成序章解析，请先在预设编辑器中完成解析。")
     proposal = preset.campaign_setup
     opening = preset.opening
     assert opening.scene_text is not None

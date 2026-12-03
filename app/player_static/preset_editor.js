@@ -40,12 +40,13 @@ const STEPS = [
   ["settings", "世界设定"],
   ["npcs", "人物"],
   ["events", "事件"],
+  ["opening", "开场"],
 ];
 
 const COMPILE_STEPS = {
   scene_facts: "提取场景事实",
   scene_summary: "生成开场摘要",
-  continuity: "分析连续性线索",
+  continuity: "分析未决事项",
   action_preview: "生成行动建议",
   npc_profile: "分析人物动态",
 };
@@ -229,7 +230,7 @@ export function createPresetEditor({
   function hasStepError(step) {
     if (step === "basic") {
       return Object.keys(fieldErrors).some(
-        (key) => !key.startsWith("settings.") && !key.startsWith("npcs.") && !key.startsWith("events."),
+        (key) => !key.startsWith("settings.") && !key.startsWith("npcs.") && !key.startsWith("events.") && !key.startsWith("opening."),
       );
     }
     return hasPrefixError(step);
@@ -343,9 +344,9 @@ export function createPresetEditor({
     }
     fieldErrors = {};
     if (compile && !await showConfirm({
-      title: "完成并编译预设",
-      message: "这次将调用模型解析开场摘要、连续性线索、NPC 动态与行动建议。发布后每次开档都会复用结果，只有再次编译时才会调用模型。",
-      confirmText: "开始编译",
+      title: "解析并发布预设",
+      message: "将调用一次模型整理序章内容；完成后每次开档都会直接复用，无需重复调用。",
+      confirmText: "开始解析",
     })) return;
     if (busy || !canManage()) return;
     const importAsPublished = !compile && canSaveImportedPreset(payload);
@@ -362,7 +363,7 @@ export function createPresetEditor({
           onSaved?.(presetId);
         }
         compileAbort = new AbortController();
-        compileStatus = "正在准备编译……";
+        compileStatus = "正在准备解析……";
         publishing = false;
         container.inert = true;
         renderFooter();
@@ -376,13 +377,13 @@ export function createPresetEditor({
             publishing = true;
             compileStatus = "正在发布正式版……";
           } else if (COMPILE_STEPS[event.step]) {
-            compileStatus = `编译中 · ${COMPILE_STEPS[event.step]}`;
+            compileStatus = `解析中 · ${COMPILE_STEPS[event.step]}`;
           }
           renderFooter();
         }, compileAbort.signal);
-        if (!result) throw new Error("编译未返回发布结果，请打开预设库核实，或重试编译。");
+        if (!result) throw new Error("解析未返回发布结果，请返回预设库核实或重试。");
         adoptSaved(result);
-        showToast("预设已编译并发布");
+        showToast("预设已解析并发布");
       } else {
         const saved = presetId
           ? await updateUserOpeningPreset(presetId, payload)
@@ -395,7 +396,7 @@ export function createPresetEditor({
     } catch (cause) {
       if (compile) {
         if (presetId) onSaved?.(presetId);
-        editorError = compileAbort?.signal.aborted ? "编译已取消。草稿可再次编译。" : cause?.message || "编译失败，请重试。";
+        editorError = compileAbort?.signal.aborted ? "解析已取消，草稿已保留。" : cause?.message || "解析失败，请重试。";
       } else {
         reportError?.(cause);
         editorError = cause?.message || "保存失败，请检查填写内容。";
@@ -422,7 +423,7 @@ export function createPresetEditor({
   async function discardDraft() {
     if (busy || !canManage()) return;
     if (!await showConfirm({
-      title: "放弃草稿？", message: "将重新载入已编译的正式版。",
+      title: "放弃草稿？", message: "将恢复为已发布的正式版。",
       confirmText: "放弃草稿", isDanger: true,
     })) return;
     if (busy || !canManage()) return;
@@ -457,7 +458,7 @@ export function createPresetEditor({
     try {
       const result = await generatePresetCampaignSetup(config);
       draft.campaign_setup = campaignSetupForEditor(result.campaign_setup);
-      showToast("世界惯例已回填");
+      showToast("世界惯例已生成");
     } catch (cause) {
       setupError = cause?.message || "世界惯例生成失败，请重试。";
     } finally {
@@ -567,7 +568,7 @@ export function createPresetEditor({
       boundField("年龄", textInput(cfg.protagonist_age ?? "", (v) => { cfg.protagonist_age = v; }, { type: "number", min: 0, placeholder: "留空不限" })),
       node("div"),
       boundField("主角介绍", textareaInput(cfg.protagonist_introduction, (v) => { cfg.protagonist_introduction = v; }, { rows: 2, placeholder: "介绍主角的身份、过往与处境" }), { required: true, wide: true, errorPath: "config.protagonist_introduction" }),
-      boundField("故事期待", textareaInput(cfg.story_expectation, (v) => { cfg.story_expectation = v; }, { rows: 2, placeholder: "希望这段旅程侧重怎样的体验与走向", maxLength: 1200 }), { required: true, wide: true, errorPath: "config.story_expectation" }),
+      boundField("故事期待", textareaInput(cfg.story_expectation, (v) => { cfg.story_expectation = v; }, { rows: 2, placeholder: "希望这段故事侧重怎样的体验与走向", maxLength: 1200 }), { required: true, wide: true, errorPath: "config.story_expectation" }),
     );
     g2.append(g2h, g2f);
 
@@ -589,8 +590,8 @@ export function createPresetEditor({
     g3f.append(
       boundField("货币单位", textInput(setup.currency_unit, (v) => { setup.currency_unit = v; }, { placeholder: "例如：银币", maxLength: 40 }), { required: true, errorPath: "campaign_setup.currency_unit" }),
       boundField("力量普及率", selectInput(POWER_PREVALENCES, setup.power_prevalence, (v) => { setup.power_prevalence = v; }), { required: true }),
-      boundField("文明与技术基准", textareaInput(setup.civilization_baseline, (v) => { setup.civilization_baseline = v; }, { rows: 2, placeholder: "概括普通人日常可用的技术与生产水平", maxLength: 200 }), { required: true, wide: true, errorPath: "campaign_setup.civilization_baseline" }),
-      boundField("主要存在主体", textareaInput((setup.peoples_and_beings || []).join("\n"), (v) => { setup.peoples_and_beings = v.split(/\r?\n/); }, { rows: 2, placeholder: "每行一项，每项不超过 10 字" }), { required: true, note: "每行一项", errorPath: "campaign_setup.peoples_and_beings" }),
+      boundField("时代与技术水平", textareaInput(setup.civilization_baseline, (v) => { setup.civilization_baseline = v; }, { rows: 2, placeholder: "概括普通人日常可用的技术与生产水平", maxLength: 200 }), { required: true, wide: true, errorPath: "campaign_setup.civilization_baseline" }),
+      boundField("主要种族", textareaInput((setup.peoples_and_beings || []).join("\n"), (v) => { setup.peoples_and_beings = v.split(/\r?\n/); }, { rows: 2, placeholder: "每行一项，每项不超过 10 字" }), { required: true, note: "每行一项", errorPath: "campaign_setup.peoples_and_beings" }),
       boundField("主导势力", textareaInput((setup.dominant_powers || []).join("\n"), (v) => { setup.dominant_powers = v.split(/\r?\n/); }, { rows: 2, placeholder: "每行一项，1 至 3 项，每项不超过 10 字" }), { required: true, note: "1–3 项", errorPath: "campaign_setup.dominant_powers" }),
       boundField("力量来源", textInput(setup.power_source, (v) => { setup.power_source = v; }, { placeholder: "例如：魔法", maxLength: 120 }), { required: true, errorPath: "campaign_setup.power_source" }),
       boundField("力量习得难度", selectInput(POWER_DIFFICULTIES, setup.power_learning_difficulty, (v) => { setup.power_learning_difficulty = v; }), { required: true }),
@@ -599,7 +600,15 @@ export function createPresetEditor({
     );
     g3.append(g3h, g3f);
 
-    // Group 4: Opening Scene State
+    band.append(g1, g2, g3);
+    return band;
+  }
+
+  function renderOpeningTab() {
+    const band = node("section", "creation-band");
+    const opening = draft.opening;
+
+    // Group 1: Opening Scene State
     const g4 = node("div", "creation-group");
     const g4h = node("div", "creation-group-heading");
     g4h.append(node("h2", "", "开场局面"), node("p", "", "故事拉开帷幕时的地点、时间与在场人物"));
@@ -633,7 +642,7 @@ export function createPresetEditor({
     g4f.append(partWrap);
     g4.append(g4h, g4f);
 
-    // Group 5: Opening Prose Mode
+    // Group 2: Opening Prose Mode
     const g5 = node("div", "creation-group");
     const g5h = node("div", "creation-group-heading");
     g5h.append(node("h2", "", "首章开场"), node("p", "", "选择由系统续写首章，或直接填入你写好的开场正文"));
@@ -642,27 +651,32 @@ export function createPresetEditor({
     const autoBtn = button("", "mode-card", () => { opening.mode = "auto"; render(); });
     autoBtn.setAttribute("aria-pressed", String(opening.mode !== "authored"));
     autoBtn.append(
-      node("strong", "", "自动生成开场"),
-      node("small", "", "创建存档后由系统根据你的设定撰写首章，生成后可自由审阅与修改。"),
+      node("strong", "", "动态序章"),
+      node("small", "", "创建存档后由系统根据你的设定即时撰写首章，生成后可自由审阅与修改。"),
     );
     const authoredBtn = button("", "mode-card", () => { opening.mode = "authored"; render(); });
     authoredBtn.setAttribute("aria-pressed", String(opening.mode === "authored"));
     authoredBtn.append(
-      node("strong", "", "自行撰写开场"),
-      node("small", "", "直接写好首章正文，创建存档后立刻从这里开始游玩。"),
+      node("strong", "", "固定序章"),
+      node("small", "", "提前写好首章正文，创建存档后直接从这里开始游玩。"),
     );
     modeSwitch.append(autoBtn, authoredBtn);
     g5f.append(modeSwitch);
 
     if (opening.mode === "authored") {
+      const sceneText = textareaInput(opening.scene_text || "", (value) => {
+        opening.scene_text = value.replace(/(?:\r\n?|\n)(?:[ \t]*(?:\r\n?|\n))*/g, "\n\n");
+      }, { rows: 9, placeholder: "写下故事的第一章正文……" });
       g5f.append(
-        boundField("开场正文", textareaInput(opening.scene_text || "", (v) => { opening.scene_text = v; }, { rows: 7, placeholder: "写下故事的第一章正文……" }), { required: true, wide: true, errorPath: "opening.scene_text" }),
+        boundField("开场正文", sceneText, {
+          required: true, wide: true, errorPath: "opening.scene_text",
+        }),
         boundField("结尾引导语", textInput(opening.closing_prompt || "", (v) => { opening.closing_prompt = v; }, { placeholder: "例如：眼前的局面已然展开，你打算怎么做？", maxLength: 1200 }), { wide: true }),
       );
     }
     g5.append(g5h, g5f);
 
-    band.append(g1, g2, g3, g4, g5);
+    band.append(g4, g5);
     return band;
   }
 
@@ -1063,12 +1077,13 @@ export function createPresetEditor({
         const allFacts = setting ? [...(setting.public_facts || []), ...(setting.hidden_facts || [])].filter((f) => String(f.text || "").trim()) : [];
         if (allFacts.length) {
           const factWrap = node("div", "wide");
-          factWrap.append(node("span", "preset-field-title", `引用「${setting.name}」中的具体事实`));
-          const fGroup = node("div", "choice-group");
+          const title = node("span", "preset-field-title", `引用「${setting.name}」中的具体事实`);
+          title.append(node("em", "", " 选填"));
+          factWrap.append(title);
+          const fGroup = node("div", "choice-group choice-group-stacked");
           for (const fact of allFacts) {
             const checked = (current.source_facts || []).some((ref) => ref.setting_key === setting.key && ref.fact_key === fact.key);
-            const label = fact.text.length > 28 ? `${fact.text.slice(0, 28)}…` : fact.text;
-            fGroup.append(choiceChip(label, checked, (next) => {
+            fGroup.append(choiceChip(fact.text, checked, (next) => {
               const list = (current.source_facts || []).filter((ref) => !(ref.setting_key === setting.key && ref.fact_key === fact.key));
               if (next && list.length < 8) list.push({ setting_key: setting.key, fact_key: fact.key });
               current.source_facts = list;
@@ -1205,8 +1220,8 @@ export function createPresetEditor({
       const counts = presetSummaryCounts(importPreview);
       const importHint = importPreview.opening?.mode === "authored"
         ? (importPreview.compiled_opening
-          ? "含已编译开场数据，确认后可直接保存为正式版。"
-          : "确认后将载入草稿，完成编译后可用于创建新存档。")
+          ? "含已解析序章数据，确认后可直接保存为正式版。"
+          : "确认后将载入草稿，完成解析后可用于创建新存档。")
         : "确认后将载入表单，保存后即可写入我的预设。";
       const msg = `“${importPreview.name}”（设定 ${counts.settings} · 人物 ${counts.npcs} · 事件 ${counts.events}）。${importHint}`;
       okBox.append(node("span", "", msg), button("确认导入", "primary-action", applyImportPreview));
@@ -1245,7 +1260,7 @@ export function createPresetEditor({
     if (compileAbort) {
       const status = node("p", "preset-compile-status", compileStatus);
       status.setAttribute("role", "status");
-      const cancel = button("取消编译", "journey-secondary", () => compileAbort?.abort());
+      const cancel = button("取消解析", "journey-secondary", () => compileAbort?.abort());
       cancel.disabled = publishing;
       actions.append(status, cancel);
       footer.append(summary, actions);
@@ -1280,7 +1295,7 @@ export function createPresetEditor({
           discard.disabled = saveBtn.disabled;
           actions.append(discard);
         }
-        const compile = button("完成并编译预设", "primary-action", () => savePreset({ compile: true }));
+        const compile = button("解析并发布预设", "primary-action", () => savePreset({ compile: true }));
         compile.id = "compilePresetBtn";
         actions.append(saveBtn, compile);
       } else {
@@ -1313,10 +1328,10 @@ export function createPresetEditor({
         "span",
         `preset-editor-status ${published && !hasDraft ? "is-compiled" : "is-draft"}`,
         published && !hasDraft
-          ? "已编译正式版"
+          ? "已发布正式版"
           : published && hasDraft
             ? "编辑草稿中 · 正式版已保留"
-            : "未编译草稿",
+            : "待解析草稿",
       );
       headingActions.append(badge);
       if (published && hasDraft && !compileAbort) {
@@ -1363,7 +1378,8 @@ export function createPresetEditor({
     if (activeTab === "basic") container.append(renderBasicTab());
     else if (activeTab === "settings") container.append(renderSettingsTab());
     else if (activeTab === "npcs") container.append(renderNpcsTab());
-    else container.append(renderEventsTab());
+    else if (activeTab === "events") container.append(renderEventsTab());
+    else container.append(renderOpeningTab());
 
     renderFooter();
   }

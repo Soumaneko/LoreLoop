@@ -91,7 +91,7 @@ def _write_draft(path, draft: InitializationDraft) -> None:
 def save_initialization_draft(payload: dict[str, Any]) -> dict[str, Any]:
     runtime = get_campaign_runtime()
     if "opening_preset" in payload:
-        raise ClientValidationError("开局预设在创建旅程时确定")
+        raise ClientValidationError("开局预设在创建存档时确定")
     draft = InitializationDraft.model_validate(payload)
     if _draft_config_version(draft) not in (None, 4):
         raise ValueError(

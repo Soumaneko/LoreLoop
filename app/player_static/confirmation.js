@@ -60,7 +60,7 @@ export function createConfirmationActions({
       );
       await loadAll({ scroll: "smooth" });
       tokenUsage.clearPendingUsage();
-      showToast("这一回合已经写入旅程");
+      showToast("本回合已保存");
       refreshRecordsAfterTurn();
     } catch (error) {
       await showConfirmationFailure(error, confirmation, completed);
@@ -90,7 +90,7 @@ export function createConfirmationActions({
       await acknowledgeHandledOperation(operation.operation_id);
       sessionStorage.removeItem(CONFIRMATION_IN_FLIGHT_KEY);
       await loadAll({ resumeOperation: false });
-      showToast("这一回合已经写入旅程");
+      showToast("本回合已保存");
       refreshRecordsAfterTurn();
       return true;
     } catch (error) {

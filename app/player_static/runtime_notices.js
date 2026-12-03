@@ -4,7 +4,7 @@ export function createRuntimeNotices({ state, $, document }) {
     const notices = state.runtimeNotices || [];
     panel.hidden = notices.length === 0;
     $("runtimeNoticeSummary").textContent = notices.length
-      ? `近期运行提示（${notices.length}）：${notices[0].message.split("\n")[0]}` : "近期运行提示";
+      ? `系统提示（${notices.length}）：${notices[0].message.split("\n")[0]}` : "系统提示";
     $("runtimeNoticeList").replaceChildren(...notices.map(notice => {
       const item = document.createElement("li");
       item.textContent = `${new Date(notice.created_at).toLocaleString()} · ${notice.message}`;

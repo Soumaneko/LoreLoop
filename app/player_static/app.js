@@ -72,7 +72,6 @@ const els = {
   recordsRail: $("recordsRail"), recordsTabContinuity: $("recordsTabContinuity"), recordsTabNpc: $("recordsTabNpc"), recordsTabSetting: $("recordsTabSetting"), recordsTabEvent: $("recordsTabEvent"),
   openCoreMemoryBtn: $("openCoreMemoryBtn"),
   playerSummary: $("playerSummary"), sceneSummary: $("sceneSummary"), resourceSummary: $("resourceSummary"),
-  modelSettingsBtn: $("modelSettingsBtn"),
   feedbackRewriteDialog: $("feedbackRewriteDialog"), feedbackRewriteForm: $("feedbackRewriteForm"),
   feedbackRewriteInput: $("feedbackRewriteInput"), feedbackRewriteCancelBtn: $("feedbackRewriteCancelBtn"),
   difficultySelect: $("difficultySelect"), diceDisplaySelect: $("diceDisplaySelect"), canonValidationBtn: $("canonValidationBtn"), canonInfoBtn: $("canonInfoBtn"), tokenUsageInfoBtn: $("tokenUsageInfoBtn"), oneClickInfoBtn: $("oneClickInfoBtn"), settingInfoDialog: $("settingInfoDialog"), settingInfoTitle: $("settingInfoTitle"), settingInfoContent: $("settingInfoContent"), fontSizeSelect: $("fontSizeSelect"), fontFamilySelect: $("fontFamilySelect"), themeSelect: $("themeSelect"), tokenUsageSelect: $("tokenUsageSelect"), oneClickConfirm: $("oneClickConfirm"), tokenUsageDialog: $("tokenUsageDialog"), tokenUsageDialogContent: $("tokenUsageDialogContent"), undoBtn: $("undoBtn"), redoBtn: $("redoBtn"),
@@ -212,7 +211,7 @@ function showError(
     const button = document.createElement("button");
     button.className = "error-retry-btn";
     button.dataset.retry = options.retryEntry ? "entry" : "confirmation";
-    button.textContent = options.retryEntry ? "重试打开存档" : "核实确认结果";
+    button.textContent = options.retryEntry ? "重试打开存档" : "检查保存状态";
     button.onclick = options.retryEntry || options.recheckConfirmation;
     els.errorCard.appendChild(button);
   }
@@ -304,13 +303,12 @@ function renderControls({ updateNavigation = true } = {}) {
   els.playerInput.disabled = busy || opening || state.playerState?.needs_init;
   els.playerInput.placeholder = opening ? "请先确认或重新生成开场"
     : feedback ? "输入你希望怎样修改这段正文……" : "你打算怎么做？";
-  els.composerHelp.textContent = opening ? "确认开场后即可开始行动"
-    : feedback ? "当前输入用于修改这段正文" : "描述你想采取的行动";
+  els.composerHelp.textContent = opening ? "确认序章后即可开始行动"
+    : feedback ? "当前输入用于修改这段正文" : "";
   setInputHintText(opening ? "等待确认开场" : feedback ? "提交修改意见" : "执行行动");
   els.generateBtn.querySelector("span").textContent = feedback ? "意见重写" : "执行行动";
 
   els.generateBtn.disabled = !canSubmitPlayerInput(context, els.playerInput.value);
-  els.modelSettingsBtn.disabled = modelSettings.isBusy() || !canManageModelSettings();
   const controls = state.playerState?.history_controls || {};
   const pendingIds = (activePending()?.variants || []).map((variant) => variant.turn_id);
   const canRedoPending = pendingIds.some((turnId) => (controls.redo_pending_turn_ids || []).includes(turnId));
@@ -341,8 +339,6 @@ function renderControls({ updateNavigation = true } = {}) {
   $("modelBackBtn").disabled = pageNavigationBlocked();
   $("currentJourneyNavBtn").disabled = pageNavigationBlocked() || !state.activeSave || !state.saves.some(save => save.save_id === state.activeSave);
   $("libraryModelsBtn").disabled = !canManageModelSettings() || modelSettings.isBusy();
-  $("currentModelSummary").textContent = state.modelConfig?.configured
-    ? [state.modelConfig.name, state.modelConfig.model].filter(Boolean).join(" · ") : "未配置";
 }
 
 function renderHeader() {
@@ -1041,7 +1037,7 @@ function refreshPendingControls() {
       button.setAttribute("aria-expanded", "false");
       button.nextElementSibling.hidden = true;
     }
-    if (action === "confirm") button.textContent = confirming ? "正在确认……" : "确认采用";
+    if (action === "confirm") button.textContent = confirming ? "正在保存……" : "确认本回合";
   }
   const existingProgress = els.pendingCard.querySelector("#confirmationProgress");
   if (!confirming) existingProgress?.remove();
@@ -1086,19 +1082,19 @@ function renderPending() {
   const display = appendHighlightedText(node("div", "scene-text"), readDraft(variant));
   const closing = variant.closing_prompt ? node("div", "closing-prompt", variant.closing_prompt) : null;
   const actions = node("div", "pending-actions");
-  const confirm = node("button", "primary-action confirm-button", "确认采用");
+  const confirm = node("button", "primary-action confirm-button", "确认本回合");
   confirm.dataset.pendingAction = "confirm";
   const edit = node("button", "soft-button", "编辑正文");
   edit.dataset.pendingAction = "edit";
   const restoreOriginal = node("button", "soft-button", "恢复原文");
   restoreOriginal.dataset.pendingAction = "restoreOriginal";
-  const rephrase = node("button", "soft-button dropdown-item", "重新措辞");
+  const rephrase = node("button", "soft-button dropdown-item", "重写正文");
   rephrase.dataset.pendingAction = "rephrase";
   const feedbackRewrite = node("button", "soft-button dropdown-item", "根据意见修改");
   feedbackRewrite.dataset.pendingAction = "feedbackRewrite";
-  const reroll = node("button", "soft-button dropdown-item", "重新判定");
+  const reroll = node("button", "soft-button dropdown-item", "重构回合");
   reroll.dataset.pendingAction = "reroll";
-  const rewriteOpening = node("button", "soft-button", "重新生成开场");
+  const rewriteOpening = node("button", "soft-button", "重新生成序章");
   rewriteOpening.dataset.pendingAction = "rewriteOpening";
   const discard = node("button", "soft-button danger-button compact-discard", "删除");
   discard.dataset.pendingAction = "discard";
@@ -1109,16 +1105,16 @@ function renderPending() {
 
   restoreOriginal.onclick = () => restoreOriginalScene(variant);
 
-  rephrase.title = "保留本次判定与导演输入，只重新生成正文";
+  rephrase.title = "保留本次判定结果，仅重写剧情正文";
   rephrase.onclick = () => retryTurn("rephrase");
 
-  feedbackRewrite.title = "根据具体意见决定局部修订、重新构思或不重写";
+  feedbackRewrite.title = "按你的意见修改这段正文";
   feedbackRewrite.onclick = openFeedbackRewrite;
 
-  reroll.title = "重新生成本回合全部行动的判定与正文";
+  reroll.title = "重新判定本回合行动并重写正文";
   reroll.onclick = () => retryTurn("reroll");
 
-  rewriteOpening.title = "使用相同初始化设定生成一个新版本，原版本会保留";
+  rewriteOpening.title = "用相同设定重新生成一个序章版本，原版本会保留";
   rewriteOpening.onclick = retryOpening;
 
   discard.onclick = discardPending;
@@ -2373,9 +2369,9 @@ function handleGenerationEvent(event, { retryMode = null } = {}) {
       : event.data?.revision
       ? "发现逻辑偏差，正在自动修订正文"
       : retryMode === "rephrase"
-        ? "正在重新措辞正文"
+        ? "正在重写正文"
         : retryMode === "reroll"
-          ? "正在重新判定并重写正文"
+          ? "正在重构回合"
         : "正在书写剧情正文",
   );
   if (event.step === "scene_text_delta") {
@@ -2393,13 +2389,13 @@ async function resumeGenerationOperation(operation) {
   showActivePlayerAction(userInput);
   startStreaming(
     retryMode === "rephrase"
-      ? "正在恢复重新措辞"
+      ? "正在恢复重写正文"
       : retryMode === "reroll"
-        ? "正在恢复重新判定"
+        ? "正在恢复重构回合"
         : retryMode === "feedback_rewrite"
-          ? "正在恢复意见重写"
+          ? "正在恢复意见修改"
         : retryMode === "opening_rewrite"
-          ? "正在恢复开场重写"
+          ? "正在恢复序章重写"
         : "正在恢复生成进度",
   );
   let feedbackDecision = null;
@@ -2421,7 +2417,7 @@ async function resumeGenerationOperation(operation) {
     if (retryMode === "feedback_rewrite" && feedbackDecision?.strategy === "no_rewrite") {
       showToast(feedbackNoRewriteMessage(feedbackDecision.reason_code));
     } else if (retryMode) {
-      showToast("新版本已生成，旧版本仍然保留");
+      showToast("已生成新版本");
     }
     return true;
   } catch (error) {
@@ -2467,7 +2463,7 @@ function handleConfirmationEvent(event) {
       (warning) => warning && warning.code === "state_update_fallback",
     );
     if (fallback) {
-      showToast("本轮世界状态更新未能生效，其余内容照常写入。");
+      showToast("本回合已保存，但角色与环境状态未能自动更新");
     }
   }
 }
@@ -2505,7 +2501,7 @@ async function rewriteFromFeedbackText(userFeedback) {
         const latest = pendingAfterRewrite.variants[pendingAfterRewrite.variants.length - 1];
         if (latest) tokenUsage.saveVariantGenerationUsage(latest.turn_id);
       }
-      showToast("新版本已生成，旧版本仍然保留");
+      showToast("已生成新版本");
     } else {
       showToast(feedbackNoRewriteMessage(decision.reason_code));
     }
@@ -2575,7 +2571,7 @@ async function retryTurn(retryMode) {
   const endpoint = rephrase ? "rephrase" : "reroll";
   prepareGenerationRun(retryMode, pending.user_input || "");
   setOperationMode("generating");
-  startStreaming(rephrase ? "正在重新措辞正文" : "正在重新判定并重写正文");
+  startStreaming(rephrase ? "正在重写正文" : "正在重构回合");
   try {
     const operationId = await stream(`/api/player/${endpoint}`, {
       turn_id: variant.turn_id,
@@ -2594,7 +2590,7 @@ async function retryTurn(retryMode) {
       const latest = pendingAfterRetry.variants[pendingAfterRetry.variants.length - 1];
       if (latest) tokenUsage.saveVariantGenerationUsage(latest.turn_id);
     }
-    showToast("新版本已生成，旧版本仍然保留");
+    showToast("已生成新版本");
   } catch (error) {
     stopStreaming(); setOperationMode("pending"); renderAll(); showError(error, undefined, { pendingPreserved: true });
     await acknowledgeFailedOperation(error);
@@ -2637,7 +2633,7 @@ async function retryOpening() {
       const latest = pendingAfterRetry.variants[pendingAfterRetry.variants.length - 1];
       if (latest) tokenUsage.saveVariantGenerationUsage(latest.turn_id);
     }
-    showToast("新开场已生成，原版本仍然保留");
+    showToast("已生成新序章");
   } catch (error) {
     stopStreaming(); setOperationMode("pending"); renderAll(); showError(error, undefined, { pendingPreserved: true });
     await acknowledgeFailedOperation(error);
@@ -2655,7 +2651,7 @@ function openFeedbackRewrite() {
 
 function feedbackNoRewriteMessage(reasonCode) {
   if (["changes_player_action", "changes_resolved_outcome"].includes(reasonCode)) {
-    return "这项意见会改变玩家行动或判定结果，请使用重新判定";
+    return "这会改变你的行动或检定结果，请改用「重构回合」";
   }
   if (reasonCode === "conflicts_with_authority") {
     return "这项意见与当前已经确定的事实冲突，未执行重写";
@@ -2691,7 +2687,7 @@ function canManageModelSettings() {
 const systemWorkspace = createManagementWorkspace({
   pages: {
     systemControlHome: { title: "系统控制" },
-    coreMemoryDialog: { title: "核心记忆", parent: "systemControlHome", width: 820 },
+    coreMemoryDialog: { title: "世界基础设定", parent: "systemControlHome", width: 820 },
   },
   beforeLeave: page => page === "coreMemoryDialog" ? coreMemoryEditor.canLeave() : true,
   onLeave() {},
@@ -3130,7 +3126,7 @@ function renderRecordsRail() {
   }
   const browseHeader = $("recordsBrowseHeader");
   browseHeader.hidden = false;
-  $("recordsBrowseTitle").textContent = { continuity: "连续性", npc: "人物档案", setting: "世界设定", event: "导演事件" }[recordsActiveTab];
+  $("recordsBrowseTitle").textContent = { continuity: "未决事项", npc: "人物档案", setting: "世界设定", event: "导演事件" }[recordsActiveTab];
   const count = counts[recordsActiveTab];
   $("recordsBrowseCount").textContent = count == null ? (state.eventsError ? "读取失败" : "正在读取…") : `${count} 个条目`;
   for (const key of Object.keys(panes)) {
@@ -3971,7 +3967,7 @@ function emptyState(message, detail) {
 function renderContinuityRecords(items) {
   els.recordsContinuityList.replaceChildren();
   if (!items.length) {
-    els.recordsContinuityList.appendChild(emptyState("暂无连续性记录", "已确认剧情中的承诺与悬念会在这里汇总。"));
+    els.recordsContinuityList.appendChild(emptyState("暂无未决事项", "已确认剧情中的承诺、线索与悬念会记录在这里。"));
     return;
   }
 
@@ -4024,7 +4020,7 @@ function renderContinuityRecords(items) {
       editableFields: CONTINUITY_EDITABLE_FIELDS,
       onSave: active ? async (values) => {
         await updateRecord("continuity", item.id, values, state.records.view);
-        showToast("连续性已更新");
+        showToast("未决事项已更新");
       } : null,
     });
     builder.populate(item);
@@ -4033,7 +4029,7 @@ function renderContinuityRecords(items) {
   };
 
   if (!activeItems.length) {
-    els.recordsContinuityList.appendChild(emptyState("暂无进行中的事项", "已结案与归档记录见下方。"));
+    els.recordsContinuityList.appendChild(emptyState("暂无进行中的事项", "已完结的记录见下方。"));
   }
   for (const item of activeItems) {
     renderItem(item, els.recordsContinuityList);
@@ -4043,7 +4039,7 @@ function renderContinuityRecords(items) {
   if (inactiveItems.length > 0) {
     const { group, body } = buildRecordsGroup({
       id: "continuity_inactive",
-      title: "已结案 / 已归档",
+      title: "已完结",
       count: inactiveItems.length,
     });
     for (const item of inactiveItems) {
@@ -4162,7 +4158,7 @@ function renderEventRecords(events, error = null) {
   if (!els.recordsEventList) return;
   els.recordsEventList.replaceChildren();
   if (events == null) {
-    const notice = emptyState(error ? "导演事件读取失败" : "正在读取导演事件", error ? "未能取得事件列表，暂时无法判断是否有事件。" : "请稍候，正在读取当前存档的事件记录。");
+    const notice = emptyState(error ? "导演事件读取失败" : "正在读取导演事件", error ? "事件列表读取失败，请稍后重试。" : "请稍候，正在读取当前存档的事件记录。");
     if (error) {
       notice.appendChild(node("p", "records-load-error", error.message));
       const retry = node("button", "text-button", "重试读取");
@@ -4238,17 +4234,17 @@ function renderEventRecords(events, error = null) {
   };
 
   if (!activeEvents.length) {
-    els.recordsEventList.appendChild(emptyState("暂无未结案事件", "已结案事件见下方。"));
+    els.recordsEventList.appendChild(emptyState("暂无进行中的事件", "已完结事件见下方。"));
   }
   for (const event of activeEvents) {
     renderEvent(event, els.recordsEventList);
   }
 
-  // 2. 渲染已结案事件分组（默认折叠）
+  // 2. 渲染已完结事件分组（默认折叠）
   if (resolvedEvents.length > 0) {
     const { group, body } = buildRecordsGroup({
       id: "events_resolved",
-      title: "已结案事件",
+      title: "已完结事件",
       count: resolvedEvents.length,
     });
     for (const event of resolvedEvents) {
@@ -4310,7 +4306,6 @@ $("currentJourneyNavBtn").onclick = () => {
   if (!appNavigation.isReading() && !appNavigation.isCreation() && !$("currentJourneyNavBtn").disabled) journeyLibrary.continueCurrent();
 };
 $("libraryModelsBtn").onclick = () => openModelSettings();
-$("drawerJourneyLibraryBtn").onclick = openJourneyLibrary;
 els.openDrawerBtn.onclick = openDrawer; els.closeDrawerBtn.onclick = closeDrawer;
 if (els.closeLeftDrawerBtn) els.closeLeftDrawerBtn.onclick = closeLeftDrawer;
 if (els.openLeftDrawerRailBtn) els.openLeftDrawerRailBtn.onclick = () => { if (els.leftDrawer.classList.contains("open")) closeLeftDrawer(); else openLeftDrawer(); };
@@ -4331,7 +4326,6 @@ els.drawerBackdrop.onclick = async () => {
   closeLeftDrawer();
   closeRecordsDrawer();
 };
-els.modelSettingsBtn.onclick = () => openModelSettings();
 function backWorkspace() { return systemWorkspace.back(); }
 $("workspaceBackBtn").onclick = backWorkspace;
 $("modelBackBtn").onclick = () => appNavigation.backModels();
@@ -4507,16 +4501,16 @@ const settingInfo = bindSettingInfoButtons({
   },
   specs: {
     canonInfoBtn: {
-      title: "Canon 后校验",
-      body: "校验正文与已确定事实的一致性。关闭后可能产生与已确定事实冲突的内容，但可大幅节省 Token 和等待时间。",
+      title: "事实一致性校验",
+      body: "检查新正文是否与已发生事实冲突。关闭后可节省 Token 和等待时间，但偶发前后矛盾的风险会略微增加。",
     },
     tokenUsageInfoBtn: {
       title: "Token 用量显示",
-      body: "显示 Token 消耗。关闭后不影响生成质量或实际成本。",
+      body: "在界面上展示模型 Token 消耗，关闭后不影响生成质量或实际费用。",
     },
     oneClickInfoBtn: {
       title: "一键确认",
-      body: "正文生成后自动确认。开启后若 LLM 随机性导致正文质量波动，可能会因此增加 Token 消耗。",
+      body: "正文生成后自动保存本回合；若模型输出波动需要重试，可能会增加少量 Token 消耗。",
     },
   },
 });
@@ -4585,7 +4579,7 @@ els.canonValidationBtn.onchange = async () => {
     });
     state.playerState.canon_validation_enabled = result.canon_validation_enabled;
     renderCanonValidation();
-    showToast(`后校验已${result.canon_validation_enabled ? "开启" : "关闭"}`);
+    showToast(`事实一致性校验已${result.canon_validation_enabled ? "开启" : "关闭"}`);
   } catch (error) {
     state.playerState.canon_validation_enabled = previous;
     renderCanonValidation();

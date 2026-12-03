@@ -81,7 +81,7 @@ class SaveManager:
 
     def _require_runtime(self) -> CampaignRuntime:
         if self._runtime is None:
-            raise ClientValidationError("请先创建或导入旅程。")
+            raise ClientValidationError("请先创建或导入存档。")
         return self._runtime
 
     @contextmanager
@@ -229,7 +229,7 @@ class SaveManager:
             if clean_id == self.active_id:
                 if self._require_runtime().has_pending_content():
                     raise ClientValidationError(
-                        "当前有未处理内容：请先【确认采用】或【删除】草稿，再删除此存档。"
+                        "当前有未确认的正文：请先【确认本回合】或【删除】，再删除此存档。"
                     )
                 replacement = (
                     self._validate_save_id(replacement_save_id)

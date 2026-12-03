@@ -109,7 +109,7 @@ export function createReaderPreferencesController({
       if (sequence === saveSequence) {
         state.readerPreferences = saved;
         apply(saved);
-        if (!silent) showToast("沉浸阅读偏好已保存");
+        if (!silent) showToast("阅读设置已保存");
       }
     } catch (error) {
       if (sequence === saveSequence) {

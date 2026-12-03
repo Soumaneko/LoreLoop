@@ -626,9 +626,9 @@ export function validatePresetDraft(payload, rawDraft = null) {
   if (!cfg.story_expectation) fail("basic", "config.story_expectation", "请填写故事期待");
 
   if (!setup.currency_unit) fail("basic", "campaign_setup.currency_unit", "请填写货币单位");
-  if (!setup.civilization_baseline) fail("basic", "campaign_setup.civilization_baseline", "请填写文明与技术基准");
+  if (!setup.civilization_baseline) fail("basic", "campaign_setup.civilization_baseline", "请填写时代与技术水平");
   if (!setup.peoples_and_beings?.length) {
-    fail("basic", "campaign_setup.peoples_and_beings", "请至少填写 1 项主要存在主体");
+    fail("basic", "campaign_setup.peoples_and_beings", "请至少填写 1 项主要种族");
   } else if (setup.peoples_and_beings.length > 6 || setup.peoples_and_beings.some((v) => v.length > 10)) {
     fail("basic", "campaign_setup.peoples_and_beings", "最多 6 项，每项不超过 10 字");
   }
@@ -645,10 +645,10 @@ export function validatePresetDraft(payload, rawDraft = null) {
     fail("basic", "campaign_setup.major_world_conflicts", "填写 1 至 2 项，每项不超过 50 字");
   }
 
-  if (!opening.location?.name) fail("basic", "opening.location.name", "请填写起始地点");
-  if (!opening.location?.description) fail("basic", "opening.location.description", "请填写地点描述");
+  if (!opening.location?.name) fail("opening", "opening.location.name", "请填写起始地点");
+  if (!opening.location?.description) fail("opening", "opening.location.description", "请填写地点描述");
   if (opening.mode === "authored" && !String(opening.scene_text || "").trim()) {
-    fail("basic", "opening.scene_text", "请填写开场正文");
+    fail("opening", "opening.scene_text", "请填写开场正文");
   }
 
   const seenSettingNames = new Set();

@@ -46,7 +46,7 @@
             <span aria-hidden="true">↻</span>
           </button>
         </div>
-        <button id="openDrawerBtn" aria-controls="drawer" aria-expanded="false" class="icon-button" type="button" aria-label="打开旅程控制" title="系统旅程控制">
+        <button id="openDrawerBtn" aria-controls="drawer" aria-expanded="false" class="icon-button" type="button" aria-label="打开游戏设置" title="游戏设置">
           <span></span><span></span><span></span>
         </button>
       </div>
@@ -144,7 +144,7 @@
           <summary>可选扩展参数</summary>
           <label class="model-thinking-toggle">
             <input id="modelThinking" type="checkbox" />
-            <span><strong>发送 thinking 扩展参数</strong><small>仅适用于接受此参数的服务（openai_chat）；关闭表示不发送，不保证关闭模型思考。</small></span>
+            <span><strong>发送 thinking 扩展参数</strong><small>仅部分兼容接口支持；关闭后不再主动请求思考过程。</small></span>
           </label>
         </details>
         </fieldset>
@@ -194,7 +194,7 @@
             <div id="abilityRows" class="ability-list"></div>
           </section>
 
-</div></section><section class="creation-group"><div class="creation-group-heading"><h2>故事期待</h2><p>希望怎样经历这段旅程</p></div><div class="creation-fields">          <label class="wide"><span>长期故事体验</span><textarea name="story_expectation" required maxlength="1200" placeholder="探索未知，认识可信赖的同伴，并逐渐揭开世界的秘密"></textarea></label>
+</div></section><section class="creation-group"><div class="creation-group-heading"><h2>故事期待</h2><p>希望怎样经历这段故事</p></div><div class="creation-fields">          <label class="wide"><span>想体验怎样的故事</span><textarea name="story_expectation" required maxlength="1200" placeholder="探索未知，认识可信赖的同伴，并逐渐揭开世界的秘密"></textarea></label>
           <div id="storyInspirationTags" class="wide inspiration-tags" aria-label="体验启发标签">
             <button type="button" data-value="实力养成">实力养成</button>
             <button type="button" data-value="建立关系">建立关系</button>
@@ -205,7 +205,7 @@
           </div>
           <label><span>失败惩罚</span><select name="failure_severity" required><option>宽容</option><option selected>适中</option><option>真实残酷</option></select></label></div></section></fieldset>
         <section id="campaignSetupStage" class="creation-band" hidden><section class="creation-group"><div class="creation-group-heading"><h2>日常与社会</h2><p>普通人熟悉的世界</p></div><div class="creation-fields">          <label class="wide"><span>货币单位</span><input id="setupCurrencyUnit" name="setup_currency_unit" maxlength="40" required disabled placeholder="例如：金币" /></label>
-          <label class="wide"><span>文明与技术基准</span><textarea id="setupCivilizationBaseline" name="setup_civilization_baseline" rows="2" maxlength="200" required disabled placeholder="概括普通人日常可用的技术与生产水平"></textarea></label>          <label><span>主要存在主体</span><textarea id="setupPeoplesAndBeings" name="setup_peoples_and_beings" rows="3" required disabled placeholder="每行一项，每项不超过 10 个字"></textarea></label>
+          <label class="wide"><span>时代与技术水平</span><textarea id="setupCivilizationBaseline" name="setup_civilization_baseline" rows="2" maxlength="200" required disabled placeholder="概括普通人日常可用的技术与生产水平"></textarea></label>          <label><span>主要种族</span><textarea id="setupPeoplesAndBeings" name="setup_peoples_and_beings" rows="3" required disabled placeholder="每行一项，每项不超过 10 个字"></textarea></label>
           <label><span>主导势力</span><textarea id="setupDominantPowers" name="setup_dominant_powers" rows="3" required disabled placeholder="每行一项，填写 1 至 3 项，每项不超过 10 个字"></textarea></label>
 </div></section><section class="creation-group"><div class="creation-group-heading"><h2>力量与边界</h2><p>能做到什么，不能做什么</p></div><div class="creation-fields">          <label class="wide"><span>力量来源</span><textarea id="setupPowerSource" name="setup_power_source" rows="2" maxlength="120" required disabled placeholder="例如：魔法"></textarea></label>
           <label><span>力量普及率</span><select id="setupPowerPrevalence" name="setup_power_prevalence" required disabled><option>罕见</option><option>少数人掌握</option><option>较为常见</option><option>社会基础</option></select></label>
@@ -238,17 +238,17 @@
         </article>
         <article id="pendingCard" class="narrative-card pending-card" hidden></article>
         <section id="suggestions" class="suggestions" hidden>
-          <div class="suggestions-heading"><h2>一些可能的方向</h2><p>填入后可修改，也可以自由描述其他行动</p></div>
+          <div class="suggestions-heading"><h2>一些可能的方向</h2><p>点选填入，或自由行动</p></div>
           <div id="suggestionList" class="suggestion-list"></div>
         </section>
         <div id="readingNotices">
         <details id="runtimeNotices" class="runtime-notices" hidden>
-          <summary id="runtimeNoticeSummary">近期运行提示</summary>
+          <summary id="runtimeNoticeSummary">系统提示</summary>
           <ul id="runtimeNoticeList"></ul>
         </details>
         <div id="errorCard" class="error-card" hidden>
-          <strong id="errorTitle">这次回应没有完成</strong>
-          <p id="errorMessage">请查看失败原因，核实当前状态后再继续。</p>
+          <strong id="errorTitle">操作未能完成</strong>
+          <p id="errorMessage">请稍后重试。</p>
           <button id="dismissErrorBtn" type="button">知道了</button>
         </div>
         </div>
@@ -267,7 +267,7 @@
         <textarea id="playerInput" rows="1" maxlength="4000" placeholder="你打算怎么做？" autocomplete="off" aria-describedby="composerHelp inputHint"></textarea>
         <div class="composer-footer">
           <div class="composer-guidance">
-            <span id="composerHelp">描述你想采取的行动</span>
+            <span id="composerHelp"></span>
             <span id="inputHint"><kbd>Ctrl</kbd> / <kbd>⌘</kbd> + <kbd>Enter</kbd> 执行行动</span>
           </div>
           <button id="generateBtn" class="primary-action" type="button">
@@ -295,21 +295,21 @@
   <!-- Records Rail: always-on collapsed tabs -->
   <nav id="recordsRail" class="records-rail" aria-label="世界档案分类" data-reading-only hidden inert>
     <!-- Hero Button for In-Game Codex -->
-    <button id="openLeftDrawerRailBtn" class="records-rail-hero-btn" type="button" title="角色与局内资产" aria-label="局内典籍：角色与局内资产" aria-controls="leftDrawer" aria-expanded="false">
+    <button id="openLeftDrawerRailBtn" class="records-rail-hero-btn" type="button" title="角色与行囊" aria-label="角色与行囊" aria-controls="leftDrawer" aria-expanded="false">
       <span class="codex-icon" aria-hidden="true">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
           <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
         </svg>
       </span>
-      <span class="hero-label">局内典籍</span>
+      <span class="hero-label">角色与行囊</span>
       <span class="hero-arrow" aria-hidden="true">›</span>
     </button>
-    <button id="recordsTabContinuity" class="records-rail-tab" type="button" title="连续性" aria-label="连续性" aria-controls="recordsDrawer" aria-expanded="false">
+    <button id="recordsTabContinuity" class="records-rail-tab" type="button" title="未决事项" aria-label="未决事项" aria-controls="recordsDrawer" aria-expanded="false">
       <span class="rail-icon" aria-hidden="true">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/></svg>
       </span>
-      <span class="rail-label">连续性</span>
+      <span class="rail-label">未决事项</span>
       <span class="rail-count" aria-hidden="true"></span>
     </button>
     <button id="recordsTabNpc" class="records-rail-tab" type="button" title="人物档案" aria-label="人物档案" aria-controls="recordsDrawer" aria-expanded="false">
@@ -352,8 +352,8 @@
   <!-- Left Drawer: Character & In-Game Codex -->
   <aside id="leftDrawer" class="drawer drawer-left" aria-hidden="true" aria-labelledby="leftDrawerTitle">
     <div class="drawer-header">
-      <h2 id="leftDrawerTitle">局内典籍</h2>
-      <button id="closeLeftDrawerBtn" class="close-button" type="button" aria-label="关闭局内典籍">
+      <h2 id="leftDrawerTitle">角色与行囊</h2>
+      <button id="closeLeftDrawerBtn" class="close-button" type="button" aria-label="关闭角色与行囊">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
       </button>
     </div>
@@ -377,25 +377,13 @@
   <!-- Right Drawer: System Control & Saves -->
   <aside id="drawer" class="drawer" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="systemControlTitle">
     <div class="drawer-header">
-      <div class="workspace-heading"><button id="workspaceBackBtn" type="button" hidden></button><h2 id="systemControlTitle">系统控制</h2></div>
-      <button id="closeDrawerBtn" class="close-button" type="button" aria-label="关闭系统控制">
+      <div class="workspace-heading"><button id="workspaceBackBtn" type="button" hidden></button><h2 id="systemControlTitle">游戏设置</h2></div>
+      <button id="closeDrawerBtn" class="close-button" type="button" aria-label="关闭游戏设置">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
       </button>
     </div>
     <div id="systemControlHome" class="control-body workspace-page">
-      <section class="control-group" aria-label="存档管理">
-        <h3>存档管理</h3>
-        <div class="setting-row">
-          <span class="setting-label">界面模式</span>
-          <div class="records-view-toggle" role="group" aria-label="体验模式">
-            <button id="experienceModePlayerBtn" class="is-active" type="button" title="只展示故事与公开信息">玩家</button>
-            <button id="experienceModeCreatorBtn" type="button" title="完整世界管理、导演信息与调用细节">创作者</button>
-          </div>
-        </div>
-        <button id="drawerJourneyLibraryBtn" class="control-entry" type="button"><span>存档</span><span class="control-entry-description">切换或管理存档</span><span class="control-entry-arrow" aria-hidden="true">›</span></button>
-      </section>
       <section class="control-group" aria-label="判定与生成">
-        <h3>判定与生成</h3>
         <div class="setting-row difficulty-row">
           <div class="setting-text">
             <span class="setting-label" id="difficultyLabel">检定难度</span>
@@ -415,17 +403,9 @@
           </div>
         </div>
         <div class="setting-row">
-          <label class="setting-label" for="diceDisplaySelect">骰点显示</label>
-          <select id="diceDisplaySelect">
-            <option value="hidden">完全不显示</option>
-            <option value="outcome">只显示结果状态</option>
-            <option value="full">显示骰点、修正与结果</option>
-          </select>
-        </div>
-        <div class="setting-row">
           <div class="setting-text">
-            <div class="setting-label"><label for="canonValidationBtn">后校验</label><button type="button" id="canonInfoBtn" class="setting-info-btn" aria-label="后校验说明"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg></button></div>
-            <span id="canonValidationBtnDescription" class="setting-inline-note">校验正文与已确定事实的一致性</span>
+            <div class="setting-label"><label for="canonValidationBtn">事实一致性校验</label><button type="button" id="canonInfoBtn" class="setting-info-btn" aria-label="事实一致性校验说明"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg></button></div>
+            <span id="canonValidationBtnDescription" class="setting-inline-note">检查新正文是否与已发生事实冲突</span>
           </div>
           <label class="toggle-switch">
             <input id="canonValidationBtn" type="checkbox" aria-describedby="canonValidationBtnDescription" />
@@ -435,7 +415,7 @@
         <div class="setting-row">
           <div class="setting-text">
             <div class="setting-label"><label for="oneClickConfirm">一键确认</label><button type="button" id="oneClickInfoBtn" class="setting-info-btn" aria-label="一键确认说明"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg></button></div>
-            <span id="oneClickConfirmDescription" class="setting-inline-note">正文生成后自动确认回合，开场仍需手动确认</span>
+            <span id="oneClickConfirmDescription" class="setting-inline-note">正文生成后自动确认回合，序章仍需手动确认</span>
           </div>
           <label class="toggle-switch">
             <input id="oneClickConfirm" type="checkbox" aria-describedby="oneClickConfirmDescription" />
@@ -444,7 +424,21 @@
         </div>
       </section>
       <section class="control-group" aria-label="阅读与显示">
-        <h3>阅读与显示</h3>
+        <div class="setting-row">
+          <span class="setting-label">界面模式</span>
+          <div class="records-view-toggle" role="group" aria-label="体验模式">
+            <button id="experienceModePlayerBtn" class="is-active" type="button" title="只展示故事与公开信息">玩家</button>
+            <button id="experienceModeCreatorBtn" type="button" title="完整世界管理、导演信息与调用细节">创作者</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <label class="setting-label" for="diceDisplaySelect">骰点显示</label>
+          <select id="diceDisplaySelect">
+            <option value="hidden">完全不显示</option>
+            <option value="outcome">只显示结果状态</option>
+            <option value="full">显示骰点、修正与结果</option>
+          </select>
+        </div>
         <div class="setting-row">
           <label class="setting-label" for="fontSizeSelect">正文字号</label>
           <select id="fontSizeSelect">
@@ -483,13 +477,9 @@
           </label>
         </div>
       </section>
-      <section class="control-group" aria-label="管理入口">
-        <h3>管理入口</h3>
-        <button id="modelSettingsBtn" class="control-entry" type="button">
-          <span>模型服务</span><span id="currentModelSummary" class="control-entry-description">未配置</span><span class="control-entry-arrow" aria-hidden="true">›</span>
-        </button>
+      <section class="control-group" aria-label="创作者工具" data-creator-only>
         <button id="openCoreMemoryBtn" class="control-entry" type="button" data-creator-only>
-          <span>核心记忆</span><span class="control-entry-description">编辑世界基础</span><span class="control-entry-arrow" aria-hidden="true">›</span>
+          <span>世界基础设定</span><span class="control-entry-description">编辑长期铁律与设定</span><span class="control-entry-arrow" aria-hidden="true">›</span>
         </button>
       </section>
     </div>
@@ -497,7 +487,7 @@
     <section class="core-memory-shell">
 
       <div class="workspace-content">
-      <p>正在编辑：<strong id="coreMemorySaveName">当前存档</strong><br>核心记忆是长期稳定的世界基础设定，不会被后续剧情覆盖。</p>
+      <p>正在编辑：<strong id="coreMemorySaveName">当前存档</strong><br>世界基础设定是长期稳定的底稿，不会被后续剧情覆盖。</p>
 
       <div id="coreMemoryList" class="core-memory-list"></div>
       </div>
@@ -514,14 +504,13 @@
   <dialog id="feedbackRewriteDialog" class="modal feedback-rewrite-modal">
     <form id="feedbackRewriteForm">
       <h2>根据意见修改</h2>
-      <p>说明正文哪里需要改变。系统会根据反馈进行重写。</p>
       <label>
         <span>修改意见</span>
         <textarea id="feedbackRewriteInput" maxlength="2000" rows="6" required placeholder="例如：柳若兰不知道密室的秘密，请重写她听到这个消息时的反应。"></textarea>
       </label>
       <div class="modal-actions">
         <button id="feedbackRewriteCancelBtn" type="button">取消</button>
-        <button class="primary-action" type="submit">判断并修改</button>
+        <button class="primary-action" type="submit">按意见修改</button>
       </div>
     </form>
   </dialog>

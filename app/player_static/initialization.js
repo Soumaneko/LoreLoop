@@ -222,7 +222,7 @@ export function createInitialization({
     const limitation = els.setupPowerLimitation.value.trim();
     const peoplesAndBeings = readCampaignSetupLines(
       els.setupPeoplesAndBeings,
-      "主要存在主体",
+      "主要种族",
       { minItems: 1, maxItems: 6, maxChars: 10 },
     );
     const majorWorldConflicts = readCampaignSetupLines(
@@ -239,7 +239,7 @@ export function createInitialization({
     if (!currencyUnit) throw new Error("默认货币单位不能为空");
     if (!powerSource) throw new Error("力量来源不能为空");
     if (!limitation) throw new Error("力量限制不能为空");
-    if (!civilizationBaseline) throw new Error("文明与技术基准不能为空");
+    if (!civilizationBaseline) throw new Error("时代与技术水平不能为空");
     return {
       version: 2,
       currency_unit: currencyUnit,
@@ -480,7 +480,7 @@ export function createInitialization({
   async function initialize({ fromPreset = false } = {}) {
     if (currentOperation) return;
     if (!fromPreset && !initConfigSnapshot) {
-      els.initError.textContent = "请先生成并确认公开世界惯例";
+      els.initError.textContent = "请先生成并确认世界惯例";
       els.initError.hidden = false;
       return;
     }
@@ -546,7 +546,7 @@ export function createInitialization({
       const setup = state.playerState?.initialization?.campaign_setup;
       if (setup) lines.push(`货币单位：${setup.currency_unit}`, `力量来源：${setup.public_power_baseline.source}`,
         `力量普及率：${setup.public_power_baseline.prevalence}`, `习得难度：${setup.public_power_baseline.learning_difficulty}`,
-        `力量限制：${setup.public_power_baseline.limitation}`, `主要存在主体：${setup.peoples_and_beings.join("、")}`,
+        `力量限制：${setup.public_power_baseline.limitation}`, `主要种族：${setup.peoples_and_beings.join("、")}`,
         `主导势力：${setup.dominant_powers.join("、")}`, `世界冲突：${setup.major_world_conflicts.join("；")}`, `文明与技术：${setup.civilization_baseline}`);
     }
     $("creationSummaryText").textContent = lines.join("\n");
@@ -604,7 +604,7 @@ export function createInitialization({
     els.initSubmitBtn.textContent = currentOperation === "recovery" ? "正在核实……" : currentOperation === "opening" ? "正在生成开场……"
       : campaignSetupCommitted ? "继续生成开场" : "确认惯例并生成开场";
     els.initStageHint.textContent = currentOperation === "recovery"
-      ? "任务结果尚未核实，请按 Ctrl+Shift+R 重新加载或重启应用继续恢复；当前不能修改或重新提交。"
+      ? "上次生成中断，请刷新页面或重启应用以恢复进度。"
       : busy ? (currentOperation === "closing" ? "正在保存填写内容，请稍候。" : "正在创建存档，请等待当前任务完成。")
       : campaignSetupCommitted ? "初始设定与世界惯例已确认，可以继续生成开场。"
       : staged ? "这些内容会成为故事中稳定的世界常识，确认前可以直接修改。"

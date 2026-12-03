@@ -248,7 +248,7 @@ class CampaignRuntime:
         self.campaign_id = campaign_id
         self.paths = paths or default_campaign_paths()
         if self.paths is None:
-            raise ClientValidationError("请先创建或导入旅程。")
+            raise ClientValidationError("请先创建或导入存档。")
         if stores is None:
             opened = open_campaign_resources(self.paths)
             self.history = opened.history

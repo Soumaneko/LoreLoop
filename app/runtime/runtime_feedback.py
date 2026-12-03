@@ -18,7 +18,7 @@ NOTICE_MESSAGES = {
     "scene_summary_fallback": "摘要出现问题。可尝试【撤销】以重新确认。",
     "scene_summary_condense_skipped": "本次摘要压缩已跳过，原有摘要仍保留；下次确认回合时会再次尝试。",
     "state_update_fallback": "世界状态更新未完成，未来剧情可能出现问题。可尝试【撤销】以重新确认。",
-    "continuity_fallback": "连续性记录提取未完成，未来剧情可能出现问题。可尝试【撤销】以重新确认。",
+    "continuity_fallback": "未决事项整理未完成，可尝试【撤销】后重新确认。",
     "npc_batch_fallback": "人物档案更新未完成，未来剧情可能出现问题。可尝试【撤销】以重新确认。",
     "action_preview_fallback": "行动建议未生成。",
 }

@@ -1,15 +1,15 @@
 import { loadCoreMemory, saveCoreMemory } from "./api.js";
 
 const CORE_MEMORY_KIND_OPTIONS = [
-  ["world_invariant", "世界恒常"],
-  ["protagonist_invariant", "主角恒常"],
+  ["world_invariant", "世界铁律"],
+  ["protagonist_invariant", "主角铁律"],
   ["narrative_preference", "叙事偏好"],
-  ["system_convention", "系统惯例"],
+  ["system_convention", "世界惯例"],
   ["ability_rule", "能力规则"],
 ];
 const CORE_MEMORY_STRENGTH_OPTIONS = [
-  ["hard_constraint", "硬约束"],
-  ["strong_preference", "强偏好"],
+  ["hard_constraint", "必须遵守"],
+  ["strong_preference", "优先遵循"],
 ];
 const CORE_MEMORY_SOURCE_LABELS = { player: "玩家", campaign_setup: "世界构建" };
 
@@ -112,7 +112,7 @@ export function createCoreMemoryEditor({ node, canWrite, onBusyChange, showToast
       original = JSON.stringify(coreMemoryItems);
       renderCoreMemoryItems(coreMemoryItems);
       if (!initialized) {
-        els.coreMemoryError.textContent = "核心记忆尚未初始化，请先完成世界初始化。";
+        els.coreMemoryError.textContent = "世界基础设定尚未初始化，请先完成开局创建。";
         els.coreMemoryError.hidden = false;
       }
     } catch (error) {
@@ -133,7 +133,7 @@ export function createCoreMemoryEditor({ node, canWrite, onBusyChange, showToast
       original = JSON.stringify(coreMemoryItems);
       renderCoreMemoryItems(coreMemoryItems);
       els.coreMemoryError.hidden = true;
-      showToast("核心记忆已更新");
+      showToast("世界基础设定已更新");
     } catch (error) {
       els.coreMemoryError.textContent = error?.message || "保存失败";
       els.coreMemoryError.hidden = false;
@@ -144,7 +144,7 @@ export function createCoreMemoryEditor({ node, canWrite, onBusyChange, showToast
 
   function canLeave() {
     if (busy) return false;
-    return JSON.stringify(coreMemoryItems) === original || window.confirm("核心记忆有未保存的修改，确定放弃？");
+    return JSON.stringify(coreMemoryItems) === original || window.confirm("世界基础设定有未保存的修改，确定放弃？");
   }
 
   function bind() {
