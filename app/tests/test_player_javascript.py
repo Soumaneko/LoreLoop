@@ -299,40 +299,6 @@ if (shouldSuppressRecordsPollError({{ startedMode: "idle", currentMode: "pending
 """
     _run_js(script)
 
-def test_campaign_setup_submit_validation_accepts_player_edits():
-    module_url = (STATIC_DIR / "campaign_setup.js").resolve().as_uri()
-    script = r'''
-const { validateCampaignSetupForSubmit, CAMPAIGN_SETUP_LIMITS } =
-  await import("__MODULE_URL__");
-const base = {
-  currency_unit: "两",
-  public_power_baseline: {
-    source: "武学",
-    limitation: "不能飞升；违者走火入魔。\n（例外极罕见）",
-  },
-  civilization_baseline: "农耕为主\n手工业辅助",
-};
-validateCampaignSetupForSubmit(base);
-function mustReject(setup, label) {
-  try {
-    validateCampaignSetupForSubmit(setup);
-  } catch (error) {
-    return;
-  }
-  throw new Error("expected rejection for " + label);
-}
-mustReject({
-  ...base,
-  public_power_baseline: { ...base.public_power_baseline, limitation: "   " },
-}, "力量限制");
-mustReject({
-  ...base,
-  civilization_baseline: "字".repeat(CAMPAIGN_SETUP_LIMITS.civilizationBaseline + 1),
-}, "文明与技术基准");
-'''.replace("__MODULE_URL__", module_url)
-    _run_js(script)
-
-
 def test_initialization_draft_helpers_preserve_unfinished_edits():
     module_url = (STATIC_DIR / "initialization_draft.js").resolve().as_uri()
     script = r'''
@@ -420,8 +386,6 @@ const state = {activeSave: "save-1"};
 let variant = {turn_id: "variant-1"};
 const activePending = () => ({variants: [variant]});
 const selectedVariant = () => variant;
-const sessionStorage = {setItem() {}, removeItem() {}};
-const CONFIRMATION_IN_FLIGHT_KEY = "confirmation";
 const setMode = () => {}, renderAll = () => {};
 const readDraft = () => "text", newRequestId = () => "request";
 const handleConfirmationEvent = () => {}, acknowledgeHandledOperation = async () => {};
@@ -436,10 +400,10 @@ const tokenUsage = {getVariantUsage: () => null, getCurrentPendingUsage: () => (
   saveFullVariantUsage() {}, cleanUpUnconfirmedVariants() {}, clearPendingUsage() {}};
 const {createConfirmationActions} = await import("__MODULE_URL__");
 const {confirmTurn} = createConfirmationActions({
-  state, activePending, selectedVariant, sessionStorage, CONFIRMATION_IN_FLIGHT_KEY,
+  state, activePending, selectedVariant,
   setMode, canConfirm: () => true, refreshControls: () => {}, renderAll, readDraft, newRequestId,
   handleConfirmationEvent, acknowledgeHandledOperation, acknowledgeFailedOperation,
-  refreshRecords, refreshRecordsAfterTurn, showToast, showError, stream, subscribe: async () => {},
+  refreshRecords, refreshRecordsAfterTurn, showToast, showError, stream,
   request, loadAll, tokenUsage
 });
 refreshFails = true;
@@ -481,10 +445,9 @@ def test_resumed_confirmation_refresh_failure_keeps_success_fact():
     script = r'''
 import assert from "node:assert/strict";
 const state = {activeSave:"save-1"};
-const sessionStorage = {setItem() {}, removeItem() {}};
-const CONFIRMATION_IN_FLIGHT_KEY = "confirmation";
 const setMode = () => {};
-const subscribe = async () => {}, handleConfirmationEvent = () => {};
+const {requireOperationSuccess} = await import(process.argv[1]);
+const handleConfirmationEvent = () => {};
 const acknowledgeHandledOperation = async () => {}, acknowledgeFailedOperation = async () => {};
 const refreshRecords = () => {}, refreshRecordsAfterTurn = () => {}, showToast = () => {};
 let refreshFails = true;
@@ -493,19 +456,19 @@ let result;
 const showError = (error, fallback, options) => { result = {error, ...options}; };
 const {createConfirmationActions} = await import("__MODULE_URL__");
 const {resumeConfirmationOperation} = createConfirmationActions({
-  state, sessionStorage, CONFIRMATION_IN_FLIGHT_KEY, setMode, refreshControls: () => {},
-  subscribe, handleConfirmationEvent, acknowledgeHandledOperation, acknowledgeFailedOperation,
+  state, requireOperationSuccess, setMode, refreshControls: () => {},
+  handleConfirmationEvent, acknowledgeHandledOperation, acknowledgeFailedOperation,
   refreshRecords, refreshRecordsAfterTurn, showToast, loadAll, showError, renderAll: () => {},
 });
-await resumeConfirmationOperation({operation_id:"op", metadata:{turn_id:"variant-1"}});
+await resumeConfirmationOperation({operation_id:"op", status:"succeeded", metadata:{turn_id:"variant-1"}});
 assert.equal(result.confirmationOutcome, "confirmed");
 assert.equal(result.error.message, "refresh failed");
 refreshFails = false;
 state.uncertainConfirmation = {saveId:"save-1", turnId:"variant-1"};
-await resumeConfirmationOperation({operation_id:"op", metadata:{turn_id:"variant-1"}});
+await resumeConfirmationOperation({operation_id:"op", status:"succeeded", metadata:{turn_id:"variant-1"}});
 assert.equal(state.uncertainConfirmation, null, "successful recovery clears the earlier unresolved result");
 '''.replace("__MODULE_URL__", (STATIC_DIR / "confirmation.js").resolve().as_uri())
-    _run_js(script)
+    _run_js(script, (STATIC_DIR / "api.js").resolve().as_uri())
 
 
 def test_records_requests_carry_selected_view():
@@ -531,48 +494,32 @@ assert.deepEqual(JSON.parse(calls[2].options.body), {
     _run_js(script, (STATIC_DIR / "api.js").resolve().as_uri())
 
 
-def test_manual_refresh_reads_complete_snapshot_without_recovering_operations():
+def test_player_recovers_operation_through_terminal_status_without_replaying_sse():
     script = r'''
 import assert from "node:assert/strict";
-const {readRefreshSnapshot} = await import(process.argv[1]);
-let operations = [], active = "save", failRecords = false, saveId = "save";
-const calls = [];
-const request = async (path, options) => {
-  assert.equal(options?.method || "GET", "GET", "refresh must only read");
-  calls.push(path);
-  if (path.endsWith("/saves")) return {active, saves: []};
-  if (path.endsWith("/model-config")) return {configured: true};
-  if (path.endsWith("/recoverable")) return {operations};
-  if (path.endsWith("/state")) return {experience_mode:"creator", history:[{turn_index:4}], history_pagination:{has_more:true}};
-  if (path.includes("/history?")) return {history:[{turn_index:2},{turn_index:3}], pagination:{has_more:true}};
-  throw new Error("unexpected request: " + path);
+const {waitForOperation, requireOperationSuccess} = await import(process.argv[1]);
+globalThis.window = {setTimeout, clearTimeout};
+globalThis.document = {querySelector: () => null};
+const result = {campaign_setup:{currency_unit:"银币"}};
+const statuses = ["queued", "running", "succeeded"];
+const seen = [];
+globalThis.fetch = async (path, options) => {
+  assert.equal(path, "/api/player/operations/op");
+  assert.equal(options.method || "GET", "GET");
+  const status = statuses.shift();
+  return Response.json({ok:true, data:{operation:{operation_id:"op", status, result}}});
 };
-const read = () => readRefreshSnapshot({request, saveId, earliestTurn:2,
-  loadRecords: async view => {
-    assert.equal(view, "advanced");
-    if (failRecords) throw new Error("records unavailable");
-    return {npc_profiles:[{id:"npc"}]};
-  },
-  loadEvents: async () => ({events:[]}),
+const operation = await waitForOperation({operation_id:"op"}, {
+  onStatus: op => seen.push(op.status), delay: 0,
 });
-const snapshot = await read();
-assert.deepEqual(snapshot.playerState.history.map(turn => turn.turn_index), [2,3,4]);
-assert.equal(snapshot.records.npc_profiles[0].id, "npc");
-assert.deepEqual(snapshot.events, []);
-failRecords = true;
-await assert.rejects(read, /records unavailable/, "a partial refresh must not be installed");
-failRecords = false;
-operations = [{status:"succeeded", recovery_kind:"generation"}];
-calls.length = 0;
-await assert.rejects(read, /尚未处理的操作/);
-assert.ok(!calls.includes("/api/player/state"), "recovery is left to its existing flow");
-operations = [];
-active = "other";
-await assert.rejects(read, /当前存档已改变/);
-saveId = null;
-assert.equal((await read()).saves.active, "other", "initial configuration refresh can establish the active save without a write");
+assert.deepEqual(seen, ["queued", "running", "succeeded"]);
+assert.deepEqual(requireOperationSuccess(operation), result);
+assert.throws(() => requireOperationSuccess({operation_id:"cancelled", status:"cancelled"}), /停止/);
+assert.throws(() => requireOperationSuccess({
+  operation_id:"failed", status:"failed", error:{message:"服务端真实原因"},
+}), /服务端真实原因/);
 '''
-    _run_js(script, (STATIC_DIR / "state_refresh.js").resolve().as_uri())
+    _run_js(script, (STATIC_DIR / "api.js").resolve().as_uri())
 
 
 def test_preset_draft_auto_keys_references_and_serialization():

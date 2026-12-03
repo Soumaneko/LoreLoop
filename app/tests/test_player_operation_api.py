@@ -209,7 +209,13 @@ def test_player_ack_removes_completed_operation_from_recovery(campaign_runtime):
     runtime = get_campaign_runtime()
 
     def stream():
-        yield {"step": "campaign_setup_done", "data": {}}
+        result = {
+            "config": {"world_name": "测试世界"},
+            "campaign_setup": {"currency_unit": "银币"},
+            "trace_id": "private-trace",
+        }
+        yield {"step": "campaign_setup_done", "data": result}
+        return result
 
     operation_id = runtime.operations.submit_stream(
         "initialization_campaign_setup",
@@ -217,6 +223,12 @@ def test_player_ack_removes_completed_operation_from_recovery(campaign_runtime):
     )
     runtime.operations.wait(operation_id, timeout=2)
     handler = object.__new__(DebugHandler)
+
+    detail = handler._load_player_operation(operation_id)["operation"]
+    assert detail["result"] == {
+        "config": {"world_name": "测试世界"},
+        "campaign_setup": {"currency_unit": "银币"},
+    }
 
     result = handler._acknowledge_player_operation(
         f"/api/player/operations/{operation_id}/ack"
@@ -226,6 +238,31 @@ def test_player_ack_removes_completed_operation_from_recovery(campaign_runtime):
     assert operation_id not in {
         operation.operation_id
         for operation in runtime.operations.list(recoverable_only=True)
+    }
+
+
+def test_feedback_recovery_reports_no_rewrite_without_a_new_turn(campaign_runtime):
+    def stream():
+        yield {
+            "step": "feedback_rewrite_strategy_selected",
+            "data": {
+                "strategy": "no_rewrite",
+                "reason_code": "changes_resolved_outcome",
+                "reasoning": "internal reasoning",
+            },
+        }
+
+    operations = campaign_runtime.operations
+    operation_id = operations.submit_stream(
+        "feedback_rewrite", stream, metadata={"turn_id": "old-draft"},
+    )
+    operations.future(operation_id).result(timeout=2)
+    handler = object.__new__(DebugHandler)
+    detail = handler._load_player_operation(operation_id)["operation"]
+    assert detail["metadata"]["turn_id"] == "old-draft"
+    assert detail["result"] == {
+        "turn_id": None, "strategy": "no_rewrite",
+        "reason_code": "changes_resolved_outcome",
     }
 
 

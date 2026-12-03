@@ -1,7 +1,7 @@
 import { request, downloadSave, importSaveArchive } from "./api.js";
 
 export function createJourneyLibrary({ state, canManage, canContinue, onBusyChange, onEnter, onSync,
-  onModels, onPresets, onPresetError, showConfirm, showToast, reportError }) {
+  onModels, onPresets, onPresetError, showConfirm, showToast }) {
   const $ = id => document.getElementById(id);
   const content = $("journeyLibraryContent");
   const menu = $("journeyMenu");
@@ -53,7 +53,7 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
     menuSave = null;
   }
   function errorMessage(cause, prefix = "") {
-    reportError(cause); error = `${prefix}${cause.message || "操作没有完成，请重试。"}`;
+    error = `${prefix}${cause.message || "操作没有完成，请重试。"}`;
     const el = task ? $("journeyTaskError") : $("journeyLibraryError");
     el.textContent = error; el.hidden = false;
   }
@@ -71,7 +71,7 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
       listRetry = false; update(payload); return payload;
     } catch (cause) {
       initialSplashDone = true;
-      listRetry = true; reportError(cause); error = cause.message || "暂时无法读取存档，请重试。";
+      listRetry = true; error = cause.message || "暂时无法读取存档，请重试。";
       render(); throw cause;
     } finally { setBusy(false); }
   }
@@ -302,7 +302,6 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
       presetsPromise = request("/api/player/opening-presets")
         .then(payload => { openingPresets = payload.presets; })
         .catch(cause => {
-          reportError(cause);
           presetsError = cause.message || "暂时无法读取故事开局，请重试。";
         })
         .finally(() => {
@@ -436,7 +435,7 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
       if (!name || busy || !canManage()) return;
       setBusy(true);
       try { update(await post("rename", { save_id: renameSave.save_id, name })); dialog.close(); showToast("存档名称已更新"); }
-      catch (cause) { reportError(cause); $("renameJourneyError").textContent = cause.message || "名称没有保存，请重试。"; $("renameJourneyError").hidden = false; }
+      catch (cause) { $("renameJourneyError").textContent = cause.message || "名称没有保存，请重试。"; $("renameJourneyError").hidden = false; }
       finally { setBusy(false); }
     };
     document.addEventListener("click", event => { if (!menu.contains(event.target) && !event.target.closest("[data-journey-menu]")) closeMenu(); });

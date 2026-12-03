@@ -2085,15 +2085,10 @@ and outcome-verification actions use the same nodes on the visible page. Delayed
 scroll, paging and observer callbacks cannot move the hidden page. Background
 reloads do not open model or initialization editors; initialization recovery still
 consumes its result and saves the stage without presenting the creation page in
-the library. Explicit continue opens that saved stage. When first model activation
-succeeded but its initial state read failed, a read-only refresh may establish
-the active save; once established, refresh continues to reject a different active
-save. With no model configured, library refresh updates the save list without
-requiring story state. Unsaved journey names and rename drafts block manual
-refresh until completed or cancelled.
-For an uninitialized save while creation is hidden, refresh loads the
-initialization draft before installing the snapshot. A failed draft read leaves the previous
-state intact; a visible creation page retains its unsaved input.
+the library. Explicit continue opens that saved stage. With no model configured, library refresh can update the save list.
+Unsaved journey names and rename drafts block manual refresh. The refresh
+uses the current save selected by the server. A visible creation page retains
+its live form on a same-save refresh. A hidden creation page loads its saved draft.
 
 The reading column is capped at 790px, leaving roughly 720px for scene prose
 on a wide desktop. Confirmed turns use open prose with a fine separator;
@@ -2221,20 +2216,13 @@ previews. Character triangles and selected stars are retained and use the fixed
 Songti stack regardless of reader font. Public lookup dialogs bind dismissal
 handlers synchronously when opened, so an immediate Escape restores focus.
 
-The header's refresh-state button shares the Undo/Redo group's size and character
-icon style. It and F5/Ctrl+R share a read-only refresh path. During reading, page
-surfaces temporarily become inert without changing controls' disabled appearance;
-their previous inert state and focus are restored afterward, avoiding page-wide
-dimming flashes.
-It reloads the active save's story, pending variants, history controls and public
-or creator records without invoking models, resuming operations or writing saves.
-Requests complete before the displayed snapshot is replaced; failed reads retain
-the existing content and show a retryable error. Refresh preserves unsent action
-text, the selected pending variant, loaded history, reading position and expanded
-sections where their targets still exist. Busy operations, unsaved edits and
-uncertain confirmation outcomes block refresh; unresolved recoverable operations
-must be handled through their existing recovery flow. Successful refresh clears
-obsolete transient errors and current-session notices, not diagnostic history.
+The refresh-state button and F5/Ctrl+R check for recoverable operations and
+otherwise use the standard player state load. A separate confirmation allows
+the player to resume unfinished work. Same-save refresh preserves unsent
+actions, the selected draft when it still exists, and the scroll offset within
+the loaded story. Earlier history uses the regular paging controls.
+Busy operations, unsaved edits, and uncertain confirmation outcomes guard
+refresh. A completed refresh clears transient errors and current-session notices.
 
 Auxiliary surfaces follow the reading area's straight-edged, filled-region
 language. Codex overviews, archive entries, saves, services and Core Memory use
@@ -2357,7 +2345,9 @@ After a failure, controls follow the current stage, keeping committed setup
 read-only. A draft-save failure before setup or opening submission preserves the current
 form and unlocks retry without querying operation recovery, since no operation
 has been submitted. Interrupted or unverified operations
-stay locked for reload/restart recovery, and unconsumed successful results remain unacknowledged for replay.
+stay recoverable across a page reload. The player polls operation status and
+saves recovered campaign setup results into the initialization draft before
+acknowledging the operation.
 
 Operation changes pass through `app.js::setOperationMode`, which updates the
 DOM-free state setter and refreshes controls. Pending-card controls and confirmation
@@ -2460,21 +2450,12 @@ The local owner can use two dedicated endpoints, exposed by the creator interfac
   existing items keep their original source so campaign-setup provenance is
   never rewritten.
 
-Routine automatic record refresh does not redraw while form controls differ
-from their original values, preventing polling from discarding unsaved edits.
-Lifecycle refreshes follow the same draft protection, including responses that
-arrive during a save. A successful save updates its card before refreshing;
-explicitly discarding edits or changing the active save clears the old dirty
-state so the next projection can replace it. Periodic
-records polling is paused while player work is active (`generating` or
-`confirming`): the timer never fires a `/records` request in those modes, and
-a request already in flight that fails across a mode switch stays silent
-instead of reporting a model-connection error over the confirmation prompt.
-After the operation reaches a stable state the UI refreshes records once and
-then resumes the existing polling behavior. The mode
-switch prompts before discarding dirty record edits; callers must save or
-explicitly discard edits before actions that intentionally replace the records
-projection.
+The records drawer reads on open and refreshes after player saves and
+confirmations. While the drawer is open and maintenance is still running, it
+checks every ten seconds when no editor or player operation is active. The
+editor compares the controls in open record forms to their original values,
+including disabled controls during a save. In-flight responses preserve open
+editors. Closing or changing views prompts before discarding dirty edits.
 
 `core_memory_editor.js` owns the Core Memory draft, DOM, loading, saving and
 unsaved-change guard. `app.js` binds and opens it, supplies action admission,
@@ -2533,7 +2514,10 @@ rewrites, opening rewrites, and confirmation retries inherit the selected
 variant’s rules, including after a restart. Legacy journals use their recorded
 fields and product defaults for missing rules. Dice display and records
 visibility still follow the current UI settings. Saving a known setting
-preserves unrelated keys in `settings.json`.
+preserves unrelated keys in `settings.json`. The settings drawer disables
+difficulty and canon validation while an opening or ordinary scene awaits
+confirmation. Dice display, experience mode and reading preferences remain
+editable during pending review.
 
 Generation, confirmation, initialization and summary maintenance share one
 OperationManager. Save tasks reserve the runtime separately. Before a new
@@ -2541,8 +2525,11 @@ confirmation, only prior summary maintenance is drained. The default SSE buffer
 retains the most recent 100 events per operation. A player operation remains
 recoverable until consumed, replaced by a newer result in the same flow, or
 evicted from bounded history. Committing a draft retires recovery entries for
-its group. A
-timed-out operation ends with code `timeout` and a player message naming the
+its group. The player consumes live SSE for new requests and polls operation
+detail on reconnect. It loads durable state at completion and resolves
+confirmation uncertainty through the saved confirmation outcome. The player
+shell is loaded from the server. Uncaught window errors can be reported to
+the local diagnostic endpoint. A timed-out operation ends with code `timeout` and a player message naming the
 operation ("生成剧情…"/"确认回合…") plus the 120-second boundary; it never
 offers the model-settings action and never confuses archive reads, model
 calls, or local connection errors. Completion progress labels describe the

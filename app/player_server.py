@@ -891,7 +891,23 @@ class PlayerHandler(BaseHTTPRequestHandler):
             or operation.get("operation_type") not in PLAYER_OPERATION_TYPES
         ):
             raise ClientValidationError("Operation not found")
-        return {"operation": self._player_operation(operation)}
+        public = self._player_operation(operation)
+        if operation.get("status") == "succeeded":
+            operation_type = operation["operation_type"]
+            result = operation.get("result") or {}
+            metadata = operation.get("metadata") or {}
+            if operation_type == "initialization_campaign_setup":
+                public["result"] = self._player_event({
+                    "step": "campaign_setup_done", "data": result,
+                })["data"]
+            elif operation_policy(operation_type).recovery_kind == "generation":
+                decision = metadata.get("rewrite_decision") or {}
+                public["result"] = {
+                    "turn_id": metadata.get("generated_turn_id"),
+                    "strategy": decision.get("strategy"),
+                    "reason_code": decision.get("reason_code"),
+                }
+        return {"operation": public}
 
     def _handle_operation_start_stream(self, starter, *, player: bool = False) -> None:
         try:

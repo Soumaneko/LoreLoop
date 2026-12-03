@@ -629,20 +629,14 @@ export function validatePresetDraft(payload, rawDraft = null) {
   if (!setup.civilization_baseline) fail("basic", "campaign_setup.civilization_baseline", "请填写时代与技术水平");
   if (!setup.peoples_and_beings?.length) {
     fail("basic", "campaign_setup.peoples_and_beings", "请至少填写 1 项主要种族");
-  } else if (setup.peoples_and_beings.length > 6 || setup.peoples_and_beings.some((v) => v.length > 10)) {
-    fail("basic", "campaign_setup.peoples_and_beings", "最多 6 项，每项不超过 10 字");
   }
   if (!setup.dominant_powers?.length) {
     fail("basic", "campaign_setup.dominant_powers", "请至少填写 1 项主导势力");
-  } else if (setup.dominant_powers.length > 3 || setup.dominant_powers.some((v) => v.length > 10)) {
-    fail("basic", "campaign_setup.dominant_powers", "填写 1 至 3 项，每项不超过 10 字");
   }
   if (!power.source) fail("basic", "campaign_setup.power_source", "请填写力量来源");
   if (!power.limitation) fail("basic", "campaign_setup.power_limitation", "请填写力量限制");
   if (!setup.major_world_conflicts?.length) {
     fail("basic", "campaign_setup.major_world_conflicts", "请至少填写 1 项世界主要冲突");
-  } else if (setup.major_world_conflicts.length > 2 || setup.major_world_conflicts.some((v) => v.length > 50)) {
-    fail("basic", "campaign_setup.major_world_conflicts", "填写 1 至 2 项，每项不超过 50 字");
   }
 
   if (!opening.location?.name) fail("opening", "opening.location.name", "请填写起始地点");
@@ -651,28 +645,15 @@ export function validatePresetDraft(payload, rawDraft = null) {
     fail("opening", "opening.scene_text", "请填写开场正文");
   }
 
-  const seenSettingNames = new Set();
   (payload.settings || []).forEach((s, i) => {
     if (!s.name) fail("settings", `settings.${i}.name`, "请填写设定名称", i);
-    else if (s.name.length > 10) fail("settings", `settings.${i}.name`, "设定名称不超过 10 字", i);
-    else {
-      const k = compactKey(s.name);
-      if (seenSettingNames.has(k)) fail("settings", `settings.${i}.name`, "设定名称与其他条目重复", i);
-      seenSettingNames.add(k);
-    }
     if (!s.summary) fail("settings", `settings.${i}.summary`, "请填写设定概要", i);
     const totalFacts = (s.public_facts?.length || 0) + (s.hidden_facts?.length || 0);
     if (!totalFacts) fail("settings", `settings.${i}.facts`, "请至少填写一条公开事实或隐情", i);
   });
 
-  const seenNpcNames = new Set(cfg.protagonist_name ? [compactKey(cfg.protagonist_name)] : []);
   (payload.npcs || []).forEach((n, i) => {
     if (!n.name) fail("npcs", `npcs.${i}.name`, "请填写人物姓名", i);
-    else {
-      const k = compactKey(n.name);
-      if (seenNpcNames.has(k)) fail("npcs", `npcs.${i}.name`, "姓名与主角或其他人物重复", i);
-      seenNpcNames.add(k);
-    }
     if (!n.role) fail("npcs", `npcs.${i}.role`, "请填写身份", i);
     if (!n.appearance) fail("npcs", `npcs.${i}.appearance`, "请填写外貌特征", i);
     if (!n.personality_trait) fail("npcs", `npcs.${i}.personality_trait`, "请填写性格特质", i);
@@ -684,9 +665,6 @@ export function validatePresetDraft(payload, rawDraft = null) {
 
   (payload.events || []).forEach((e, i) => {
     if (!e.title) fail("events", `events.${i}.title`, "请填写事件标题", i);
-    if (!Number.isInteger(e.duration_phases) || e.duration_phases < 1 || e.duration_phases > 140) {
-      fail("events", `events.${i}.duration_phases`, "持续时段须为 1 至 140 的整数", i);
-    }
     if (!e.subject) fail("events", `events.${i}.subject`, "请填写事件主体", i);
     if (!e.conception) fail("events", `events.${i}.conception`, "请填写幕后脉络", i);
     if (!e.intent) fail("events", `events.${i}.intent`, "请填写推进目标", i);

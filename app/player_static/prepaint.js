@@ -3,20 +3,8 @@
     history.scrollRestoration = "manual";
   }
   const cacheKey = "loreloop:reader-preferences";
-  const legacyCacheKey = "tvg:reader-preferences";
   try {
-    let serialized = localStorage.getItem(cacheKey);
-    if (serialized === null) {
-      const legacy = localStorage.getItem(legacyCacheKey);
-      if (legacy !== null) {
-        localStorage.setItem(cacheKey, legacy);
-        localStorage.removeItem(legacyCacheKey);
-        serialized = legacy;
-      }
-    } else {
-      localStorage.removeItem(legacyCacheKey);
-    }
-    const preferences = JSON.parse(serialized || "null");
+    const preferences = JSON.parse(localStorage.getItem(cacheKey) || "null");
     if (!preferences) return;
     const themes = new Set(["dark", "sepia", "light"]);
     const fonts = new Set(["serif", "kaiti", "ming", "sans"]);

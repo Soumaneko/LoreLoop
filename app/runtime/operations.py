@@ -232,8 +232,15 @@ class OperationManager:
             event = record.event_buffer.append(step, data)
             if event.step != "runtime_notice":
                 record.current_step = event.step
-            if step in {"scene_written", "initialization_pending"} and data and data.get("group_id"):
-                record.metadata.setdefault("group_id", data["group_id"])
+            if step in {"scene_written", "initialization_pending"} and data:
+                if data.get("group_id"):
+                    record.metadata.setdefault("group_id", data["group_id"])
+                if data.get("turn_id"):
+                    record.metadata["generated_turn_id"] = data["turn_id"]
+            if step == "feedback_rewrite_strategy_selected" and data:
+                record.metadata["rewrite_decision"] = {
+                    key: data.get(key) for key in ("strategy", "reason_code")
+                }
             trace_id = (data or {}).get("trace_id")
             if trace_id and not record.metadata.get("trace_id"):
                 record.metadata["trace_id"] = str(trace_id)

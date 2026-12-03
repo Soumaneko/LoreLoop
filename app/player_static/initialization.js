@@ -1,8 +1,6 @@
-import { request, stream, subscribe } from "./api.js";
+import { request, stream, waitForOperation, requireOperationSuccess } from "./api.js";
 import { state } from "./state.js";
 import { enhanceCustomSelect, syncCustomSelects } from "./custom_select.js";
-import { reportClientError } from "./client_diagnostics.js";
-import { validateCampaignSetupForSubmit } from "./campaign_setup.js";
 import {
   abilityRowHasContent,
   campaignSetupValuesToRestore,
@@ -49,8 +47,8 @@ export function createInitialization({
       try {
         await persistInitializationDraft();
       } catch (error) {
-        reportClientError(error, "initialization_draft_save_failed");
         showToast("世界惯例已生成，但草稿暂未保存");
+        throw error;
       }
     }
   }
@@ -90,16 +88,15 @@ export function createInitialization({
   }
 
   async function handleOperationFailure(error, operationId = null) {
-    // A disconnected stream may still have a successful result to replay.
-    try {
-      const result = await request("/api/player/operations/recoverable");
-      if (result.operations.some((operation) => operation.recovery_kind === "initialization"
-          && !["failed", "cancelled"].includes(operation.status))) {
+    if (error.operationId && !error.operationTerminal) {
+      try {
+        const operation = await waitForOperation({ operation_id: error.operationId });
+        currentOperation = null;
+        await resumeInitializationOperation(operation);
+        return;
+      } catch (_lookupError) {
         currentOperation = "recovery";
       }
-    } catch (lookupError) {
-      currentOperation = "recovery";
-      reportClientError(lookupError, "initialization_recovery_lookup_failed");
     }
     if (currentOperation !== "recovery") await acknowledgeFailedOperation(error, operationId);
     els.initError.textContent = error.message;
@@ -111,7 +108,6 @@ export function createInitialization({
       await loadAll({ scroll: null, resumeOperation: false });
     } catch (reloadError) {
       currentOperation = "recovery";
-      reportClientError(reloadError, "initialization_reload_failed");
     }
   }
 
@@ -121,16 +117,18 @@ export function createInitialization({
     startOperation(campaignSetup ? "campaign_setup" : "opening");
     if (navigation.isCreation()) refreshControls();
     try {
-      await subscribe(
-        `/api/player/operations/${encodeURIComponent(operation.operation_id)}/events?after=0`,
-        handleInitializationEvent,
-      );
+      const result = requireOperationSuccess(operation);
+      if (campaignSetup) {
+        if (!result?.campaign_setup) throw new Error("世界惯例结果暂不可用，请重试恢复。");
+        await handleInitializationEvent({ step: "campaign_setup_done", data: result });
+      }
       await acknowledgeHandledOperation(operation.operation_id);
-      if (campaignSetup) return false;
-      return true;
+      return !campaignSetup;
     } catch (error) {
-      if (!campaignSetup) await reloadAfterFailure();
-      await handleOperationFailure(error, operation.operation_id);
+      if (error.operationTerminal) await acknowledgeFailedOperation(error, operation.operation_id);
+      els.initError.textContent = error.message;
+      els.initError.hidden = false;
+      if (!error.operationTerminal) throw error;
       return false;
     } finally {
       finishOperation();
@@ -223,17 +221,14 @@ export function createInitialization({
     const peoplesAndBeings = readCampaignSetupLines(
       els.setupPeoplesAndBeings,
       "主要种族",
-      { minItems: 1, maxItems: 6, maxChars: 10 },
     );
     const majorWorldConflicts = readCampaignSetupLines(
       els.setupMajorWorldConflicts,
       "世界主要冲突",
-      { minItems: 1, maxItems: 2, maxChars: 50 },
     );
     const dominantPowers = readCampaignSetupLines(
       els.setupDominantPowers,
       "主导势力",
-      { minItems: 1, maxItems: 3, maxChars: 10 },
     );
     const civilizationBaseline = els.setupCivilizationBaseline.value.trim();
     if (!currencyUnit) throw new Error("默认货币单位不能为空");
@@ -256,20 +251,9 @@ export function createInitialization({
     };
   }
 
-  function readCampaignSetupLines(control, label, {
-    minItems,
-    maxItems,
-    maxChars,
-  }) {
-    const items = control.value
-      .split(/\r?\n/)
-      .map((item) => item.trim())
-      .filter(Boolean);
-    if (items.length < minItems || items.length > maxItems) {
-      throw new Error(`${label}需要填写 ${minItems} 至 ${maxItems} 项`);
-    }
-    const tooLong = items.find((item) => [...item].length > maxChars);
-    if (tooLong) throw new Error(`${label}每项不能超过 ${maxChars} 个字`);
+  function readCampaignSetupLines(control, label) {
+    const items = control.value.split(/\r?\n/).map(item => item.trim()).filter(Boolean);
+    if (!items.length) throw new Error(`请填写${label}`);
     return items;
   }
 
@@ -348,7 +332,6 @@ export function createInitialization({
       await persistInitializationDraft();
       return true;
     } catch (error) {
-      reportClientError(error, "initialization_draft_save_failed");
       els.initError.textContent = `填写内容暂未保存，请重试保存后再离开。${error.message || ""}`;
       els.initError.hidden = false;
       if (navigation.isCreation()) els.initError.scrollIntoView({ block: "nearest" });
@@ -490,7 +473,6 @@ export function createInitialization({
         const campaignSetup = campaignSetupCommitted
           ? state.playerState.initialization.campaign_setup
           : readCampaignSetup();
-        validateCampaignSetupForSubmit(campaignSetup);
         payload = { config: initConfigSnapshot, campaign_setup: campaignSetup };
       } catch (error) {
         els.initError.textContent = error.message;
@@ -509,8 +491,8 @@ export function createInitialization({
         ...payload,
         request_id: newRequestId(),
       }, handleInitializationEvent);
-      await acknowledgeHandledOperation(operationId);
       await loadAll({ scroll: "instant", resumeOperation: false });
+      await acknowledgeHandledOperation(operationId);
       completed = true;
     }
     catch (error) {

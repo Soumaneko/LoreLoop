@@ -13,7 +13,7 @@ const CORE_MEMORY_STRENGTH_OPTIONS = [
 ];
 const CORE_MEMORY_SOURCE_LABELS = { player: "玩家", campaign_setup: "世界构建" };
 
-export function createCoreMemoryEditor({ node, canWrite, onBusyChange, showToast, workspace, resizeTextarea, reportError }) {
+export function createCoreMemoryEditor({ node, canWrite, onBusyChange, showToast, workspace, resizeTextarea }) {
   const els = Object.fromEntries([
     "coreMemoryDialog", "addCoreMemoryBtn", "saveCoreMemoryBtn",
     "coreMemoryList", "coreMemoryError", "coreMemoryStatus",
@@ -116,7 +116,6 @@ export function createCoreMemoryEditor({ node, canWrite, onBusyChange, showToast
         els.coreMemoryError.hidden = false;
       }
     } catch (error) {
-      reportError(error);
       els.coreMemoryError.textContent = error?.message || "世界基础读取失败，请返回后重试。";
       els.coreMemoryError.hidden = false;
     } finally {

@@ -2,7 +2,7 @@
 //
 // A draft preserves whatever the player has typed so far, including empty
 // fields, temporarily over-limit text and unfinished lists. It never runs the
-// submit contract in app.js/campaign_setup.js; completeness is checked only at
+// server submit contract; completeness is checked only at
 // initialization_opening. Raw control values live in the draft `form.fields`
 // (controls carry a `name`); the structured snapshot supplies generated values
 // for controls the player has yet to edit.

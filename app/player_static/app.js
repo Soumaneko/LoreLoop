@@ -3,13 +3,12 @@ import { createPresetHub } from "./preset_hub.js";
 import { createPresetEditor } from "./preset_editor.js";
 import { createManagementWorkspace } from "./management_workspace.js";
 import { createAppNavigation } from "./app_navigation.js";
-import { readRefreshSnapshot } from "./state_refresh.js";
 import { createRuntimeNotices } from "./runtime_notices.js";
 import { createCoreMemoryEditor } from "./core_memory_editor.js";
 import { createModelSettings } from "./model_settings.js";
 import { createInitialization } from "./initialization.js";
 import { createConfirmationActions } from "./confirmation.js";
-import { acknowledgeOperation, cancelOperation, loadEvents, loadRecords, request, saveExperienceMode, stream, subscribe, updateRecord } from "./api.js";
+import { acknowledgeOperation, cancelOperation, loadEvents, loadRecords, request, saveExperienceMode, stream, waitForOperation, requireOperationSuccess, updateRecord } from "./api.js";
 import { playerErrorFeedback } from "./error_feedback.js";
 import {
   enhanceCustomSelect,
@@ -21,7 +20,6 @@ import { bindPopoverFallbackDismiss } from "./popover_fallback.js";
 import { bindSettingInfoButtons, bindSettingInfoDismiss } from "./setting_info.js";
 import {
   installClientDiagnostics,
-  reportClientError,
 } from "./client_diagnostics.js";
 import { createTokenUsageController, renderCardTokenFooter } from "./token_usage.js";
 import {
@@ -38,7 +36,6 @@ import {
   shouldAutoConfirmTurn,
   state,
 } from "./state.js";
-import { migrateStorageKey } from "./storage_migration.js";
 import { PROGRESS_LABELS as progressLabels } from "./progress_labels.js";
 import {
   isConfirmationTailStep,
@@ -110,28 +107,6 @@ const highlightProfiles = new WeakMap();
 let highlightPointerState = null;
 const HISTORY_PAGE_SIZE = 5;
 const HISTORY_NAVIGATION_LOAD_SIZE = 20;
-const PLAYER_SHELL_CACHE_KEY = "loreloop:player-shell";
-const CONFIRMATION_IN_FLIGHT_KEY = "loreloop:confirmation-in-flight";
-const GENERATION_IN_FLIGHT_KEY = "loreloop:generation-in-flight";
-const LEGACY_PLAYER_SHELL_CACHE_KEY = "tvg:player-shell";
-const LEGACY_CONFIRMATION_IN_FLIGHT_KEY = "tvg:confirmation-in-flight";
-const LEGACY_GENERATION_IN_FLIGHT_KEY = "tvg:generation-in-flight";
-
-migrateStorageKey(
-  sessionStorage,
-  LEGACY_PLAYER_SHELL_CACHE_KEY,
-  PLAYER_SHELL_CACHE_KEY,
-);
-migrateStorageKey(
-  sessionStorage,
-  LEGACY_CONFIRMATION_IN_FLIGHT_KEY,
-  CONFIRMATION_IN_FLIGHT_KEY,
-);
-migrateStorageKey(
-  sessionStorage,
-  LEGACY_GENERATION_IN_FLIGHT_KEY,
-  GENERATION_IN_FLIGHT_KEY,
-);
 
 const tokenUsage = createTokenUsageController({
   node,
@@ -177,7 +152,6 @@ function showError(
   fallback = "操作未完成，请查看原因并核实当前状态后再继续。",
   options = {},
 ) {
-  reportClientError(error, "displayed_error");
   state.lastError = error;
   const feedback = playerErrorFeedback(error, fallback, options);
   if (!options.preserveMode) setOperationMode("error");
@@ -272,6 +246,7 @@ function isCurrentPendingTarget(target) {
   return target.saveId === state.activeSave && target.turnId === selectedVariant()?.turn_id;
 }
 
+const PENDING_RULES_LOCK_REASON = "请先确认或放弃当前草稿后再修改";
 let difficultySaveBusy = false;
 function renderDifficulty() {
   for (const button of $("difficultyOptions").querySelectorAll("button")) {
@@ -280,7 +255,9 @@ function renderDifficulty() {
     button.setAttribute("aria-pressed", String(selected));
     button.disabled = els.difficultySelect.disabled;
   }
-  $("difficultyDescription").textContent = els.difficultySelect.selectedOptions[0]?.textContent.split(" · ")[1] || "";
+  $("difficultyDescription").textContent = activePending()
+    ? PENDING_RULES_LOCK_REASON
+    : els.difficultySelect.selectedOptions[0]?.textContent.split(" · ")[1] || "";
 }
 
 function renderControls({ updateNavigation = true } = {}) {
@@ -318,10 +295,12 @@ function renderControls({ updateNavigation = true } = {}) {
   els.refreshStateBtn.disabled = Boolean(refreshReason);
   els.refreshStateBtn.title = refreshReason || "重新读取当前存档，保留未发送的行动";
   els.refreshStateBtn.setAttribute("aria-busy", String(stateRefreshBusy));
-  els.difficultySelect.disabled = busy || difficultySaveBusy;
+  const ruleLockReason = pending ? PENDING_RULES_LOCK_REASON : "";
+  els.difficultySelect.disabled = busy || difficultySaveBusy || Boolean(ruleLockReason);
   renderDifficulty();
   els.diceDisplaySelect.disabled = busy;
-  els.canonValidationBtn.disabled = busy;
+  els.canonValidationBtn.disabled = busy || Boolean(ruleLockReason);
+  $("canonValidationBtnDescription").textContent = ruleLockReason || "检查新正文是否与已发生事实冲突";
   syncCustomSelects([
     els.diceDisplaySelect,
     els.fontSizeSelect,
@@ -1858,24 +1837,6 @@ function renderSuggestions() {
 function renderAll() {
   applyUiMode();
   renderHeader(); renderHistory(); renderPending(); renderDrawer(); renderSaves(); renderSuggestions(); renderControls();
-  cachePlayerShell();
-}
-
-function cachePlayerShell() {
-  if (!state.playerState) return;
-  try {
-    localStorage.removeItem(PLAYER_SHELL_CACHE_KEY);
-    const serialized = JSON.stringify({
-      version: 1,
-      cachedAt: Date.now(),
-      activeSave: state.activeSave,
-      saves: state.saves,
-      playerState: state.playerState,
-    });
-    sessionStorage.setItem(PLAYER_SHELL_CACHE_KEY, serialized);
-  } catch (_error) {
-    // The cache is only a refresh-time display fallback.
-  }
 }
 
 function activeOperation(operation) {
@@ -1889,42 +1850,6 @@ function nextGeneratedTurnIndex() {
     -1,
   );
   return maxTurn >= 0 ? maxTurn + 1 : null;
-}
-
-function generationRunSnapshot(run = activeGenerationRun) {
-  if (!run) return null;
-  return {
-    operationId: run.operationId || null,
-    operationType: run.operationType || "generation",
-    userInput: run.userInput || "",
-    turnIndex: run.turnIndex ?? nextGeneratedTurnIndex(),
-    cancellationRequested: Boolean(run.cancellationRequested),
-  };
-}
-
-function persistGenerationRun() {
-  const snapshot = generationRunSnapshot();
-  if (!snapshot) return;
-  try {
-    sessionStorage.setItem(GENERATION_IN_FLIGHT_KEY, JSON.stringify(snapshot));
-  } catch (_error) {
-    // The marker is only a refresh-time display fallback.
-  }
-}
-
-function clearGenerationRunMarker() {
-  sessionStorage.removeItem(GENERATION_IN_FLIGHT_KEY);
-}
-
-function readGenerationRunMarker() {
-  try {
-    const marker = JSON.parse(sessionStorage.getItem(GENERATION_IN_FLIGHT_KEY) || "null");
-    if (!marker || typeof marker !== "object") return null;
-    return marker;
-  } catch (_error) {
-    clearGenerationRunMarker();
-    return null;
-  }
 }
 
 function generationRunFromOperation(operation) {
@@ -1959,56 +1884,19 @@ function restoreGenerationRunPlaceholder(run) {
   return true;
 }
 
-function restorePlayerShell() {
-  try {
-    localStorage.removeItem(PLAYER_SHELL_CACHE_KEY);
-    const raw = sessionStorage.getItem(PLAYER_SHELL_CACHE_KEY);
-    const cached = JSON.parse(raw || "null");
-    if (cached?.version !== 1 || !cached.playerState) return false;
-    state.activeSave = cached.activeSave || null;
-    state.saves = cached.saves || [];
-    state.playerState = cached.playerState;
-    state.experienceMode = cached.playerState.experience_mode || "player";
-    state.suggestions = cached.playerState.action_preview?.previews || [];
-    state.selectedPendingIndex = Math.max(0, (activePending()?.variants?.length || 1) - 1);
-    const confirmationInFlight = sessionStorage.getItem(CONFIRMATION_IN_FLIGHT_KEY) === "1";
-    const generationInFlight = readGenerationRunMarker();
-    if (generationInFlight) {
-      restoreGenerationRunPlaceholder(generationInFlight);
-      renderAll();
-    } else {
-      setOperationMode(
-        confirmationInFlight
-          ? "confirming"
-          : cached.playerState.needs_init
-            ? "needs_init"
-            : activePending()
-              ? "pending"
-              : "idle",
-      );
-      renderAll();
-    }
-    renderRecordsRail();
-    scrollToBottom("instant");
-    return true;
-  } catch (_error) {
-    sessionStorage.removeItem(PLAYER_SHELL_CACHE_KEY);
-    return false;
-  }
-}
-
 function enterModelSetup(config) {
   state.modelConfig = config;
   setOperationMode("needs_model");
 }
 
-async function loadAll({ scroll = false, resumeOperation = true, knownModelConfig = null, knownSaves = null, completePlayerWrite = false } = {}) {
+async function loadAll({ scroll = false, resumeOperation = true, knownModelConfig = null, knownSaves = null, completePlayerWrite = false, preserveView = false } = {}) {
   state.historyPagingEnabled = false;
   const modelConfig = knownModelConfig || await request("/api/player/model-config");
   state.modelConfig = modelConfig;
   const saves = knownSaves || await request("/api/player/saves");
   state.saves = saves.saves || [];
   const previousSaveId = state.activeSave;
+  const previousSelection = preserveView ? selectedVariant()?.turn_id : null;
   state.activeSave = saves.active;
   if (previousSaveId !== state.activeSave) {
     appNavigation.invalidateReading();
@@ -2018,8 +1906,10 @@ async function loadAll({ scroll = false, resumeOperation = true, knownModelConfi
     autoSizeInput();
     clearRuntimeNotices();
     recordsDirty = false;
+    state.records = null;
     state.events = null;
     state.eventsError = null;
+    renderRecords({});
   }
   const activeSave = state.saves.find(save => save.save_id === state.activeSave);
   if (!modelConfig.configured && !activeSave?.initialized) {
@@ -2052,37 +1942,40 @@ async function loadAll({ scroll = false, resumeOperation = true, knownModelConfi
   const activeGenerationOperation = recoverableOperations.find(
     (operation) => operation.recovery_kind === "generation" && activeOperation(operation),
   );
-  const preserveCachedState = recoverableOperations.some(
-    (operation) => ["confirmation", "initialization"].includes(
-      operation.recovery_kind,
-    ),
-  ) || Boolean(activeGenerationOperation && state.playerState);
   if (activeGenerationOperation) {
     restoreGenerationRunPlaceholder(generationRunFromOperation(activeGenerationOperation));
-  } else {
-    if (activeGenerationRun) {
-      finishGenerationRun();
-      stopStreaming();
+  }
+  const recovered = [];
+  for (const operation of recoverableOperations) {
+    if (activeOperation(operation)) {
+      if (operation.recovery_kind === "confirmation") setOperationMode("confirming");
+      else setOperationMode("generating");
     }
-    clearGenerationRunMarker();
+    try {
+      recovered.push(await waitForOperation(operation, {
+        onStatus: status => { if (activeOperation(status)) setProgress(status.current_step); },
+      }));
+    } catch (error) {
+      stopStreaming();
+      finishGenerationRun();
+      setOperationMode("error");
+      throw error;
+    }
   }
-  const playerState = preserveCachedState && previousSaveId === state.activeSave && state.playerState
-    ? state.playerState
-    : await request("/api/player/state");
-  if (modelConfig.configured && firstOperation?.recovery_kind !== "confirmation") {
-    sessionStorage.removeItem(CONFIRMATION_IN_FLIGHT_KEY);
-  }
-  if (playerState.needs_init) await initialization.loadDraft(playerState);
+  const playerState = await request("/api/player/state");
+  const keepCreationForm = preserveView && previousSaveId === state.activeSave && appNavigation.isCreation();
+  if (playerState.needs_init && !keepCreationForm) await initialization.loadDraft(playerState);
   state.playerState = playerState;
   state.experienceMode = playerState.experience_mode || "player";
   state.suggestions = playerState.action_preview?.previews || [];
   const editingIndex = pendingEditor?.saveId === state.activeSave
     ? activePending()?.variants?.findIndex((variant) => variant.turn_id === pendingEditor.turnId) : -1;
+  const preservedIndex = previousSaveId === state.activeSave && previousSelection
+    ? activePending()?.variants?.findIndex(variant => variant.turn_id === previousSelection) : -1;
   state.selectedPendingIndex = editingIndex >= 0 ? editingIndex
-    : Math.max(0, (activePending()?.variants?.length || 1) - 1);
+    : preservedIndex >= 0 ? preservedIndex : Math.max(0, (activePending()?.variants?.length || 1) - 1);
   if (activeGenerationRun && (previousSaveId !== state.activeSave || activeGenerationRun.turnIndex === null)) {
     activeGenerationRun.turnIndex = selectedVariant()?.turn_index ?? nextGeneratedTurnIndex();
-    persistGenerationRun();
   }
   // The write result is installed; target-save recovery may now start its own operation.
   if (completePlayerWrite) playerWriteBusy = false;
@@ -2101,39 +1994,21 @@ async function loadAll({ scroll = false, resumeOperation = true, knownModelConfi
           : "idle",
   );
   renderAll();
-  cachePlayerShell();
   if (state.activeSave) refreshRecords();
-  if (recoverableOperations.length) {
-    let reloadAfterRecovery = false;
-    let autoConfirmAfterRecovery = false;
-    for (const operation of recoverableOperations) {
+  if (recovered.length) {
+    let autoConfirmTurnId = null;
+    for (const operation of recovered) {
       if (operation.recovery_kind === "initialization") {
-        reloadAfterRecovery = (
-          await initialization.resumeOperation(operation)
-        ) || reloadAfterRecovery;
+        await initialization.resumeOperation(operation);
       } else if (operation.recovery_kind === "confirmation") {
         await resumeConfirmationOperation(operation);
       } else if (operation.recovery_kind === "generation") {
-        const resumed = await resumeGenerationOperation(operation);
-        reloadAfterRecovery = resumed || reloadAfterRecovery;
-        if (resumed && operation.operation_type === "generation") {
-          autoConfirmAfterRecovery = true;
-        }
-        if (!reloadAfterRecovery) {
-          const pendingAfterResume = activePending();
-          if (pendingAfterResume) {
-            const latest = pendingAfterResume.variants[pendingAfterResume.variants.length - 1];
-            if (latest) tokenUsage.saveVariantGenerationUsage(latest.turn_id);
-          }
-        }
+        const turnId = await resumeGenerationOperation(operation);
+        if (turnId && operation.operation_type === "generation") autoConfirmTurnId = turnId;
       }
     }
-    if (reloadAfterRecovery) {
-      await loadAll({ scroll: scroll || "smooth", resumeOperation: false });
-    }
-    if (autoConfirmAfterRecovery) {
-      await maybeAutoConfirm();
-    }
+    await loadAll({ scroll, resumeOperation: false });
+    if (autoConfirmTurnId && selectedVariant()?.turn_id === autoConfirmTurnId) await maybeAutoConfirm();
     return;
   }
   if (!state.playerState?.needs_init && appNavigation.isCreation() && !initialization.isBusy()) await appNavigation.showReading();
@@ -2164,7 +2039,6 @@ async function bootstrap() {
   let saves;
   try { saves = await journeyLibrary.refresh(); }
   catch (_error) { setOperationMode(state.modelConfig.configured ? "error" : "needs_model"); return; }
-  if (state.modelConfig.configured && saves.active) restorePlayerShell();
   await loadAll({ knownModelConfig: state.modelConfig, knownSaves: saves });
 }
 
@@ -2186,12 +2060,10 @@ function prepareGenerationRun(operationType, userInput, operationId = null, opti
     cancelled: false,
     inFlight: true,
   };
-  persistGenerationRun();
 }
 
 function finishGenerationRun() {
   activeGenerationRun = null;
-  clearGenerationRunMarker();
   els.stopGenerationBtn.hidden = true;
   els.stopGenerationBtn.disabled = true;
   els.stopGenerationBtn.textContent = "停止生成";
@@ -2204,14 +2076,11 @@ function updateGenerationRunFromEvent(event) {
     activeGenerationRun.operationId = event.data?.operation_id || activeGenerationRun.operationId;
     activeGenerationRun.operationType = event.data?.operation_type || activeGenerationRun.operationType;
     els.stopGenerationBtn.disabled = !activeGenerationRun.operationId;
-    persistGenerationRun();
   } else if (event.step === "cancellation_requested") {
     activeGenerationRun.cancellationRequested = true;
     els.streamingLabel.textContent = "正在停止生成";
-    persistGenerationRun();
   } else if (event.step === "operation_cancelled") {
     activeGenerationRun.cancelled = true;
-    persistGenerationRun();
   }
 }
 
@@ -2315,16 +2184,13 @@ async function acknowledgeHandledOperation(operationId) {
 }
 
 async function acknowledgeFailedOperation(error, operationId = null) {
-  await acknowledgeHandledOperation(operationId || error?.operationId);
+  if (error?.operationTerminal) await acknowledgeHandledOperation(operationId || error.operationId);
 }
 
 function handleGenerationEvent(event, { retryMode = null } = {}) {
   if (handleRuntimeNotice(event)) return;
   tokenUsage.handleEvent(event);
   updateGenerationRunFromEvent(event);
-  if (event.step === "operation_events_truncated") {
-    els.streamingLabel.textContent = "正在恢复最新生成进度";
-  }
   setProgress(event.step);
   if (event.step === "action_parsed") {
     const parsed = event.data?.action_parse_result;
@@ -2380,63 +2246,32 @@ function handleGenerationEvent(event, { retryMode = null } = {}) {
 }
 
 async function resumeGenerationOperation(operation) {
-  const retryMode = ["rephrase", "reroll", "feedback_rewrite", "opening_rewrite"].includes(operation.operation_type)
-    ? operation.operation_type
-    : null;
+  const retryMode = operation.operation_type !== "generation" ? operation.operation_type : null;
   const userInput = operation.metadata?.user_input || "";
-  prepareGenerationRun(operation.operation_type, userInput, operation.operation_id);
-  setOperationMode("generating");
-  showActivePlayerAction(userInput);
-  startStreaming(
-    retryMode === "rephrase"
-      ? "正在恢复重写正文"
-      : retryMode === "reroll"
-        ? "正在恢复重构回合"
-        : retryMode === "feedback_rewrite"
-          ? "正在恢复意见修改"
-        : retryMode === "opening_rewrite"
-          ? "正在恢复序章重写"
-        : "正在恢复生成进度",
-  );
-  let feedbackDecision = null;
-  try {
-    await subscribe(
-      `/api/player/operations/${encodeURIComponent(operation.operation_id)}/events?after=0`,
-      (event) => {
-        if (event.step === "feedback_rewrite_strategy_selected") feedbackDecision = event.data;
-        handleGenerationEvent(event, { retryMode });
-      },
-    );
-    if (activeGenerationRun) activeGenerationRun.inFlight = false;
+  stopStreaming();
+  finishGenerationRun();
+  if (operation.status === "cancelled") {
+    settleCancelledGeneration({ retryMode, userInput });
     await acknowledgeHandledOperation(operation.operation_id);
-    if (activeGenerationRun?.cancelled) {
-      settleCancelledGeneration({ retryMode, userInput });
-      return false;
-    }
-    stopStreaming();
-    if (retryMode === "feedback_rewrite" && feedbackDecision?.strategy === "no_rewrite") {
-      showToast(feedbackNoRewriteMessage(feedbackDecision.reason_code));
-    } else if (retryMode) {
+    return null;
+  }
+  try {
+    const result = requireOperationSuccess(operation);
+    await acknowledgeHandledOperation(operation.operation_id);
+    if (result?.strategy === "no_rewrite") {
+      showToast(feedbackNoRewriteMessage(result.reason_code));
+    } else if (retryMode && result?.turn_id) {
       showToast("已生成新版本");
     }
-    return true;
+    return result?.turn_id;
   } catch (error) {
-    stopStreaming();
-    if (retryMode) {
-      setOperationMode("pending");
-      renderAll();
-    } else {
-      showActivePlayerAction("");
-      if (userInput) {
-        els.playerInput.value = userInput;
-        autoSizeInput();
-      }
+    if (!retryMode && userInput) {
+      els.playerInput.value = userInput;
+      autoSizeInput();
     }
     showError(error, undefined, { pendingPreserved: Boolean(retryMode) });
-    await acknowledgeFailedOperation(error, operation.operation_id);
-    return false;
-  } finally {
-    finishGenerationRun();
+    await acknowledgeFailedOperation(error);
+    return null;
   }
 }
 
@@ -2468,6 +2303,18 @@ function handleConfirmationEvent(event) {
   }
 }
 
+async function recoverGenerationAfterDisconnect(error) {
+  if (!error.operationId || error.operationTerminal) return false;
+  try {
+    await loadAll({ scroll: "smooth" });
+  } catch (lookupError) {
+    stopStreaming();
+    setOperationMode("error");
+    showError(lookupError);
+  }
+  return true;
+}
+
 async function rewriteFromFeedbackText(userFeedback) {
   const pending = activePending(); const variant = selectedVariant();
   if (!allowPendingAction() || pending.kind === "opening" || !userFeedback) return;
@@ -2487,13 +2334,14 @@ async function rewriteFromFeedbackText(userFeedback) {
       handleGenerationEvent(event, { retryMode: "feedback_rewrite" });
     });
     if (activeGenerationRun) activeGenerationRun.inFlight = false;
-    await acknowledgeHandledOperation(operationId);
     if (activeGenerationRun?.cancelled) {
+      await acknowledgeHandledOperation(operationId);
       settleCancelledGeneration({ retryMode: "feedback_rewrite" });
       return;
     }
     stopStreaming();
-    await loadAll({ scroll: decision?.strategy === "no_rewrite" ? "instant" : "smooth" });
+    await loadAll({ scroll: decision?.strategy === "no_rewrite" ? "instant" : "smooth", resumeOperation: false });
+    await acknowledgeHandledOperation(operationId);
     els.feedbackRewriteInput.value = "";
     if (decision?.strategy !== "no_rewrite") {
       const pendingAfterRewrite = activePending();
@@ -2506,6 +2354,7 @@ async function rewriteFromFeedbackText(userFeedback) {
       showToast(feedbackNoRewriteMessage(decision.reason_code));
     }
   } catch (error) {
+    if (await recoverGenerationAfterDisconnect(error)) return;
     stopStreaming(); setOperationMode("pending"); renderAll(); showError(error, undefined, { pendingPreserved: true });
     await acknowledgeFailedOperation(error);
   } finally {
@@ -2541,13 +2390,14 @@ async function generateTurn() {
       request_id: newRequestId(),
     }, (event) => handleGenerationEvent(event));
     if (activeGenerationRun) activeGenerationRun.inFlight = false;
-    await acknowledgeHandledOperation(operationId);
     if (activeGenerationRun?.cancelled) {
+      await acknowledgeHandledOperation(operationId);
       settleCancelledGeneration({ userInput });
       return;
     }
     stopStreaming();
-    await loadAll({ scroll: "smooth" });
+    await loadAll({ scroll: "smooth", resumeOperation: false });
+    await acknowledgeHandledOperation(operationId);
     const pendingAfterGen = activePending();
     if (pendingAfterGen) {
       const latest = pendingAfterGen.variants[pendingAfterGen.variants.length - 1];
@@ -2555,6 +2405,7 @@ async function generateTurn() {
     }
     await maybeAutoConfirm();
   } catch (error) {
+    if (await recoverGenerationAfterDisconnect(error)) return;
     stopStreaming(); showActivePlayerAction("");
     els.playerInput.value = userInput; autoSizeInput();
     showError(error);
@@ -2578,13 +2429,14 @@ async function retryTurn(retryMode) {
       request_id: newRequestId(),
     }, (event) => handleGenerationEvent(event, { retryMode }));
     if (activeGenerationRun) activeGenerationRun.inFlight = false;
-    await acknowledgeHandledOperation(operationId);
     if (activeGenerationRun?.cancelled) {
+      await acknowledgeHandledOperation(operationId);
       settleCancelledGeneration({ retryMode });
       return;
     }
     stopStreaming();
-    await loadAll({ scroll: "smooth" });
+    await loadAll({ scroll: "smooth", resumeOperation: false });
+    await acknowledgeHandledOperation(operationId);
     const pendingAfterRetry = activePending();
     if (pendingAfterRetry) {
       const latest = pendingAfterRetry.variants[pendingAfterRetry.variants.length - 1];
@@ -2592,6 +2444,7 @@ async function retryTurn(retryMode) {
     }
     showToast("已生成新版本");
   } catch (error) {
+    if (await recoverGenerationAfterDisconnect(error)) return;
     stopStreaming(); setOperationMode("pending"); renderAll(); showError(error, undefined, { pendingPreserved: true });
     await acknowledgeFailedOperation(error);
   } finally {
@@ -2621,13 +2474,14 @@ async function retryOpening() {
       request_id: newRequestId(),
     }, (event) => handleGenerationEvent(event, { retryMode: "opening_rewrite" }));
     if (activeGenerationRun) activeGenerationRun.inFlight = false;
-    await acknowledgeHandledOperation(operationId);
     if (activeGenerationRun?.cancelled) {
+      await acknowledgeHandledOperation(operationId);
       settleCancelledGeneration({ retryMode: "opening_rewrite" });
       return;
     }
     stopStreaming();
-    await loadAll({ scroll: "smooth" });
+    await loadAll({ scroll: "smooth", resumeOperation: false });
+    await acknowledgeHandledOperation(operationId);
     const pendingAfterRetry = activePending();
     if (pendingAfterRetry) {
       const latest = pendingAfterRetry.variants[pendingAfterRetry.variants.length - 1];
@@ -2635,6 +2489,7 @@ async function retryOpening() {
     }
     showToast("已生成新序章");
   } catch (error) {
+    if (await recoverGenerationAfterDisconnect(error)) return;
     stopStreaming(); setOperationMode("pending"); renderAll(); showError(error, undefined, { pendingPreserved: true });
     await acknowledgeFailedOperation(error);
   } finally {
@@ -2671,7 +2526,7 @@ async function maybeAutoConfirm() {
     enabled: preferences.one_click_confirm,
     pendingKind: activePending()?.kind,
   })) return;
-  if (sessionStorage.getItem(CONFIRMATION_IN_FLIGHT_KEY) === "1") return;
+  if (state.confirmationInFlight) return;
   const variant = selectedVariant();
   if (variant && !readDraft(variant).trim()) return;
   await confirmTurn();
@@ -2697,7 +2552,6 @@ const systemWorkspace = createManagementWorkspace({
 const coreMemoryEditor = createCoreMemoryEditor({
   node, canWrite: () => canChangePlayerState(playerActionContext()),
   onBusyChange: renderControls, showToast, workspace: systemWorkspace, resizeTextarea: autoExpandTextarea,
-  reportError: error => reportClientError(error, "core_memory_load_failed"),
 });
 
 const modelSettings = createModelSettings({
@@ -2832,7 +2686,6 @@ const journeyLibrary = createJourneyLibrary({
     if (retry) els.errorTitle.textContent = "存档已创建，暂时无法打开";
   },
   showConfirm: showConfirmModal, showToast,
-  reportError: error => reportClientError(error, "journey_library_failed"),
 });
 
 async function openPresetHub(source = null) {
@@ -2853,7 +2706,6 @@ const presetHub = createPresetHub({
   onOpenEditor: openPresetEditor,
   showConfirm: showConfirmModal,
   showToast,
-  reportError: error => reportClientError(error, "preset_hub_failed"),
 });
 
 const presetEditor = createPresetEditor({
@@ -2865,7 +2717,6 @@ const presetEditor = createPresetEditor({
   onStartPreset: (payload) => journeyLibrary.startFromPreset(payload),
   showConfirm: showConfirmModal,
   showToast,
-  reportError: error => reportClientError(error, "preset_editor_failed"),
 });
 presetEditor.bind();
 
@@ -2875,11 +2726,11 @@ function setOperationMode(mode) {
 }
 
 const { confirmTurn, resumeConfirmationOperation } = createConfirmationActions({
-  state, activePending, selectedVariant, sessionStorage, CONFIRMATION_IN_FLIGHT_KEY,
+  state, activePending, selectedVariant, requireOperationSuccess, waitForOperation,
   setMode: setOperationMode, canConfirm: allowPendingAction, refreshControls: renderControls,
   renderAll, readDraft, newRequestId,
   handleConfirmationEvent, acknowledgeHandledOperation, acknowledgeFailedOperation,
-  refreshRecords, refreshRecordsAfterTurn, showToast, showError, stream, subscribe,
+  refreshRecords, refreshRecordsAfterTurn, showToast, showError, stream,
   request, loadAll, tokenUsage
 });
 
@@ -2983,7 +2834,7 @@ function closeLeftDrawer() {
 
 /* ===== World Archive (records) drawer ===== */
 
-const RECORDS_POLL_INTERVAL = 2000;
+const RECORDS_POLL_INTERVAL = 10000;
 let recordsPollTimer = null;
 
 const CONTINUITY_EDITABLE_FIELDS = [
@@ -3224,8 +3075,11 @@ async function closeRecordsDrawer() {
       if (!proceed || recordsSaveBusy) return false;
       recordsDirty = false;
     }
+    stopRecordsPoll();
+    ++recordsRefreshGeneration;
     els.recordsDrawer.classList.remove("open");
     els.recordsDrawer.setAttribute("aria-hidden", "true");
+    if (currentRecordEditor()) renderRecords(state.records || {});
     renderRecordsRail();
     return true;
   } finally {
@@ -3237,10 +3091,9 @@ function stopRecordsPoll() {
   recordsPollTimer = null;
 }
 function startRecordsPoll() {
-  if (isRecordsPollingPaused(state.mode)) return;
-  stopRecordsPoll();
+  if (!els.recordsDrawer.classList.contains("open") || recordsPollTimer !== null) return;
   recordsPollTimer = window.setInterval(() => {
-    if (isRecordsPollingPaused(state.mode)) return;
+    if (isRecordsPollingPaused(state.mode) || recordsDirty || recordsSaveBusy || currentRecordEditor()) return;
     refreshRecords();
   }, RECORDS_POLL_INTERVAL);
 }
@@ -3270,9 +3123,11 @@ function collectFactValues(editor) {
     .map((input) => input.value.trim())
     .filter(Boolean);
 }
+function currentRecordEditor() {
+  return els.recordsDrawer.querySelector(".record-edit:not([hidden])");
+}
 function recomputeRecordsDirty() {
-  for (const list of [els.recordsContinuityList, els.recordsNpcList, els.recordsSettingList]) {
-    if (!list) continue;
+  for (const list of els.recordsDrawer.querySelectorAll(".record-edit:not([hidden])")) {
     for (const editor of list.querySelectorAll(".record-fact-editor")) {
       if (JSON.stringify(collectFactValues(editor)) !== String(editor.dataset.originalValue)) {
         return true;
@@ -3312,11 +3167,10 @@ async function refreshRecords() {
   try {
     const records = await loadRecords(state.experienceMode === "creator" ? "advanced" : "general");
     if (generation !== recordsRefreshGeneration) {
-      recordsRefreshPending = true;
       return;
     }
     state.records = records;
-    if (!recordsSaveBusy && !recordsDirty) {
+    if (!recordsSaveBusy && !recordsDirty && !currentRecordEditor()) {
       renderRecords(records);
       recordsDirty = false;
     }
@@ -3339,7 +3193,6 @@ async function refreshRecords() {
         state.eventsError = error;
         renderEventRecords(null, error);
         renderRecordsRail();
-        reportClientError(error, "events_load_failed");
       }
     }
     setRecordsRefreshState(records.maintenance_running ? "后台维护进行中 · 自动刷新" : "");
@@ -3359,7 +3212,6 @@ async function refreshRecords() {
       return;
     }
     setRecordsRefreshState("读取失败");
-    reportClientError(error, "records_load_failed");
   } finally {
     recordsRefreshInFlight = false;
     if (recordsRefreshPending) {
@@ -3847,6 +3699,7 @@ function buildRecordCard({
       message.className = "record-edit-message";
       recordsDirty = recomputeRecordsDirty();
       switchToView();
+      refreshRecords();
     };
 
     saveBtn.onclick = async () => {
@@ -4346,91 +4199,34 @@ async function refreshGameView() {
   const reason = stateRefreshBlockReason();
   if (reason) { showToast(reason); return; }
   stateRefreshBusy = true;
-  const pagingEnabled = state.historyPagingEnabled;
-  state.historyPagingEnabled = false;
-  const focus = document.activeElement;
-  const surfaces = [...document.body.children].filter(element => element.id !== "toast" && element.tagName !== "SCRIPT");
-  const inertStates = surfaces.map(element => element.inert);
-  surfaces.forEach(element => { element.inert = true; });
-  renderControls({ updateNavigation: false });
+  const scrollY = window.scrollY;
   try {
-    if (!state.activeSave) {
-      await loadAll();
-      showToast("存档列表已更新");
-      return;
-    }
-    if (!state.modelConfig?.configured) {
-      state.modelConfig = await request("/api/player/model-config");
-      if (!state.modelConfig.configured) {
-        const saves = await request("/api/player/saves");
-        journeyLibrary.update(saves);
-        showToast("存档列表已更新");
+    renderControls({ updateNavigation: false });
+    if (state.activeSave) {
+      const recovery = await request("/api/player/operations/recoverable");
+      if (recovery.operations?.length) {
+        if (await showConfirmModal({
+          title: "恢复未完成的操作",
+          message: "检测到尚未处理的操作，可读取其最新结果。",
+          confirmText: "恢复操作",
+        })) {
+          stateRefreshBusy = false;
+          await loadAll();
+        }
         return;
       }
     }
-    const snapshot = await readRefreshSnapshot({ request, loadRecords, loadEvents,
-      saveId: state.activeSave, earliestTurn: state.playerState?.history?.[0]?.turn_index });
-    if (snapshot.playerState.needs_init && !appNavigation.isCreation()) {
-      await initialization.loadDraft(snapshot.playerState);
-    }
-    const scrollY = window.scrollY;
-    const anchor = [...els.story.querySelectorAll(".turn[data-turn-index], #activePlayerAction")]
-      .find(element => element.getBoundingClientRect().bottom > 90 && element.getClientRects().length);
-    const anchorTop = anchor?.getBoundingClientRect().top;
-    const anchorSelector = anchor?.id ? `#${anchor.id}`
-      : anchor ? `.turn[data-turn-index="${anchor.dataset.turnIndex}"]` : null;
-    const details = [...els.story.querySelectorAll("details")].map(element => ({
-      turn: element.closest(".turn")?.dataset.turnIndex,
-      pending: Boolean(element.closest("#pendingCard")),
-      className: element.className, open: element.open,
-    }));
-    const selectedId = selectedVariant()?.turn_id;
-    stateRefreshBusy = false;
-    ++recordsRefreshGeneration;
-    if (state.activeSave !== snapshot.saves.active) {
-      appNavigation.invalidateReading();
-      els.playerInput.value = "";
-      autoSizeInput();
-    }
-    state.activeSave = snapshot.saves.active;
-    state.saves = snapshot.saves.saves || [];
-    state.modelConfig = snapshot.modelConfig;
-    state.playerState = snapshot.playerState;
-    state.experienceMode = snapshot.playerState.experience_mode || "player";
-    state.records = snapshot.records;
-    state.events = snapshot.events;
-    state.eventsError = null;
-    state.suggestions = snapshot.playerState.action_preview?.previews || [];
-    const selectedIndex = activePending()?.variants?.findIndex(variant => variant.turn_id === selectedId) ?? -1;
-    state.selectedPendingIndex = selectedIndex >= 0 ? selectedIndex : Math.max(0, (activePending()?.variants?.length || 1) - 1);
-    state.lastError = null;
-    els.errorCard.hidden = true;
+    await loadAll({ resumeOperation: false, preserveView: true });
+    window.scrollTo({ top: scrollY, behavior: "instant" });
     clearRuntimeNotices();
-    setStateMode(snapshot.playerState.needs_init ? "needs_init" : activePending() ? "pending" : "idle");
-    renderAll();
-    renderRecords(snapshot.records);
-    setRecordsRefreshState(snapshot.records.maintenance_running ? "后台维护进行中 · 自动刷新" : "");
-    if (snapshot.records.maintenance_running) startRecordsPoll(); else stopRecordsPoll();
-    for (const element of els.story.querySelectorAll("details")) {
-      const previous = details.find(item => item.turn === element.closest(".turn")?.dataset.turnIndex
-        && item.pending === Boolean(element.closest("#pendingCard")) && item.className === element.className);
-      if (previous) element.open = previous.open;
-    }
-    const nextAnchor = anchorSelector && els.story.querySelector(anchorSelector);
-    window.scrollTo({ top: nextAnchor ? scrollY + nextAnchor.getBoundingClientRect().top - anchorTop : scrollY, behavior: "instant" });
-    showToast("已同步最新故事状态");
-    modelSettings.clearSyncError();
-    resumeConfiguredJourney();
+    clearError();
+    showToast(state.activeSave ? "已同步最新故事状态" : "存档列表已更新");
   } catch (error) {
-    reportClientError(error, "refresh_game_view_failed");
-    showError(error, "刷新未完成，原有内容已保留，请重试。", { preserveMode: true, preserveScroll: true });
-    showToast(error.message || "刷新未完成，原有内容已保留");
+    showError(error, "刷新未完成，请重试。", { preserveMode: true, preserveScroll: true });
   } finally {
     stateRefreshBusy = false;
-    surfaces.forEach((element, index) => { element.inert = inertStates[index]; });
-    state.historyPagingEnabled = pagingEnabled;
     renderControls();
-    if (focus?.isConnected && !focus.disabled) focus.focus({ preventScroll: true });
+    refreshRecords();
   }
 }
 els.refreshStateBtn.onclick = refreshGameView;
@@ -4534,6 +4330,10 @@ $("difficultyOptions").onclick = (event) => {
   els.difficultySelect.dispatchEvent(new Event("change"));
 };
 els.difficultySelect.onchange = async () => {
+  if (activePending()) {
+    els.difficultySelect.value = state.playerState.difficulty || "困难";
+    return;
+  }
   const previous = state.playerState.difficulty || "困难";
   const difficulty = els.difficultySelect.value;
   difficultySaveBusy = true;
@@ -4569,6 +4369,7 @@ els.diceDisplaySelect.onchange = async () => {
   }
 };
 els.canonValidationBtn.onchange = async () => {
+  if (activePending()) { renderCanonValidation(); return; }
   const enabled = els.canonValidationBtn.checked;
   const previous = !enabled;
   els.canonValidationBtn.disabled = true;

@@ -108,24 +108,22 @@ function field(labelText, control, { required = false, note = "", wide = false }
   return wrap;
 }
 
-function textInput(value, onInput, { placeholder = "", maxLength = null, type = "text", min = null, max = null } = {}) {
+function textInput(value, onInput, { placeholder = "", type = "text", min = null, max = null } = {}) {
   const input = node("input");
   input.type = type;
   input.value = value ?? "";
   if (placeholder) input.placeholder = placeholder;
-  if (maxLength) input.maxLength = maxLength;
   if (min !== null) input.min = String(min);
   if (max !== null) input.max = String(max);
   input.oninput = () => onInput(input.value);
   return input;
 }
 
-function textareaInput(value, onInput, { rows = 2, placeholder = "", maxLength = null } = {}) {
+function textareaInput(value, onInput, { rows = 2, placeholder = "" } = {}) {
   const area = node("textarea");
   area.rows = rows;
   area.value = value ?? "";
   if (placeholder) area.placeholder = placeholder;
-  if (maxLength) area.maxLength = maxLength;
   area.oninput = () => onInput(area.value);
   return area;
 }
@@ -156,7 +154,6 @@ export function createPresetEditor({
   onStartPreset,
   showConfirm,
   showToast,
-  reportError,
 }) {
   const container = document.getElementById("presetEditorContent");
   const footer = document.getElementById("presetEditorFooter");
@@ -295,7 +292,6 @@ export function createPresetEditor({
       const data = await getUserOpeningPreset(id);
       adoptSaved(data);
     } catch (cause) {
-      reportError?.(cause);
       editorError = cause?.message || "暂时无法读取预设内容，请返回重试。";
     } finally {
       setBusy(false);
@@ -398,7 +394,6 @@ export function createPresetEditor({
         if (presetId) onSaved?.(presetId);
         editorError = compileAbort?.signal.aborted ? "解析已取消，草稿已保留。" : cause?.message || "解析失败，请重试。";
       } else {
-        reportError?.(cause);
         editorError = cause?.message || "保存失败，请检查填写内容。";
       }
     } finally {
@@ -501,7 +496,6 @@ export function createPresetEditor({
       const result = await validateUserOpeningPresetImport(ensureImportedKeys(document));
       importPreview = result.preset;
     } catch (cause) {
-      reportError?.(cause);
       importError = cause?.message || "导入内容未通过校验。";
     } finally {
       setBusy(false);
@@ -539,8 +533,8 @@ export function createPresetEditor({
         draft.name = v;
         const h1 = document.getElementById("presetEditorTitle");
         if (h1) h1.textContent = v.trim() || (presetId ? "编辑预设" : "新建预设");
-      }, { placeholder: "例如：雾港钟楼夜", maxLength: 80 }), { required: true, wide: true, errorPath: "name" }),
-      boundField("简介", textareaInput(draft.description, (v) => { draft.description = v; }, { rows: 2, placeholder: "简短介绍这套开局的氛围与看点", maxLength: 600 }), { wide: true }),
+      }, { placeholder: "例如：雾港钟楼夜" }), { required: true, wide: true, errorPath: "name" }),
+      boundField("简介", textareaInput(draft.description, (v) => { draft.description = v; }, { rows: 2, placeholder: "简短介绍这套开局的氛围与看点" }), { wide: true }),
     );
     g1.append(g1h, g1f);
 
@@ -568,7 +562,7 @@ export function createPresetEditor({
       boundField("年龄", textInput(cfg.protagonist_age ?? "", (v) => { cfg.protagonist_age = v; }, { type: "number", min: 0, placeholder: "留空不限" })),
       node("div"),
       boundField("主角介绍", textareaInput(cfg.protagonist_introduction, (v) => { cfg.protagonist_introduction = v; }, { rows: 2, placeholder: "介绍主角的身份、过往与处境" }), { required: true, wide: true, errorPath: "config.protagonist_introduction" }),
-      boundField("故事期待", textareaInput(cfg.story_expectation, (v) => { cfg.story_expectation = v; }, { rows: 2, placeholder: "希望这段故事侧重怎样的体验与走向", maxLength: 1200 }), { required: true, wide: true, errorPath: "config.story_expectation" }),
+      boundField("故事期待", textareaInput(cfg.story_expectation, (v) => { cfg.story_expectation = v; }, { rows: 2, placeholder: "希望这段故事侧重怎样的体验与走向" }), { required: true, wide: true, errorPath: "config.story_expectation" }),
     );
     g2.append(g2h, g2f);
 
@@ -588,14 +582,14 @@ export function createPresetEditor({
       g3f.append(status);
     }
     g3f.append(
-      boundField("货币单位", textInput(setup.currency_unit, (v) => { setup.currency_unit = v; }, { placeholder: "例如：银币", maxLength: 40 }), { required: true, errorPath: "campaign_setup.currency_unit" }),
+      boundField("货币单位", textInput(setup.currency_unit, (v) => { setup.currency_unit = v; }, { placeholder: "例如：银币" }), { required: true, errorPath: "campaign_setup.currency_unit" }),
       boundField("力量普及率", selectInput(POWER_PREVALENCES, setup.power_prevalence, (v) => { setup.power_prevalence = v; }), { required: true }),
-      boundField("时代与技术水平", textareaInput(setup.civilization_baseline, (v) => { setup.civilization_baseline = v; }, { rows: 2, placeholder: "概括普通人日常可用的技术与生产水平", maxLength: 200 }), { required: true, wide: true, errorPath: "campaign_setup.civilization_baseline" }),
+      boundField("时代与技术水平", textareaInput(setup.civilization_baseline, (v) => { setup.civilization_baseline = v; }, { rows: 2, placeholder: "概括普通人日常可用的技术与生产水平" }), { required: true, wide: true, errorPath: "campaign_setup.civilization_baseline" }),
       boundField("主要种族", textareaInput((setup.peoples_and_beings || []).join("\n"), (v) => { setup.peoples_and_beings = v.split(/\r?\n/); }, { rows: 2, placeholder: "每行一项，每项不超过 10 字" }), { required: true, note: "每行一项", errorPath: "campaign_setup.peoples_and_beings" }),
       boundField("主导势力", textareaInput((setup.dominant_powers || []).join("\n"), (v) => { setup.dominant_powers = v.split(/\r?\n/); }, { rows: 2, placeholder: "每行一项，1 至 3 项，每项不超过 10 字" }), { required: true, note: "1–3 项", errorPath: "campaign_setup.dominant_powers" }),
-      boundField("力量来源", textInput(setup.power_source, (v) => { setup.power_source = v; }, { placeholder: "例如：魔法", maxLength: 120 }), { required: true, errorPath: "campaign_setup.power_source" }),
+      boundField("力量来源", textInput(setup.power_source, (v) => { setup.power_source = v; }, { placeholder: "例如：魔法" }), { required: true, errorPath: "campaign_setup.power_source" }),
       boundField("力量习得难度", selectInput(POWER_DIFFICULTIES, setup.power_learning_difficulty, (v) => { setup.power_learning_difficulty = v; }), { required: true }),
-      boundField("力量限制", textareaInput(setup.power_limitation, (v) => { setup.power_limitation = v; }, { rows: 2, placeholder: "概括这套力量不能突破的边界", maxLength: 80 }), { required: true, wide: true, errorPath: "campaign_setup.power_limitation" }),
+      boundField("力量限制", textareaInput(setup.power_limitation, (v) => { setup.power_limitation = v; }, { rows: 2, placeholder: "概括这套力量不能突破的边界" }), { required: true, wide: true, errorPath: "campaign_setup.power_limitation" }),
       boundField("世界主要冲突", textareaInput((setup.major_world_conflicts || []).join("\n"), (v) => { setup.major_world_conflicts = v.split(/\r?\n/); }, { rows: 2, placeholder: "每行一项，1 至 2 项，每项不超过 50 字" }), { required: true, wide: true, note: "1–2 项", errorPath: "campaign_setup.major_world_conflicts" }),
     );
     g3.append(g3h, g3f);
@@ -671,7 +665,7 @@ export function createPresetEditor({
         boundField("开场正文", sceneText, {
           required: true, wide: true, errorPath: "opening.scene_text",
         }),
-        boundField("结尾引导语", textInput(opening.closing_prompt || "", (v) => { opening.closing_prompt = v; }, { placeholder: "例如：眼前的局面已然展开，你打算怎么做？", maxLength: 1200 }), { wide: true }),
+        boundField("结尾引导语", textInput(opening.closing_prompt || "", (v) => { opening.closing_prompt = v; }, { placeholder: "例如：眼前的局面已然展开，你打算怎么做？" }), { wide: true }),
       );
     }
     g5.append(g5h, g5f);
@@ -745,9 +739,9 @@ export function createPresetEditor({
         edHead.querySelector("h3").textContent = v.trim() || "未命名设定";
         const activeBtn = sidebar.querySelector('[aria-selected="true"] .asset-item-name');
         if (activeBtn) activeBtn.textContent = v.trim() || "未命名设定";
-      }, { maxLength: 10, placeholder: "最多 10 字" }), { required: true, note: "最多 10 字", errorPath: `${sp}.name` }),
+      }, { placeholder: "最多 10 字" }), { required: true, note: "最多 10 字", errorPath: `${sp}.name` }),
       boundField("类型", selectInput(SETTING_KINDS, current.kind, (v) => { current.kind = v; render(); }), { required: true }),
-      boundField("概要", textareaInput(current.summary, (v) => { current.summary = v; }, { rows: 2, maxLength: 100, placeholder: "用一两句话概括这项设定（最多 100 字）" }), { required: true, wide: true, note: "最多 100 字", errorPath: `${sp}.summary` }),
+      boundField("概要", textareaInput(current.summary, (v) => { current.summary = v; }, { rows: 2, placeholder: "用一两句话概括这项设定（最多 100 字）" }), { required: true, wide: true, note: "最多 100 字", errorPath: `${sp}.summary` }),
     );
 
     const renderFactList = (title, listKey, max) => {
@@ -773,7 +767,7 @@ export function createPresetEditor({
             input.removeAttribute("aria-invalid");
             wrap.querySelector(".preset-field-error")?.remove();
           }
-        }, { maxLength: 120, placeholder: "填写一条具体事实" });
+        }, { placeholder: "填写一条具体事实" });
         if (factsErr && fIdx === 0) {
           input.setAttribute("aria-invalid", "true");
           input.dataset.errorPath = `${sp}.facts`;
@@ -909,10 +903,10 @@ export function createPresetEditor({
         edHead.querySelector("h3").textContent = v.trim() || "未命名人物";
         const activeName = sidebar.querySelector('[aria-selected="true"] .asset-item-name');
         if (activeName) activeName.textContent = v.trim() || "未命名人物";
-      }, { maxLength: 120 }), { required: true, errorPath: `${np}.name` }),
+      }), { required: true, errorPath: `${np}.name` }),
       boundField("身份", textInput(current.role, (v) => { current.role = v; }, { placeholder: "例如：典当行东家" }), { required: true, errorPath: `${np}.role` }),
       boundField("外貌特征", textInput(current.appearance, (v) => { current.appearance = v; }, { placeholder: "衣着、神态与醒目特征" }), { required: true, errorPath: `${np}.appearance` }),
-      boundField("性格特质", textInput(current.personality_trait, (v) => { current.personality_trait = v; }, { maxLength: 60, placeholder: "例如：精明克制、话留三分" }), { required: true, errorPath: `${np}.personality_trait` }),
+      boundField("性格特质", textInput(current.personality_trait, (v) => { current.personality_trait = v; }, { placeholder: "例如：精明克制、话留三分" }), { required: true, errorPath: `${np}.personality_trait` }),
       boundField("核心动机", textInput(current.core_motivation, (v) => { current.core_motivation = v; }, { placeholder: "这个人物最想达成或守住什么" }), { required: true, wide: true, errorPath: `${np}.core_motivation` }),
       boundField("隐藏秘密", textInput(current.hidden_secret, (v) => { current.hidden_secret = v; }, { placeholder: "外人不知晓的过往、弱点或算计" }), { required: true, wide: true, errorPath: `${np}.hidden_secret` }),
       boundField("冲突风格", textInput(current.conflict_style, (v) => { current.conflict_style = v; }, { placeholder: "面对威胁或分歧时的行事方式" }), { required: true, errorPath: `${np}.conflict_style` }),
@@ -1020,7 +1014,7 @@ export function createPresetEditor({
       }), { required: true, errorPath: `${ep}.title` }),
       boundField("持续时段", textInput(current.duration_phases ?? 12, (v) => { current.duration_phases = v; }, { type: "number", min: 1, max: 140 }), { required: true, note: "1–140", errorPath: `${ep}.duration_phases` }),
       boundField("事件主体", textInput(current.subject, (v) => { current.subject = v; }, { placeholder: "事件的核心行动方或因果主体，如某位人物、组织、群体或自然现象" }), { required: true, wide: true, errorPath: `${ep}.subject` }),
-      boundField("幕后脉络", textareaInput(current.conception, (v) => { current.conception = v; }, { rows: 2, maxLength: 800, placeholder: "说明事件的起因、矛盾与推演方向" }), { required: true, wide: true, errorPath: `${ep}.conception` }),
+      boundField("幕后脉络", textareaInput(current.conception, (v) => { current.conception = v; }, { rows: 2, placeholder: "说明事件的起因、矛盾与推演方向" }), { required: true, wide: true, errorPath: `${ep}.conception` }),
       boundField("推进目标", textInput(current.intent, (v) => { current.intent = v; }, { placeholder: "事件主导方想达成什么" }), { required: true, errorPath: `${ep}.intent` }),
       boundField("执行手段", textInput(current.plan, (v) => { current.plan = v; }, { placeholder: "准备通过什么方式推进" }), { required: true, errorPath: `${ep}.plan` }),
       boundField("深层意图", textInput(current.macro_intent, (v) => { current.macro_intent = v; }, { placeholder: "这件事在更大局势中的意义" }), { required: true, wide: true, errorPath: `${ep}.macro_intent` }),

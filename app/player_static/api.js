@@ -199,38 +199,45 @@ async function readStream(response, onEvent) {
   const handleFrames = async (frames) => {
     for (const event of frames) {
       if (!event.ok) {
-        throw apiError(event, { operationId });
+        const error = apiError(event, { operationId });
+        error.operationTerminal = true;
+        throw error;
       }
       if (event.step === "operation_started") {
         operationId = event.data?.operation_id || operationId;
       }
-      if (event.step === "done") {
-        await reader.cancel();
-        return true;
-      }
+      if (event.step === "done") return true;
       await onEvent(event);
     }
     return false;
   };
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) {
-      buffer += decoder.decode();
-      const parsed = parseSSEFrames(buffer, { flush: true });
+  try {
+    while (true) {
+      const chunk = await reader.read().catch(() => {
+        throw new ApiError("任务连接已中断，可恢复操作状态。", {
+          code: "operation_stream_interrupted", retryable: true, operationId,
+        });
+      });
+      if (chunk.done) {
+        buffer += decoder.decode();
+        if (await handleFrames(parseSSEFrames(buffer, { flush: true }).frames)) return operationId;
+        break;
+      }
+      buffer += decoder.decode(chunk.value, { stream: true });
+      const parsed = parseSSEFrames(buffer);
+      buffer = parsed.remainder;
       if (await handleFrames(parsed.frames)) return operationId;
-      break;
     }
-    buffer += decoder.decode(value, { stream: true });
-    const parsed = parseSSEFrames(buffer);
-    buffer = parsed.remainder;
-    if (await handleFrames(parsed.frames)) return operationId;
+    throw new ApiError("任务连接已中断，可恢复操作状态。", {
+      code: "operation_stream_interrupted", retryable: true, operationId,
+    });
+  } catch (error) {
+    if (error instanceof Error && !error.operationId) error.operationId = operationId;
+    throw error;
+  } finally {
+    await reader.cancel().catch(() => {});
   }
-  throw new ApiError("任务连接已中断，刷新后将继续恢复。", {
-    code: "operation_stream_interrupted",
-    retryable: true,
-    operationId,
-  });
 }
 
 export async function acknowledgeOperation(operationId) {
@@ -296,11 +303,24 @@ export async function stream(path, body, onEvent, { signal } = {}) {
   return readStream(response, onEvent);
 }
 
-export async function subscribe(path, onEvent) {
-  const response = await fetch(path, {
-    headers: desktopHeaders({ Accept: "text/event-stream" }),
+export async function waitForOperation(operation, { onStatus = () => {}, delay = 1000 } = {}) {
+  const path = `/api/player/operations/${encodeURIComponent(operation.operation_id)}`;
+  while (true) {
+    ({ operation } = await request(path));
+    onStatus(operation);
+    if (["succeeded", "failed", "cancelled"].includes(operation.status)) return operation;
+    await new Promise(resolve => setTimeout(resolve, delay));
+  }
+}
+
+export function requireOperationSuccess(operation) {
+  if (operation.status === "succeeded") return operation.result;
+  const error = apiError({ error: operation.error }, {
+    operationId: operation.operation_id,
+    fallback: operation.status === "cancelled" ? "操作已停止。" : "操作未完成。",
   });
-  return readStream(response, onEvent);
+  error.operationTerminal = true;
+  throw error;
 }
 
 export async function listOpeningPresets() {

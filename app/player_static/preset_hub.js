@@ -41,7 +41,6 @@ export function createPresetHub({
   onOpenEditor,
   showConfirm,
   showToast,
-  reportError,
 }) {
   const content = document.getElementById("presetHubContent");
   let activeSource = "builtin";
@@ -101,7 +100,6 @@ export function createPresetHub({
     try {
       await Promise.all(tasks);
     } catch (cause) {
-      reportError?.(cause);
       loadError = cause?.message || "暂时无法读取预设，请稍后重试。";
     }
     render();
@@ -118,7 +116,6 @@ export function createPresetHub({
       const data = await getUserOpeningPreset(presetId);
       userDetailCache.set(presetId, data.published || data.preset);
     } catch (cause) {
-      reportError?.(cause);
       userDetailCache.set(presetId, { _error: cause?.message || "读取预设详情失败。" });
     } finally {
       if (detailLoadingId === presetId) detailLoadingId = null;
@@ -141,7 +138,6 @@ export function createPresetHub({
       window.setTimeout(() => URL.revokeObjectURL(url), 0);
       showToast("预设 JSON 已导出");
     } catch (cause) {
-      reportError?.(cause);
       showToast(cause?.message || "导出预设失败");
     } finally {
       setBusy(false);
@@ -167,7 +163,6 @@ export function createPresetHub({
       render();
       if (selectedUserId) void ensureUserDetail(selectedUserId);
     } catch (cause) {
-      reportError?.(cause);
       showToast(cause?.message || "删除预设失败");
     } finally {
       setBusy(false);
