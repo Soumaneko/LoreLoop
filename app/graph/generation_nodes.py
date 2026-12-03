@@ -271,7 +271,7 @@ def parse_action_node(state: GenerationState) -> GenerationState:
 
 
 def evaluate_roll_modifiers_node(state: GenerationState) -> GenerationState:
-    roll_config = RollConfig(seed=None, difficulty=state.get("difficulty", "困难"))
+    roll_config = RollConfig(seed=None, difficulty=state["rules"].difficulty)
     roll_resolver = RollResolver(roll_config)
     roll_actions = roll_resolver.select_roll_actions(state["action_parse_result"])
     if not roll_actions:
@@ -365,7 +365,7 @@ def evaluate_roll_modifiers_node(state: GenerationState) -> GenerationState:
 
 
 def resolve_rolls_node(state: GenerationState) -> GenerationState:
-    roll_config = RollConfig(seed=None, difficulty=state.get("difficulty", "困难"))
+    roll_config = RollConfig(seed=None, difficulty=state["rules"].difficulty)
     roll_resolver = RollResolver(roll_config)
     roll_actions = roll_resolver.select_roll_actions(state["action_parse_result"])
     if not roll_actions:

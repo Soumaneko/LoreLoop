@@ -9,6 +9,7 @@ from app.domain.opening_foundation import OpeningFoundation
 from app.domain.scene_writer.schemas import SceneWriterResult
 from app.domain.world_setting import WorldSetting
 from app.runtime.initialization import InitializationRecord
+from app.runtime.settings import CampaignRules
 from app.runtime.services import RuntimeServices
 
 
@@ -20,6 +21,7 @@ class InitializationEvent(TypedDict, total=False):
 class InitializationState(TypedDict, total=False):
     runtime_services: RuntimeServices
     events: Annotated[list[InitializationEvent], add]
+    rules: CampaignRules
     config: InitConfig
     campaign_setup: CampaignSetupProposal
     core_memory: CoreMemory

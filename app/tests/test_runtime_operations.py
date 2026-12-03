@@ -314,8 +314,8 @@ def test_player_pipeline_runs_as_recoverable_operation(monkeypatch, configured_r
     def pipeline(value, **options):
         if kind == "generation":
             assert value == "调查钟楼"
-            assert options["difficulty"] == "普通"
-            assert options["max_chars"] == 1200
+            assert options["rules"].difficulty == "普通"
+            assert options["rules"].max_chars == 1200
         else:
             assert value == pending.turn_id
             assert options["scene_text"] == "修改后的正文"
@@ -325,7 +325,10 @@ def test_player_pipeline_runs_as_recoverable_operation(monkeypatch, configured_r
 
     if kind == "generation":
         monkeypatch.setattr(api, "generate_turn_stream", pipeline)
-        operation_id = api.start_generation_operation("调查钟楼", difficulty="普通", max_chars=1200)
+        from app.runtime.settings import save_difficulty, save_max_chars
+        save_difficulty({"difficulty": "简单"})
+        save_max_chars({"max_chars": 1200})
+        operation_id = api.start_generation_operation("调查钟楼", difficulty="普通")
     else:
         monkeypatch.setattr(api, "confirm_stream", pipeline)
         operation_id = api.start_confirmation_operation(pending.turn_id, scene_text="修改后的正文")

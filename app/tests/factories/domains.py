@@ -35,14 +35,19 @@ def make_pending_turn(**changes):
     from app.domain.narrative_composer.schemas import NarrativeComposerContext
     from app.domain.plot_outline.schemas import PlotOutlineResult
     from app.domain.scene_writer.schemas import SceneWriterResult
+    from app.runtime.settings import CampaignRules
     from app.runtime.session import PendingTurn
 
     state = changes.get("state_before", make_default_state())
     user_input = changes.get("user_input", "观察门外")
     values = dict(
         turn_id="turn", group_id="group", version_index=1,
-        user_input=user_input, difficulty="普通", max_chars=1500,
-        experience_mode="creator", state_before=state,
+        user_input=user_input, state_before=state,
+        rules=CampaignRules(
+            difficulty=changes.pop("difficulty", "普通"),
+            max_chars=changes.pop("max_chars", 1500),
+            experience_mode=changes.pop("experience_mode", "creator"),
+        ),
         context=NarrativeComposerContext(
             user_input=user_input, current_state=state, core_memory=CoreMemory(items=[]),
         ),

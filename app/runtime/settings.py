@@ -1,7 +1,10 @@
 import json
 import os
 import threading
+from dataclasses import dataclass
 from typing import Any
+
+from app.domain.roll.schemas import Difficulty
 
 
 DICE_DISPLAY_MODES = {"hidden", "outcome", "full"}
@@ -9,13 +12,6 @@ DEFAULT_DICE_DISPLAY = "outcome"
 DEFAULT_CANON_VALIDATION_ENABLED = False
 EXPERIENCE_MODES = {"player", "creator"}
 DEFAULT_EXPERIENCE_MODE = "player"
-CAMPAIGN_SETTING_KEYS = {
-    "difficulty",
-    "dice_display",
-    "max_chars",
-    "canon_validation_enabled",
-    "experience_mode",
-}
 _SETTINGS_LOCK = threading.RLock()
 
 
@@ -28,22 +24,51 @@ def normalize_boolean(value: Any, *, default: bool) -> bool:
     return value if isinstance(value, bool) else default
 
 
-def canon_validation_enabled(settings: dict[str, Any] | None = None) -> bool:
-    payload = load_settings() if settings is None else settings
-    return normalize_boolean(
-        payload.get("canon_validation_enabled"),
-        default=DEFAULT_CANON_VALIDATION_ENABLED,
-    )
-
-
 def normalize_experience_mode(value: Any) -> str:
     mode = str(value or "").strip()
     return mode if mode in EXPERIENCE_MODES else DEFAULT_EXPERIENCE_MODE
 
 
-def experience_mode(settings: dict[str, Any] | None = None) -> str:
-    payload = load_settings() if settings is None else settings
-    return normalize_experience_mode(payload.get("experience_mode"))
+def normalize_difficulty(value: Any) -> Difficulty:
+    value = str(value).strip()
+    return value if value in ("简单", "普通", "困难") else "困难"
+
+
+def normalize_max_chars(value: Any) -> int:
+    try:
+        return max(100, min(5000, int(value)))
+    except (TypeError, ValueError, OverflowError):
+        return 1500
+
+
+@dataclass(frozen=True)
+class CampaignRules:
+    difficulty: Difficulty = "困难"
+    dice_display: str = DEFAULT_DICE_DISPLAY
+    max_chars: int = 1500
+    canon_validation_enabled: bool = DEFAULT_CANON_VALIDATION_ENABLED
+    experience_mode: str = DEFAULT_EXPERIENCE_MODE
+
+    @classmethod
+    def from_settings(cls, settings: dict[str, Any]) -> "CampaignRules":
+        return cls(
+            difficulty=normalize_difficulty(settings.get("difficulty")),
+            dice_display=normalize_dice_display(settings.get("dice_display")),
+            max_chars=normalize_max_chars(settings.get("max_chars")),
+            canon_validation_enabled=normalize_boolean(
+                settings.get("canon_validation_enabled"), default=DEFAULT_CANON_VALIDATION_ENABLED,
+            ),
+            experience_mode=normalize_experience_mode(settings.get("experience_mode")),
+        )
+
+
+def current_rules(*, difficulty: Any = None, max_chars: Any = None) -> CampaignRules:
+    settings = load_settings()
+    if difficulty is not None:
+        settings["difficulty"] = difficulty
+    if max_chars is not None:
+        settings["max_chars"] = max_chars
+    return CampaignRules.from_settings(settings)
 
 
 def _settings_path():
@@ -58,11 +83,7 @@ def load_settings() -> dict[str, Any]:
             payload = json.loads(_settings_path().read_text(encoding="utf-8"))
             if not isinstance(payload, dict):
                 return {}
-            return {
-                key: value
-                for key, value in payload.items()
-                if key in CAMPAIGN_SETTING_KEYS
-            }
+            return payload
         except (FileNotFoundError, json.JSONDecodeError, ValueError):
             return {}
 
@@ -75,11 +96,7 @@ def _write_settings(settings: dict[str, Any]) -> None:
         try:
             temporary.write_text(
                 json.dumps(
-                    {
-                        key: value
-                        for key, value in settings.items()
-                        if key in CAMPAIGN_SETTING_KEYS
-                    },
+                    settings,
                     ensure_ascii=False,
                     indent=2,
                 ),
@@ -108,9 +125,7 @@ def _update_settings(updates: dict[str, Any]) -> dict[str, Any]:
 
 
 def save_difficulty(payload: dict[str, Any]) -> dict[str, str]:
-    difficulty = str(payload.get("difficulty", "困难")).strip()
-    if difficulty not in ("简单", "普通", "困难"):
-        difficulty = "困难"
+    difficulty = normalize_difficulty(payload.get("difficulty"))
     _update_settings({"difficulty": difficulty})
     return {"difficulty": difficulty}
 
@@ -137,10 +152,6 @@ def save_experience_mode(payload: dict[str, Any]) -> dict[str, str]:
 
 
 def save_max_chars(payload: dict[str, Any]) -> dict[str, int]:
-    try:
-        max_chars = int(payload.get("max_chars", 1500))
-    except (TypeError, ValueError):
-        max_chars = 1500
-    max_chars = max(100, min(5000, max_chars))
+    max_chars = normalize_max_chars(payload.get("max_chars"))
     _update_settings({"max_chars": max_chars})
     return {"max_chars": max_chars}

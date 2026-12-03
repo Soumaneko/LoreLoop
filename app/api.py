@@ -32,6 +32,7 @@ from app.runtime.core_memory import (
 )
 from app.runtime.player_state import load_player_history, load_player_state
 from app.runtime.settings import (
+    current_rules,
     save_canon_validation,
     save_dice_display,
     save_difficulty,
@@ -120,19 +121,19 @@ def _submit_managed_operation(
 def start_generation_operation(
     user_input: str,
     *,
-    difficulty: str,
-    max_chars: int,
     request_id: str | None = None,
+    difficulty: str | None = None,
+    max_chars: int | None = None,
 ) -> str:
-    return _submit_managed_operation(
-        "generation",
-        generate_turn_stream,
-        user_input,
-        difficulty=difficulty,
-        max_chars=max_chars,
-        request_id=request_id,
-        metadata={"user_input": user_input},
-    )
+    with get_campaign_runtime().operation_submission():
+        return _submit_managed_operation(
+            "generation",
+            generate_turn_stream,
+            user_input,
+            rules=current_rules(difficulty=difficulty, max_chars=max_chars),
+            request_id=request_id,
+            metadata={"user_input": user_input},
+        )
 
 
 def _start_pending_variant_operation(

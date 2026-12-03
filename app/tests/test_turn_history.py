@@ -1,7 +1,9 @@
+import json
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 import pytest
+from app.runtime.settings import CampaignRules
 from app.domain.core_memory import InitConfig, build_initial_current_state
 from app.domain.scene_writer.schemas import SceneWriterResult
 from app.runtime.campaign_migration import ensure_campaign_database
@@ -24,7 +26,8 @@ def _read_value(path) -> str:
         return conn.execute("SELECT value FROM game_state").fetchone()[0]
 
 
-def test_pending_opening_is_restored_after_runtime_restart(tmp_path):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_pending_opening_is_restored_after_runtime_restart(tmp_path, legacy):
     paths = CampaignPaths.from_data_dir(tmp_path / "save")
     config = InitConfig(
         world_name="泰瑞大陆",
@@ -39,7 +42,7 @@ def test_pending_opening_is_restored_after_runtime_restart(tmp_path):
         version_index=1,
         initialization_fingerprint="fingerprint-1",
         config=config,
-        experience_mode="player",
+        rules=CampaignRules(experience_mode="creator", canon_validation_enabled=True),
         current_state=build_initial_current_state(
             config,
             location="泰瑞大陆",
@@ -57,6 +60,12 @@ def test_pending_opening_is_restored_after_runtime_restart(tmp_path):
     )
     first = CampaignRuntime("restart-test", paths=paths)
     first.pending_openings.add(pending)
+    if legacy:
+        payload = json.loads(first.history.get_transaction(pending.turn_id)["payload_json"])
+        del payload["rules"]
+        payload["experience_mode"] = "creator"
+        first.history.save_pending(turn_id=pending.turn_id, kind="opening",
+                                   group_id=pending.group_id, turn_index=0, payload=payload)
     first.close()
 
     second = CampaignRuntime("restart-test", paths=paths)
@@ -65,7 +74,7 @@ def test_pending_opening_is_restored_after_runtime_restart(tmp_path):
         assert restored is not None
         assert restored.group_id == "opening-group-1"
         assert restored.version_index == 1
-        assert restored.experience_mode == "player"
+        assert restored.rules == (CampaignRules(experience_mode="creator") if legacy else pending.rules)
         assert restored.config.world_name == "泰瑞大陆"
         assert restored.current_state.player.name == "莱尔"
         assert restored.scene_result.scene_text == "莱尔在晨雾中醒来。"

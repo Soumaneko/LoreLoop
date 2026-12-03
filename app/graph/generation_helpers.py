@@ -12,7 +12,7 @@ from app.domain.director.schemas import DirectorStageResult
 from app.domain.npc_profile.schemas import NPCProfileDirectorView
 from app.domain.npc_profile.selection import select_context_profiles
 from app.domain.narrative_composer.schemas import NarrativeComposerContext
-from app.domain.roll.schemas import Difficulty
+from app.runtime.settings import CampaignRules
 from app.domain.action_judgment import build_player_turn_resolution
 from app.domain.action_judgment.schemas import ActionJudgment
 from app.graph.generation_state import GenerationEvent, GenerationState
@@ -145,8 +145,7 @@ def gateway_for(state: GenerationState):
 
 def prepare_generation_state(
     user_input: str,
-    difficulty: Difficulty = "困难",
-    max_chars: int = 1500,
+    rules: CampaignRules,
     *,
     runtime: CampaignRuntime | None = None,
 ) -> GenerationState:
@@ -183,8 +182,7 @@ def prepare_generation_state(
             ),
             "runtime": runtime,
             "user_input": user_input,
-            "difficulty": difficulty,
-            "max_chars": max_chars,
+            "rules": rules,
             "trace_id": trace_id,
             "core_memory": core_memory,
             "current_state": current_state,
@@ -245,9 +243,7 @@ def finalize_pending_turn(
         group_id=group_id,
         version_index=version_index,
         user_input=state["user_input"],
-        difficulty=state["difficulty"],
-        max_chars=state["max_chars"],
-        experience_mode=state["experience_mode"],
+        rules=state["rules"],
         state_before=state["current_state"],
         context=state["context"],
         outline=state["outline"],
@@ -264,6 +260,7 @@ def finalize_pending_turn(
         runtime.generation_prefix_cache.set(
             runtime.generation_cache_epoch,
             state["user_input"],
+            state["rules"],
             snapshot,
         )
     commit_if_not_cancelled(lambda: runtime.pending_turns.add(pending))

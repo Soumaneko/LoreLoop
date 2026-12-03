@@ -1,3 +1,4 @@
+from app.runtime.settings import CampaignRules
 from app.domain.core_memory import CampaignSetupProposal, InitConfig
 from app.domain.core_memory.init import build_initial_current_state
 from app.domain.opening_foundation import OpeningFoundation
@@ -77,7 +78,7 @@ def _pending_opening(
         version_index=version_index,
         initialization_fingerprint=fingerprint,
         config=config,
-        experience_mode="creator",
+        rules=CampaignRules(experience_mode="creator"),
         current_state=build_initial_current_state(
             config,
             location="白塔港",
@@ -120,6 +121,7 @@ def test_opening_rewrite_adds_version_and_reuses_foundation(
     assert [item.version_index for item in variants] == [1, 2]
     assert variants[0].scene_result.scene_text == "开场版本 1"
     assert variants[1].scene_result.scene_text == "全新开场"
+    assert variants[1].rules == source.rules
     assert variants[1].initialization_fingerprint == record.fingerprint
     assert [task for task, _payload in calls] == ["opening_scene"]
     assert "opening_foundation_json" in calls[0][1]

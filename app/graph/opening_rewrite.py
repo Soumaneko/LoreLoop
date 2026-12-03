@@ -57,7 +57,7 @@ def rewrite_opening_stream(turn_id: str):
             version_index=version_index,
             initialization_fingerprint=source.initialization_fingerprint,
             config=source.config,
-            experience_mode=source.experience_mode,
+            rules=source.rules,
             current_state=source.current_state,
             scene_result=scene_result,
             token_usage={

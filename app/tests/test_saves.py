@@ -1,3 +1,4 @@
+from app.runtime.settings import CampaignRules
 from app.tests.factories.domains import make_pending_turn
 from app.core.client_error import ClientValidationError
 import json
@@ -282,7 +283,8 @@ def _pending_turn(
     )
 
 
-def test_pending_scene_edit_survives_runtime_restart(tmp_path):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_pending_scene_edit_survives_runtime_restart(tmp_path, legacy):
     paths = CampaignPaths.from_data_dir(tmp_path / "pending-edit")
     runtime = CampaignRuntime("pending-edit", paths=paths, max_workers=1)
     try:
@@ -301,6 +303,12 @@ def test_pending_scene_edit_survives_runtime_restart(tmp_path):
             "scene_text": "待确认版本 1",
             "saved_scene_text": "玩家保存的正文",
         }
+        if legacy:
+            payload = json.loads(runtime.history.get_transaction("turn-1")["payload_json"])
+            del payload["rules"]
+            payload.update(difficulty="普通", max_chars=900, experience_mode="player")
+            runtime.history.save_pending(turn_id="turn-1", kind="turn", group_id="group-1",
+                                         turn_index=1, payload=payload)
     finally:
         runtime.close()
 
@@ -308,6 +316,7 @@ def test_pending_scene_edit_survives_runtime_restart(tmp_path):
     try:
         restored = restarted.pending_turns.get("turn-1")
         assert restored is not None
+        assert restored.rules == pending.rules
         assert restored.original_scene_text == "待确认版本 1"
         assert restored.scene_result.scene_text == "玩家保存的正文"
 
@@ -472,7 +481,7 @@ def test_create_and_activate_preserves_pending_opening_in_source_save(tmp_path):
             version_index=1,
             initialization_fingerprint="fingerprint-1",
             config=config,
-            experience_mode="player",
+            rules=CampaignRules(experience_mode="player"),
             current_state=build_initial_current_state(
                 config,
                 location="泰瑞大陆",

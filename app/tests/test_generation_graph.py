@@ -11,7 +11,7 @@ from app.graph import generation_graph, generation_nodes
 from app.domain.scene_writer.schemas import SceneWriterResult
 from app.domain.short_term_memory.schemas import ShortTermMemory
 from app.runtime.session import get_campaign_runtime
-from app.runtime.settings import save_experience_mode
+from app.runtime.settings import save_canon_validation, save_experience_mode
 
 
 def test_generation_captures_experience_mode_snapshot_at_generation(campaign_runtime, monkeypatch):
@@ -21,12 +21,11 @@ def test_generation_captures_experience_mode_snapshot_at_generation(campaign_run
 
     captured = {}
 
-    def _prepare(user_input, difficulty, max_chars):
+    def _prepare(user_input, rules):
         return {
             "events": [],
             "user_input": user_input,
-            "difficulty": difficulty,
-            "max_chars": max_chars,
+            "rules": rules,
             "runtime_services": SimpleNamespace(
                 stores=SimpleNamespace(close=lambda: None)
             ),
@@ -47,13 +46,20 @@ def test_generation_captures_experience_mode_snapshot_at_generation(campaign_run
     save_experience_mode({"experience_mode": "creator"})
     list(generation_graph.generate_turn_stream("观察"))
 
-    assert captured["state"]["experience_mode"] == "creator"
-    assert captured["state"]["difficulty"] == "困难"
+    assert captured["state"]["rules"].experience_mode == "creator"
+    assert captured["state"]["rules"].difficulty == "困难"
 
+    first_rules = captured["state"]["rules"]
+    source = make_pending_turn(user_input="观察", rules=first_rules)
+    campaign_runtime.pending_turns.add(source)
     save_experience_mode({"experience_mode": "player"})
+    save_canon_validation({"enabled": True})
+    list(generation_graph.reroll_turn_stream(source.turn_id))
+    assert captured["state"]["rules"] == first_rules
     list(generation_graph.generate_turn_stream("观察"))
 
-    assert captured["state"]["experience_mode"] == "player"
+    assert captured["state"]["rules"].experience_mode == "player"
+    assert captured["state"]["rules"].canon_validation_enabled
 
 
 def test_generate_turn_stream_forwards_state_events(campaign_runtime, monkeypatch):
@@ -108,7 +114,8 @@ def test_generate_turn_stream_forwards_state_events(campaign_runtime, monkeypatc
     ]
 
 
-def test_rephrase_saves_new_prose_with_the_selected_action_outcome(configure_runtime_services, monkeypatch):
+@pytest.mark.parametrize("feedback", [False, True])
+def test_rewrite_saves_new_prose_with_selected_rules_and_outcome(configure_runtime_services, monkeypatch, feedback):
     from app.domain.action_judgment.schemas import ActionJudgment
     from app.domain.narrative_composer.schemas import NarrativeComposerResult
     from app.tests.factories.domains import make_player_resolution
@@ -150,9 +157,24 @@ def test_rephrase_saves_new_prose_with_the_selected_action_outcome(configure_run
 
     configure_runtime_services(gateway_factory=lambda **kw: SimpleNamespace(set_trace_context=lambda **kw: None))
     monkeypatch.setattr(generation_nodes, "NarrativeComposerAgent", Composer)
-    monkeypatch.setattr(generation_graph, "canon_validation_enabled", lambda: False)
-    list(generation_graph.rephrase_turn_stream(source.turn_id))
+    save_canon_validation({"enabled": True})
+    if feedback:
+        from app.domain.narrative_rewrite.schemas import RewriteStrategyDecision
+
+        decision = RewriteStrategyDecision(
+            strategy="recompose", reason_code="causal_backbone_invalid",
+            reasoning="因果关系需要重写。", rewrite_requirements=["保留原判定。"],
+        )
+        monkeypatch.setattr(generation_graph.RewriteStrategySelector, "select", lambda *a, **kw: decision)
+        monkeypatch.setattr(generation_nodes.NarrativeRecomposer, "recompose",
+                            lambda self, context, request, **kw: Composer(None).compose(context))
+        list(generation_graph.feedback_rewrite_stream(
+            source.turn_id, source_scene_text=source.scene_result.scene_text, user_feedback="调整因果",
+        ))
+    else:
+        list(generation_graph.rephrase_turn_stream(source.turn_id))
     original, revised = runtime.pending_turns.variants(source.group_id)
+    assert revised.rules == original.rules
     assert revised.version_index == 2
     assert revised.scene_result.scene_text == "你从门缝看到等候的人影。"
     assert revised.context.action_judgments == original.context.action_judgments
@@ -162,6 +184,7 @@ def test_rephrase_saves_new_prose_with_the_selected_action_outcome(configure_run
     assert original.scene_result.director_usages == []
     runtime._restore_pending_transactions()
     restored = runtime.pending_turns.get(revised.turn_id)
+    assert restored.rules == original.rules
     assert restored.scene_result.npc_usages[0].name == "赵七"
     assert restored.scene_result.director_usages == ["event_1"]
     assert restored.scene_result.director_usages_for_text(restored.scene_result.scene_text) == revised.scene_result.director_usages
@@ -633,7 +656,7 @@ def test_reroll_reuses_interpretation_but_saves_new_roll_and_variant(campaign_ru
     monkeypatch.setattr(RollResolver, "resolve", next_roll)
     monkeypatch.setattr(generation_graph, "director_agent_stage_node", lambda state: {"director_stage": None})
     monkeypatch.setattr(generation_graph, "compose_narrative_node", compose)
-    monkeypatch.setattr(generation_graph, "canon_validation_enabled", lambda: False)
+    save_canon_validation({"enabled": True})
     generation_graph.build_reroll_graph.cache_clear()
     try:
         variants = []
@@ -643,6 +666,11 @@ def test_reroll_reuses_interpretation_but_saves_new_roll_and_variant(campaign_ru
             variants.append(runtime.pending_turns.get(turn_id))
         assert [v.context.action_judgments[0].outcome_band for v in variants] == ["failure", "critical_success"]
         assert [v.scene_result.scene_text for v in variants] == ["攻击判定：failure", "攻击判定：critical_success"]
+        assert all(v.rules == pending.rules for v in variants)
+        from app.runtime.settings import current_rules
+        cache = runtime.generation_prefix_cache
+        assert cache.get(runtime.generation_cache_epoch, pending.user_input, pending.rules) is not None
+        assert cache.get(runtime.generation_cache_epoch, pending.user_input, current_rules()) is None
         assert all(v.group_id == pending.group_id for v in variants)
         assert [v.version_index for v in variants] == [2, 3]
         assert runtime.pending_turns.get(pending.turn_id).scene_result == pending.scene_result

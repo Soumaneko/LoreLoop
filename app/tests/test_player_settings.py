@@ -5,7 +5,7 @@ from app.runtime import settings as runtime_settings
 from app.runtime.reader_preferences import ReaderPreferencesStore
 from app.runtime.reader_preferences import load_reader_preferences
 from app.runtime.reader_preferences import save_reader_preferences
-from app.runtime.settings import experience_mode
+from app.runtime.settings import current_rules
 from app.runtime.settings import load_settings
 from app.runtime.settings import save_canon_validation
 from app.runtime.settings import save_dice_display
@@ -30,19 +30,20 @@ def test_pipeline_settings_have_product_defaults_and_are_persisted_per_save(camp
 
 
 def test_experience_mode_is_per_save_and_defaults_to_player(campaign_runtime):
-    assert experience_mode() == "player"
+    assert current_rules().experience_mode == "player"
     assert save_experience_mode({"experience_mode": "creator"}) == {
         "experience_mode": "creator",
     }
-    assert experience_mode() == "creator"
+    assert current_rules().experience_mode == "creator"
     assert load_settings()["experience_mode"] == "creator"
     assert save_experience_mode({"experience_mode": "invalid"}) == {
         "experience_mode": "player",
     }
-    assert experience_mode() == "player"
+    assert current_rules().experience_mode == "player"
 
 
 def test_public_setting_updates_do_not_lose_each_other(campaign_runtime, monkeypatch):
+    campaign_runtime.paths.settings_json.write_text('{"removed_feature": {"enabled": true}}')
     original_write = runtime_settings._write_settings
     first_write_started = threading.Event()
     allow_first_write = threading.Event()
@@ -90,6 +91,7 @@ def test_public_setting_updates_do_not_lose_each_other(campaign_runtime, monkeyp
     assert not first_thread.is_alive()
     assert not second_thread.is_alive()
     assert errors == []
+    assert load_settings()["removed_feature"] == {"enabled": True}
     assert load_settings()["experience_mode"] == "creator"
     assert load_settings()["canon_validation_enabled"] is True
 

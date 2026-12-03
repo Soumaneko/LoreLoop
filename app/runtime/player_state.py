@@ -6,12 +6,7 @@ from app.core.text import eligible_highlight_term
 from .current_state_access import load_effective_current_state
 from .serialization import model_data
 from .session import CampaignRuntime, get_campaign_runtime
-from .settings import (
-    canon_validation_enabled,
-    experience_mode,
-    load_settings,
-    normalize_dice_display,
-)
+from .settings import current_rules
 
 
 PLAYER_HISTORY_PAGE_SIZE = 5
@@ -225,7 +220,7 @@ def _load_player_state(runtime: CampaignRuntime) -> dict[str, Any]:
     history_page = _history_page(runtime, limit=PLAYER_HISTORY_PAGE_SIZE)
     history = history_page["history"]
 
-    settings = load_settings()
+    rules = current_rules()
     pending_groups = []
     group_ids = list(dict.fromkeys(
         pending.group_id for pending in runtime.pending_turns.values()
@@ -311,10 +306,10 @@ def _load_player_state(runtime: CampaignRuntime) -> dict[str, Any]:
                 else None
             ),
         },
-        "difficulty": settings.get("difficulty", "困难"),
-        "dice_display": normalize_dice_display(settings.get("dice_display")),
-        "canon_validation_enabled": canon_validation_enabled(settings),
-        "experience_mode": experience_mode(settings),
+        "difficulty": rules.difficulty,
+        "dice_display": rules.dice_display,
+        "canon_validation_enabled": rules.canon_validation_enabled,
+        "experience_mode": rules.experience_mode,
         "campaign": {
             "turn_index": history[-1]["turn_index"] if history else 0,
             "world_time": current_state.world_clock.label,

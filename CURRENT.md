@@ -148,7 +148,7 @@ Target activation and reopening the original save after a late failure use the
 same resource setup. Closing the runtime waits for accepted work and owned
 connections, then closes the task executors and session stores. The existing
 shutdown entry requests cancellation before desktop cleanup waits for completion.
-`generation_cache_epoch` remains the runtime-local generation-prefix cache key.
+The generation-prefix cache uses the runtime-local epoch, user input, and campaign rules.
 
 Save copy and export pause new work and connections while producing a staging
 copy through SQLite backup and ordinary file copying. The supported file set
@@ -389,7 +389,8 @@ Extractor, Context Facts, and RollModifierEvaluator if non-fallback) and resumes
 generation directly from the deterministic `RollResolver` node, saving upstream
 LLM calls. If a pending turn is discarded and the identical player input is
 resubmitted within the same canonical epoch, runtime `GenerationPrefixCache`
-allows prefix reuse. Any canonical mutation (confirming a turn/opening,
+allows prefix reuse when the campaign rules match. Saving a campaign setting
+invalidates the prefix cache. Any canonical mutation (confirming a turn/opening,
 undo/redo/rollback, save switch/reload, or editing CoreMemory/NPC/Setting/
 Continuity records) increments `generation_cache_epoch` and clears the prefix
 cache.
@@ -2516,10 +2517,15 @@ non-generation recovery never trigger it. A failed auto-confirmation falls
 back to the full pending card (multi-version selection and manual editing), so
 recovery, retry, and rollback remain available; confirmed turns stay undoable.
 
-Each Pending Turn and Pending Opening also stores the `experience_mode` captured
-when it was generated. Changing the current surface mode changes subsequent
-records projection and future operations only; it does not rewrite or
-re-generate an existing pending variant.
+A new generation takes one immutable snapshot of the save’s difficulty, dice
+display, character limit, canon validation switch, and experience mode. Explicit
+difficulty and character limits on the request take precedence. Pending turns
+and openings store the snapshot in their journal. Rerolls, rephrases, feedback
+rewrites, opening rewrites, and confirmation retries inherit the selected
+variant’s rules, including after a restart. Legacy journals use their recorded
+fields and product defaults for missing rules. Dice display and records
+visibility still follow the current UI settings. Saving a known setting
+preserves unrelated keys in `settings.json`.
 
 Generation, confirmation, initialization, maintenance, and save work run through
 tracked Operations. SSE events may be replayed for recoverable operations. A

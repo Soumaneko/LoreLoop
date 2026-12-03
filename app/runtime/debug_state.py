@@ -1,7 +1,7 @@
 from .current_state_access import load_effective_current_state
 from .serialization import model_data
 from .session import get_campaign_runtime
-from .settings import load_settings
+from .settings import current_rules
 
 
 def load_debug_state() -> dict:
@@ -49,7 +49,7 @@ def _load_debug_state(runtime) -> dict:
             npc for npc in director_npcs if npc.status == "introduced"
         ]
 
-    settings = load_settings()
+    rules = current_rules()
     core_memory = stores.core_memory.load()
     group_ids = list(dict.fromkeys(
         pending.group_id for pending in runtime.pending_turns.values()
@@ -58,8 +58,8 @@ def _load_debug_state(runtime) -> dict:
         {
             "group_id": group_id,
             "user_input": variants[0].user_input,
-            "difficulty": variants[0].difficulty,
-            "max_chars": variants[0].max_chars,
+            "difficulty": variants[0].rules.difficulty,
+            "max_chars": variants[0].rules.max_chars,
             "variants": [
                 {
                     "turn_id": variant.turn_id,
@@ -136,8 +136,8 @@ def _load_debug_state(runtime) -> dict:
         "prepared_director_npcs": model_data(prepared_director_npcs),
         "introduced_director_npcs": model_data(introduced_director_npcs),
         "chat_history": model_data(chat_history),
-        "difficulty": settings.get("difficulty", "困难"),
-        "max_chars": int(settings.get("max_chars", 1500)),
+        "difficulty": rules.difficulty,
+        "max_chars": rules.max_chars,
         "pending_turn_groups": pending_turn_groups,
         "pending_opening_ids": [
             opening.turn_id for opening in runtime.pending_openings.values()

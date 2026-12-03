@@ -1,6 +1,7 @@
 import json
 import pytest
 
+from app.runtime.settings import CampaignRules
 from app.core.llm import MockLLM
 from app.core.llm.errors import LLMProviderError
 from app.domain.action.schemas import ActionParseResult, AtomicAction
@@ -111,7 +112,7 @@ class TestRollModifierEvaluator:
             "action_parse_result": parse_result,
             "current_state": _make_state(),
             "core_memory": _make_core_memory(),
-            "difficulty": "困难",
+            "rules": CampaignRules(),
             "trace_id": "trace_no_roll",
         })
 

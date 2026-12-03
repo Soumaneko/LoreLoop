@@ -30,7 +30,8 @@ from app.domain.narrative_consistency.schemas import (
 )
 from app.domain.narrative_rewrite.schemas import RewriteStrategyDecision
 from app.domain.plot_outline.schemas import PlotOutlineResult
-from app.domain.roll.schemas import Difficulty, RollConfig, RollResultBatch
+from app.runtime.settings import CampaignRules
+from app.domain.roll.schemas import RollConfig, RollResultBatch
 from app.domain.roll_modifier.schemas import RollModifierBatch
 from app.domain.scene_summary.schemas import SceneSummary
 from app.domain.scene_writer.schemas import SceneWriterResult
@@ -50,9 +51,7 @@ class GenerationState(TypedDict, total=False):
     runtime: CampaignRuntime
     events: Annotated[list[GenerationEvent], add]
     user_input: str
-    difficulty: Difficulty
-    max_chars: int
-    experience_mode: str
+    rules: CampaignRules
     trace_id: str
     turn_id: str
     group_id: str

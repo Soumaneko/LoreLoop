@@ -5,7 +5,7 @@ import uuid
 
 from langgraph.graph import END, START, StateGraph
 from functools import cache
-from app.runtime.settings import canon_validation_enabled, experience_mode
+from app.runtime.settings import CampaignRules, current_rules
 
 from app.core.llm.errors import (
     LLMOutputParseError,
@@ -195,11 +195,15 @@ def _add_canon_validation_tail(
 
 def generate_turn_stream(
     user_input: str,
-    difficulty: Difficulty = "困难",
-    max_chars: int = 1500,
+    difficulty: Difficulty | None = None,
+    max_chars: int | None = None,
+    *,
+    rules: CampaignRules | None = None,
 ):
     with get_campaign_runtime().confirmation_lock:
-        yield from _generate_turn_stream(user_input, difficulty, max_chars)
+        if rules is None:
+            rules = current_rules(difficulty=difficulty, max_chars=max_chars)
+        yield from _generate_turn_stream(user_input, rules)
 
 
 def reroll_turn_stream(turn_id: str):
@@ -222,18 +226,16 @@ def reroll_turn_stream(turn_id: str):
             if prefix_snapshot is not None and not prefix_snapshot.has_fallback:
                 state = prepare_generation_state(
                     pending.user_input,
-                    pending.difficulty,
-                    pending.max_chars,
+                    pending.rules,
                 )
                 state["trace_id"] = trace_id
-                state["experience_mode"] = experience_mode()
                 hydrate_generation_prefix(state, prefix_snapshot)
                 reset_generation_suffix(state)
                 state.setdefault("events", []).extend(_prefix_replay_events(state))
                 yield from _stream_generation_graph(
                     state,
                     build_reroll_graph(
-                        canon_validation_is_enabled=canon_validation_enabled(),
+                        canon_validation_is_enabled=pending.rules.canon_validation_enabled,
                     ),
                     group_id=pending.group_id,
                     version_index=version_index,
@@ -241,8 +243,7 @@ def reroll_turn_stream(turn_id: str):
             else:
                 yield from _generate_turn_stream(
                     pending.user_input,
-                    pending.difficulty,
-                    pending.max_chars,
+                    pending.rules,
                     group_id=pending.group_id,
                     version_index=version_index,
                 )
@@ -274,7 +275,7 @@ def rephrase_turn_stream(turn_id: str):
             yield from _stream_generation_graph(
                 state,
                 build_rephrase_graph(
-                    canon_validation_is_enabled=canon_validation_enabled(),
+                    canon_validation_is_enabled=pending.rules.canon_validation_enabled,
                 ),
                 group_id=pending.group_id,
                 version_index=version_index,
@@ -301,7 +302,7 @@ def feedback_rewrite_stream(
     runtime = get_campaign_runtime()
     with runtime.confirmation_lock:
         pending, version_index = _retry_source(runtime, turn_id)
-        if len(source_scene_text) > pending.max_chars:
+        if len(source_scene_text) > pending.rules.max_chars:
             raise ValueError(
                 "source_scene_text exceeds pending max_chars"
             )
@@ -372,7 +373,7 @@ def feedback_rewrite_stream(
             yield from _stream_generation_graph(
                 state,
                 build_feedback_rewrite_graph(
-                    canon_validation_is_enabled=canon_validation_enabled(),
+                    canon_validation_is_enabled=pending.rules.canon_validation_enabled,
                 ),
                 group_id=pending.group_id,
                 version_index=version_index,
@@ -395,10 +396,6 @@ def _pending_context_state(
         if short_term_memory.recent_scenes
         else None
     )
-    # A derived rewrite (rephrase/feedback rewrite) refines an existing variant,
-    # so it inherits that variant's experience_mode and Director materials. Mode
-    # switching only affects brand-new generations (new turn, reroll), which run
-    # the full generation graph including the Director stage.
     uow = runtime.uow()
     return {
         "events": events,
@@ -410,9 +407,7 @@ def _pending_context_state(
         ),
         "runtime": runtime,
         "user_input": pending.user_input,
-        "difficulty": pending.difficulty,
-        "max_chars": pending.max_chars,
-        "experience_mode": pending.experience_mode,
+        "rules": pending.rules,
         "trace_id": trace_id,
         "current_state": pending.state_before,
         "short_term_memory": short_term_memory,
@@ -453,56 +448,34 @@ def _retry_source(runtime, turn_id: str):
 
 def _generate_turn_stream(
     user_input: str,
-    difficulty: Difficulty,
-    max_chars: int,
+    rules: CampaignRules,
     *,
     group_id: str | None = None,
     version_index: int = 1,
 ):
     runtime = get_campaign_runtime()
-    mode = experience_mode()
     cached_snapshot = runtime.generation_prefix_cache.get(
         runtime.generation_cache_epoch,
         user_input,
+        rules,
     )
-    state: dict[str, Any] | None = None
+    state = prepare_generation_state(user_input, rules)
     try:
         if cached_snapshot is not None and not cached_snapshot.has_fallback:
-            state = prepare_generation_state(
-                user_input,
-                difficulty,
-                max_chars,
-            )
-            state["experience_mode"] = mode
             hydrate_generation_prefix(state, cached_snapshot)
             reset_generation_suffix(state)
             state.setdefault("events", []).extend(_prefix_replay_events(state))
-            yield from _stream_generation_graph(
-                state,
-                build_reroll_graph(
-                    canon_validation_is_enabled=canon_validation_enabled(),
-                ),
-                group_id=group_id,
-                version_index=version_index,
-            )
+            build_graph = build_reroll_graph
         else:
-            state = prepare_generation_state(
-                user_input,
-                difficulty,
-                max_chars,
-            )
-            state["experience_mode"] = mode
-            yield from _stream_generation_graph(
-                state,
-                build_generation_graph(
-                    canon_validation_is_enabled=canon_validation_enabled(),
-                ),
-                group_id=group_id,
-                version_index=version_index,
-            )
+            build_graph = build_generation_graph
+        yield from _stream_generation_graph(
+            state,
+            build_graph(canon_validation_is_enabled=rules.canon_validation_enabled),
+            group_id=group_id,
+            version_index=version_index,
+        )
     finally:
-        if state is not None:
-            state["runtime_services"].stores.close()
+        state["runtime_services"].stores.close()
 
 
 def _stream_generation_graph(

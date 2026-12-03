@@ -1,3 +1,4 @@
+from app.runtime.settings import CampaignRules, save_canon_validation
 from app.tests.factories.domains import make_pending_turn
 from types import SimpleNamespace
 import pytest
@@ -75,7 +76,7 @@ def test_turn_confirmation_runs_director_pipeline_for_player_and_creator(campaig
     captured_modes = []
 
     def capture(pipeline_input, **_kwargs):
-        captured_modes.append(pipeline_input.pending.experience_mode)
+        captured_modes.append(pipeline_input.pending.rules.experience_mode)
         return iter(())
 
     monkeypatch.setattr(confirmation_graph, "_confirm_pipeline_locked", capture)
@@ -114,7 +115,7 @@ def test_opening_confirmation_always_runs_director_and_reset_flags(campaign_runt
             version_index=1,
             initialization_fingerprint=record.fingerprint,
             config=config,
-            experience_mode="player",
+            rules=CampaignRules(experience_mode="player"),
             current_state=_state(),
             scene_result=SceneWriterResult(scene_text="开场正文"),
         )
@@ -339,6 +340,8 @@ def test_confirmation_failure_rolls_back_fact_and_domain_writes_then_retries(cam
     computed_wave = confirmation_graph.stream_confirmation_graph
 
     def wave_with_setting_write(graph, state):
+        assert state["pending"].rules == pending.rules
+        assert not state["pending"].rules.canon_validation_enabled
         yield from computed_wave(graph, state)
         yield from confirmation_graph.merge_confirmation_node_update(
             state, setting_appearance_update_node(state),
@@ -372,6 +375,7 @@ def test_confirmation_failure_rolls_back_fact_and_domain_writes_then_retries(cam
         assert uow.director_event.get_by_id(event.event_id).current_situation == [initial_fact]
     assert runtime.history.get_transaction(pending.turn_id)["status"] == "failed"
     assert runtime.pending_turns.get(pending.turn_id) is pending
+    save_canon_validation({"enabled": True})
     monkeypatch.setattr(runtime.history, "record_confirmation", original)
     list(confirmation_graph.confirm_stream(pending.turn_id, scene_text=scene_text))
     assert runtime.history.get_transaction(pending.turn_id)["scene_text"] == scene_text
@@ -404,7 +408,7 @@ def test_saved_opening_survives_followup_failure_and_restart(campaign_runtime, m
         version_index=1,
         initialization_fingerprint=record.fingerprint,
         config=config,
-        experience_mode="player",
+        rules=CampaignRules(experience_mode="player"),
         current_state=_state(),
         scene_result=SceneWriterResult(scene_text="普通开场正文"),
     )

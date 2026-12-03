@@ -18,7 +18,7 @@ from app.domain.current_state import CurrentState
 from app.domain.director.schemas import DirectorStageResult
 from app.domain.narrative_composer.schemas import NarrativeComposerContext
 from app.domain.plot_outline.schemas import PlotOutlineResult
-from app.domain.roll.schemas import Difficulty
+from app.runtime.settings import CampaignRules
 from app.domain.roll_modifier.schemas import RollModifierBatch
 from app.domain.scene_writer.schemas import SceneWriterResult
 from app.domain.short_term_memory import ShortTermMemory
@@ -60,23 +60,23 @@ class GenerationPrefixSnapshot:
 class GenerationPrefixCache:
     def __init__(self, max_size: int = 16) -> None:
         self._max_size = max_size
-        self._cache: OrderedDict[tuple[int, str], GenerationPrefixSnapshot] = OrderedDict()
+        self._cache: OrderedDict[tuple[int, str, CampaignRules], GenerationPrefixSnapshot] = OrderedDict()
         self._lock = threading.Lock()
 
-    def get(self, epoch: int, user_input: str) -> GenerationPrefixSnapshot | None:
+    def get(self, epoch: int, user_input: str, rules: CampaignRules) -> GenerationPrefixSnapshot | None:
         with self._lock:
-            key = (epoch, user_input)
+            key = (epoch, user_input, rules)
             if key not in self._cache:
                 return None
             snapshot = self._cache.pop(key)
             self._cache[key] = snapshot
             return copy.deepcopy(snapshot)
 
-    def set(self, epoch: int, user_input: str, snapshot: GenerationPrefixSnapshot) -> None:
+    def set(self, epoch: int, user_input: str, rules: CampaignRules, snapshot: GenerationPrefixSnapshot) -> None:
         if snapshot.has_fallback:
             return
         with self._lock:
-            key = (epoch, user_input)
+            key = (epoch, user_input, rules)
             if key in self._cache:
                 self._cache.pop(key)
             elif len(self._cache) >= self._max_size:
@@ -94,9 +94,7 @@ class PendingTurn:
     group_id: str
     version_index: int
     user_input: str
-    difficulty: Difficulty
-    max_chars: int
-    experience_mode: str
+    rules: CampaignRules
     state_before: CurrentState
     context: NarrativeComposerContext
     outline: PlotOutlineResult
@@ -121,7 +119,7 @@ class PendingOpening:
     version_index: int
     initialization_fingerprint: str
     config: InitConfig
-    experience_mode: str
+    rules: CampaignRules
     current_state: CurrentState
     scene_result: SceneWriterResult
     confirmation_cache: dict[str, Any] = field(default_factory=dict)
@@ -487,8 +485,8 @@ class CampaignRuntime:
             return {
                 "group_id": pending.group_id,
                 "user_input": pending.user_input,
-                "difficulty": pending.difficulty,
-                "max_chars": pending.max_chars,
+                "difficulty": pending.rules.difficulty,
+                "max_chars": pending.rules.max_chars,
                 "discarded_turn_ids": discarded_turn_ids,
             }
 
@@ -549,9 +547,7 @@ class CampaignRuntime:
             "group_id": pending.group_id,
             "version_index": pending.version_index,
             "user_input": pending.user_input,
-            "difficulty": model_data(pending.difficulty),
-            "max_chars": pending.max_chars,
-            "experience_mode": pending.experience_mode,
+            "rules": model_data(pending.rules),
             "state_before": model_data(pending.state_before),
             "context": model_data(pending.context),
             "outline": model_data(pending.outline),
@@ -587,7 +583,7 @@ class CampaignRuntime:
             "version_index": pending.version_index,
             "initialization_fingerprint": pending.initialization_fingerprint,
             "config": model_data(pending.config),
-            "experience_mode": pending.experience_mode,
+            "rules": model_data(pending.rules),
             "current_state": model_data(pending.current_state),
             "scene_result": model_data(pending.scene_result),
             "original_scene_text": pending.original_scene_text,
@@ -614,9 +610,6 @@ class CampaignRuntime:
                     "group_id",
                     "version_index",
                     "user_input",
-                    "difficulty",
-                    "max_chars",
-                    "experience_mode",
                     "state_before",
                     "context",
                     "outline",
@@ -631,12 +624,15 @@ class CampaignRuntime:
                     "version_index",
                     "initialization_fingerprint",
                     "config",
-                    "experience_mode",
                     "current_state",
                     "scene_result",
                     "original_scene_text",
                 }
             )
+            if "rules" not in data:
+                required_fields.add("experience_mode")
+                if record["kind"] == "turn":
+                    required_fields.update(("difficulty", "max_chars"))
             missing_fields = sorted(required_fields.difference(data))
             if missing_fields:
                 raise RuntimeError(
@@ -644,6 +640,7 @@ class CampaignRuntime:
                     "does not match the current storage contract; missing fields: "
                     f"{', '.join(missing_fields)}"
                 )
+            rules = CampaignRules.from_settings(data.get("rules", data))
             if record.get("scene_text"):
                 data["scene_result"]["scene_text"] = record["scene_text"]
             if record["kind"] == "turn":
@@ -652,9 +649,7 @@ class CampaignRuntime:
                     group_id=data["group_id"],
                     version_index=data["version_index"],
                     user_input=data["user_input"],
-                    difficulty=data["difficulty"],
-                    max_chars=data["max_chars"],
-                    experience_mode=data["experience_mode"],
+                    rules=rules,
                     state_before=CurrentState.model_validate(data["state_before"]),
                     context=NarrativeComposerContext.model_validate(data["context"]),
                     outline=PlotOutlineResult.model_validate(data["outline"]),
@@ -748,7 +743,7 @@ class CampaignRuntime:
                     version_index=data["version_index"],
                     initialization_fingerprint=data["initialization_fingerprint"],
                     config=InitConfig.model_validate(data["config"]),
-                    experience_mode=data["experience_mode"],
+                    rules=rules,
                     current_state=CurrentState.model_validate(data["current_state"]),
                     scene_result=SceneWriterResult.model_validate(data["scene_result"]),
                     original_scene_text=data["original_scene_text"],

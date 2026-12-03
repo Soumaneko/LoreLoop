@@ -18,7 +18,7 @@ from app.runtime.initialization import commit_campaign_setup
 from app.runtime.initialization_draft import load_frozen_opening_preset
 from app.runtime.serialization import model_data
 from app.runtime.session import PendingOpening, get_campaign_runtime
-from app.runtime.settings import experience_mode
+from app.runtime.settings import current_rules
 
 from .initialization_state import InitializationState
 
@@ -187,6 +187,7 @@ def prepare_initialization_state(payload: dict[str, Any]) -> InitializationState
         "config": config,
         "campaign_setup": proposal,
         "core_memory": record.core_memory,
+        "rules": current_rules(),
         "initialization_record": record,
         "foundation_trace_id": str(uuid.uuid4()),
         "settings_trace_id": str(uuid.uuid4()),
@@ -237,7 +238,7 @@ def finalize_initialization_state(
         version_index=1,
         initialization_fingerprint=state["initialization_record"].fingerprint,
         config=state["config"],
-        experience_mode=experience_mode(),
+        rules=state["rules"],
         current_state=state["current_state"],
         scene_result=state["opening_scene"],
         token_usage={
