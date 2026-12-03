@@ -101,8 +101,9 @@ def _list_item_kept(item: Any) -> bool:
 
 
 def _maintenance_running(runtime: CampaignRuntime) -> bool:
-    counts = runtime.jobs.status_counts()
-    return bool(counts.get("queued") or counts.get("running"))
+    return bool(runtime.operations.list(
+        operation_type="maintenance_scene_summary", active_only=True, limit=1,
+    ))
 
 
 def load_player_records(view: str = "general") -> dict[str, Any]:
@@ -110,7 +111,7 @@ def load_player_records(view: str = "general") -> dict[str, Any]:
     if view not in RECORD_VIEWS:
         raise ClientValidationError(f"unknown records view: {view}")
     runtime = get_campaign_runtime()
-    with runtime.confirmation_lock:
+    with runtime.campaign_access():
         return _load_player_records(runtime, view=view)
 
 
@@ -164,7 +165,7 @@ def _load_player_records(runtime: CampaignRuntime, *, view: str = "general") -> 
 def load_player_events() -> dict[str, Any]:
     """Return Director Events for the owner's backstage browser."""
     runtime = get_campaign_runtime()
-    with runtime.confirmation_lock:
+    with runtime.campaign_access():
         with runtime.uow() as uow:
             with uow.director_event as store:
                 events = store.list_all()
@@ -265,7 +266,7 @@ def update_player_record(
         raise ClientValidationError("record_id is required")
     if not isinstance(payload, dict):
         raise ClientValidationError("payload must be an object")
-    with runtime.confirmation_lock:
+    with runtime.campaign_access():
         if kind == "continuity":
             result = _update_continuity(runtime, record_id, payload)
         elif kind == "npc":

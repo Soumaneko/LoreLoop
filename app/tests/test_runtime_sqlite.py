@@ -40,7 +40,6 @@ def test_runtime_services_creates_trace_isolated_gateways():
     services = RuntimeServices(
         stores=object(),
         gateway_factory=Gateway,
-        jobs=object(),
     )
 
     first = services.gateway(session_type="generation", turn_index=3)

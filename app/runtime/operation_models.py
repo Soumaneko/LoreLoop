@@ -47,7 +47,7 @@ class OperationEventWindow:
 class OperationEventBuffer:
     """Thread-safe, operation-scoped, bounded event history."""
 
-    def __init__(self, operation_id: str, *, max_events: int = 500) -> None:
+    def __init__(self, operation_id: str, *, max_events: int = 100) -> None:
         if max_events < 1:
             raise ValueError("max_events must be >= 1")
         self.operation_id = operation_id
@@ -108,11 +108,8 @@ class OperationSnapshot:
     started_at: str | None = None
     finished_at: str | None = None
     acknowledged_at: str | None = None
-    superseded_by_operation_id: str | None = None
     current_step: str | None = None
     request_id: str | None = None
-    requires_ack: bool = False
-    supersedes_recoverable_types: tuple[str, ...] = ()
     result: Any = None
     error_type: str | None = None
     error_message: str | None = None

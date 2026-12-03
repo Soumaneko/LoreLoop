@@ -281,7 +281,9 @@ class DebugHandler(TokenAuthedPlayerHandler):
                 job_type=job_type,
                 limit=limit,
             ),
-            "status_counts": get_campaign_runtime().jobs.status_counts(),
+            "status_counts": get_campaign_runtime().operations.status_counts(
+                operation_type="maintenance_scene_summary",
+            ),
         }
 
     def _start_confirmation_operation(self) -> str:

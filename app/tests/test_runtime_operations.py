@@ -88,7 +88,6 @@ def test_running_operation_cancels_at_checkpoint_without_emitting_failure():
         operation_id = manager.submit_stream(
             "generation",
             stream,
-            requires_ack=True,
         )
         assert waiting.wait(timeout=2)
 
@@ -168,7 +167,6 @@ def test_operation_manager_records_stream_failure_without_losing_prior_events(
         operation_id = manager.submit_stream(
             "confirmation",
             stream,
-            requires_ack=True,
         )
         snapshot = manager.wait(operation_id, timeout=2)
         batch = manager.read_events(operation_id)
@@ -203,7 +201,6 @@ def test_terminal_operation_remains_recoverable_until_acknowledged():
         operation_id = manager.submit_stream(
             "initialization_campaign_setup",
             stream,
-            requires_ack=True,
         )
         assert manager.wait(operation_id, timeout=2).status == "succeeded"
         background_id = manager.submit_stream("maintenance_scene_summary", stream)
@@ -220,6 +217,38 @@ def test_terminal_operation_remains_recoverable_until_acknowledged():
         assert manager.acknowledge(operation_id).acknowledged_at == (
             acknowledged.acknowledged_at
         )
+    finally:
+        manager.shutdown()
+
+
+def test_confirmation_recovery_retires_only_the_committed_draft_group():
+    manager = OperationManager("campaign-1", max_workers=1)
+    try:
+        def submit(operation_type, group, **metadata):
+            def stream():
+                if operation_type in {"generation", "rephrase"}:
+                    yield {"step": "scene_written", "data": {"group_id": group}}
+
+            operation_id = manager.submit_stream(
+                operation_type, stream, metadata={"group_id": group, **metadata},
+            )
+            manager.future(operation_id).result(timeout=2)
+            return operation_id
+
+        previous = submit("generation", "selected")
+        selected = submit("rephrase", "selected")
+        other = submit("generation", "other")
+        assert manager.get(previous).acknowledged_at is not None
+
+        preview = submit("confirmation", "selected", write_db=False)
+        assert manager.get(selected).acknowledged_at is None
+        manager.acknowledge(preview)
+
+        confirmation = submit("confirmation", "selected", write_db=True)
+        assert {op.operation_id for op in manager.list(recoverable_only=True)} == {
+            confirmation, other,
+        }
+        assert manager.get(selected).status == "succeeded"
     finally:
         manager.shutdown()
 
@@ -335,7 +364,6 @@ def test_player_pipeline_runs_as_recoverable_operation(monkeypatch, configured_r
     snapshot = runtime.operations.wait(operation_id, timeout=2)
     assert snapshot.status == "succeeded"
     assert snapshot.result == {"turn_id": "turn-1"}
-    assert snapshot.requires_ack is True
     if kind == "confirmation":
         assert snapshot.metadata["turn_id"] == pending.turn_id
     assert operation_id in {op.operation_id for op in runtime.operations.list(recoverable_only=True)}

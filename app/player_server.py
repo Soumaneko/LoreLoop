@@ -5,8 +5,6 @@ import hmac
 import html
 import mimetypes
 import os
-import select
-import socket
 import sys
 import tempfile
 from http import HTTPStatus
@@ -533,8 +531,6 @@ class PlayerHandler(BaseHTTPRequestHandler):
             try:
                 for event in events:
                     self._write_sse_payload({"ok": True, **event})
-                    if event["step"] == "publishing" and self._preset_client_disconnected():
-                        return
                 self._write_sse_payload({"ok": True, "step": "done"})
             finally:
                 events.close()
@@ -546,11 +542,6 @@ class PlayerHandler(BaseHTTPRequestHandler):
                 self._write_sse_payload({"ok": False, "error": {"code": code, "message": message}})
             except (BrokenPipeError, ConnectionResetError):
                 pass
-
-    def _preset_client_disconnected(self) -> bool:
-        # Check before resuming the generator past its publication boundary.
-        readable, _, _ = select.select([self.connection], [], [], 0)
-        return bool(readable) and not self.connection.recv(1, socket.MSG_PEEK)
 
     def _handle_player_json(self, fn, *, download_filename: str | None = None,
                             campaign_scoped: bool = True) -> None:
@@ -1002,11 +993,11 @@ class PlayerHandler(BaseHTTPRequestHandler):
         except (TypeError, ValueError):
             after_sequence = 0
         try:
-            runtime = get_campaign_runtime()
+            operations = get_campaign_runtime().operations
         except ClientValidationError as error:
             self._write_operation_start_error(error, player=player)
             return
-        operation = runtime.operations.get(operation_id)
+        operation = operations.get(operation_id)
         if operation is None or (
             player
             and operation.operation_type not in PLAYER_OPERATION_TYPES
@@ -1031,7 +1022,7 @@ class PlayerHandler(BaseHTTPRequestHandler):
         try:
             self._write_sse_payload({"ok": True, **started_event, "sequence": 0})
             while True:
-                batch = runtime.operations.read_events(
+                batch = operations.read_events(
                     operation_id,
                     after_sequence=after_sequence,
                     wait_timeout=15,
@@ -1073,7 +1064,7 @@ class PlayerHandler(BaseHTTPRequestHandler):
                     self._write_sse_payload({"ok": True, "step": "done"})
                     break
                 if batch.status == "failed":
-                    failed = runtime.operations.get(operation_id)
+                    failed = operations.get(operation_id)
                     code, message = self._project_operation_failure(failed)
                     error = {
                         "ok": False,

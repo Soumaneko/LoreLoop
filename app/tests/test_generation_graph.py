@@ -227,6 +227,8 @@ def test_feedback_rewrite_cancellation_after_first_event_closes_uow(
         ),
     )
 
+    uow = runtime.uow()
+    monkeypatch.setattr(runtime, "uow", lambda: uow)
     try:
         gen = generation_graph.feedback_rewrite_stream(
             turn_id,
@@ -237,9 +239,7 @@ def test_feedback_rewrite_cancellation_after_first_event_closes_uow(
         assert first["step"] == "feedback_rewrite_started"
         # Simulate SSE disconnect: abandon the generator without consuming rest.
         gen.close()
-        # The operation UoW must be unregistered even though only the first
-        # event was emitted.
-        assert len(runtime._active_uows) == 0
+        assert uow.is_closed
     finally:
         runtime.pending_turns.remove(turn_id)
 

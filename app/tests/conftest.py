@@ -52,7 +52,6 @@ def configure_runtime_services(monkeypatch, campaign_runtime):
         services = RuntimeServices(
             stores=stores,
             gateway_factory=gateway_factory or runtime.gateway_factory,
-            jobs=runtime.jobs,
         )
         monkeypatch.setattr(runtime, "services", services)
         return services

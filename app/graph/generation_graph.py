@@ -402,7 +402,6 @@ def _pending_context_state(
         "runtime_services": RuntimeServices(
             stores=uow,
             gateway_factory=runtime.services.gateway_factory,
-            jobs=runtime.services.jobs,
             diagnostics=runtime.services.diagnostics,
         ),
         "runtime": runtime,

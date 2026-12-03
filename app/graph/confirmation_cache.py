@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from concurrent.futures import Future
 from typing import Any, Callable, Mapping, TypedDict, TypeVar, cast
 
 from app.domain.action_preview.schemas import ActionPreviewResult
@@ -51,9 +50,6 @@ _SLOT_CATEGORIES: dict[str, frozenset[str]] = {
         "existing_npc_profiles",
     }),
     "scheduled_work": frozenset({
-        "scene_summary_future",
-        "scene_summary_job_id",
-        "scene_summary_operation_id",
     }),
 }
 
@@ -96,9 +92,6 @@ class ConfirmationCacheData(TypedDict, total=False):
     existing_npc_profiles: list[NPCProfile]
     director_npc_profile_ids: list[str]
     confirmed_director_npc_drafts: list[DirectorNPCDraft]
-    scene_summary_future: Future[Any]
-    scene_summary_job_id: str | None
-    scene_summary_operation_id: str | None
     continuity_projection: ContinuityProjection
     recorded_setting_ids: list[str]
 

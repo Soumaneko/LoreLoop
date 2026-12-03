@@ -195,12 +195,19 @@ def test_compile_interruption_preserves_published_and_draft(repository, monkeypa
 
         monkeypatch.setattr(Path, "unlink", fail_draft_cleanup)
 
-    def disconnected(_handler):
-        if interruption == "changed_draft":
-            user_opening_presets.update_user_opening_preset(key, {**payload, "description": "更新的草稿"})
-        return interruption == "disconnect"
+    write_event = player_server.PlayerHandler._write_sse_payload
 
-    monkeypatch.setattr(player_server.PlayerHandler, "_preset_client_disconnected", disconnected)
+    def write_at_publication(handler, event):
+        if event.get("step") == "publishing":
+            if interruption == "changed_draft":
+                user_opening_presets.update_user_opening_preset(
+                    key, {**payload, "description": "更新的草稿"},
+                )
+            if interruption == "disconnect":
+                raise BrokenPipeError
+        write_event(handler, event)
+
+    monkeypatch.setattr(player_server.PlayerHandler, "_write_sse_payload", write_at_publication)
     response = _request("POST", path, payload)
     assert response.recorded_headers["Content-Type"] == "text/event-stream"
     frames = [json.loads(line[6:]) for line in response.wfile.getvalue().decode().splitlines()
@@ -213,7 +220,7 @@ def test_compile_interruption_preserves_published_and_draft(repository, monkeypa
     elif interruption == "cleanup_failed":
         assert frames[-1]["error"]["code"] == "file_access_failed"
     else:
-        assert frames[-1]["step"] == "publishing"
+        assert all(event.get("step") != "publishing" for event in frames)
     detail = user_opening_presets.get_user_opening_preset(key)
     assert detail["published"] == original["published"]
     assert published_path.read_bytes() == original_bytes
@@ -227,7 +234,6 @@ def test_compile_stream_publishes_and_preserves_authored_preview(repository, mon
     }]}
     key = user_opening_presets.create_user_opening_preset(payload)["id"]
     calls, _ = _mock_compiler_gateway(monkeypatch)
-    monkeypatch.setattr(player_server.PlayerHandler, "_preset_client_disconnected", lambda self: False)
     response = _request("POST", f"{BASE}/{key}/compile", payload, handler_class=debug_server.DebugHandler)
     frames = [json.loads(line[6:]) for line in response.wfile.getvalue().decode().splitlines()
               if line.startswith("data: ")]

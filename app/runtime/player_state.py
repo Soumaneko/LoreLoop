@@ -153,7 +153,7 @@ def _history_page(runtime: CampaignRuntime, *, before_turn_index=None, limit=5):
 def load_player_state() -> dict[str, Any]:
     """Return the allow-listed campaign projection used by the player UI."""
     runtime = get_campaign_runtime()
-    with runtime.confirmation_lock:
+    with runtime.campaign_access():
         return _load_player_state(runtime)
 
 
@@ -166,7 +166,7 @@ def load_player_history(
     if limit < 1 or limit > 20:
         raise ValueError("history limit must be between 1 and 20")
     runtime = get_campaign_runtime()
-    with runtime.confirmation_lock:
+    with runtime.campaign_access():
         return _history_page(
             runtime,
             before_turn_index=before_turn_index,
@@ -177,28 +177,30 @@ def load_player_history(
 def load_confirmation_outcome(save_id: str, turn_id: str) -> dict[str, str]:
     """Read this variant's durable confirmation result, including after restart."""
     runtime = get_campaign_runtime()
-    if not save_id or not turn_id or save_id != runtime.campaign_id:
-        return {"outcome": "unknown"}
-    if runtime._restore_error:
-        if runtime.history.get_control_state()["restore_target"] is not None:
+    if not runtime._lifecycle_lock.acquire(blocking=False):
+        return {"outcome": "in_progress"}
+    try:
+        if not save_id or not turn_id or save_id != runtime.campaign_id:
             return {"outcome": "unknown"}
-    elif runtime._restore_gate_closed:
-        return {"outcome": "in_progress"}
-    record = runtime.history.get_transaction(turn_id)
-    status = record["status"] if record else None
-    if status != "completed" and any(
-        operation.operation_type == "confirmation"
-        and operation.metadata.get("turn_id") == turn_id
-        for operation in runtime.operations.list(active_only=True)
-    ):
-        return {"outcome": "in_progress"}
-    outcome = {
-        "completed": "confirmed",
-        "failed": "not_confirmed",
-        "awaiting_confirm": "not_confirmed",
-        "confirming": "in_progress",
-    }.get(status, "unknown")
-    return {"outcome": outcome}
+        if runtime.stores.is_closed and runtime.history.get_control_state()["restore_target"] is not None:
+            return {"outcome": "unknown"}
+        record = runtime.history.get_transaction(turn_id)
+        status = record["status"] if record else None
+        if status != "completed" and any(
+            operation.operation_type == "confirmation"
+            and operation.metadata.get("turn_id") == turn_id
+            for operation in runtime.operations.list(active_only=True)
+        ):
+            return {"outcome": "in_progress"}
+        outcome = {
+            "completed": "confirmed",
+            "failed": "not_confirmed",
+            "awaiting_confirm": "not_confirmed",
+            "confirming": "in_progress",
+        }.get(status, "unknown")
+        return {"outcome": outcome}
+    finally:
+        runtime._lifecycle_lock.release()
 
 
 def _pending_scene_projection(pending) -> dict[str, str | None]:

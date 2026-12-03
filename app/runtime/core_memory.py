@@ -19,7 +19,7 @@ from app.runtime.session import get_campaign_runtime
 def load_core_memory_items() -> dict[str, Any]:
     """Return the current Core Memory items for the creator editor."""
     runtime = get_campaign_runtime()
-    with runtime.confirmation_lock:
+    with runtime.campaign_access():
         with runtime.uow() as uow:
             core_memory = uow.core_memory.load()
     return {
@@ -38,7 +38,7 @@ def save_core_memory_items(payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(raw_items, list):
         raise ClientValidationError("items must be a list")
     runtime = get_campaign_runtime()
-    with runtime.confirmation_lock:
+    with runtime.campaign_access():
         with runtime.uow() as uow:
             core_memory = uow.core_memory.load()
             if core_memory is None:

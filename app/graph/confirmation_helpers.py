@@ -245,7 +245,6 @@ def prepare_confirmation_state(
         runtime_services = RuntimeServices(
             stores=stores,
             gateway_factory=runtime.services.gateway_factory,
-            jobs=runtime.services.jobs,
             diagnostics=runtime.services.diagnostics,
         )
     stores = runtime_services.stores

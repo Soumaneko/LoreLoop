@@ -30,7 +30,6 @@ from app.runtime.paths import (
 from app.runtime.campaign_open import open_campaign_resources
 from app.runtime.services import RuntimeServices
 from app.runtime.uow import CampaignUnitOfWork
-from app.runtime.jobs import MaintenanceJobCoordinator
 from app.runtime.operations import OperationManager
 from app.runtime.model_config import _CONFIG_WRITE_LOCK, effective_gateway_factory
 from app.core.client_error import ClientValidationError
@@ -59,6 +58,7 @@ class GenerationPrefixSnapshot:
 
 class GenerationPrefixCache:
     def __init__(self, max_size: int = 16) -> None:
+        self.epoch = 0
         self._max_size = max_size
         self._cache: OrderedDict[tuple[int, str, CampaignRules], GenerationPrefixSnapshot] = OrderedDict()
         self._lock = threading.Lock()
@@ -83,8 +83,9 @@ class GenerationPrefixCache:
                 self._cache.popitem(last=False)
             self._cache[key] = copy.deepcopy(snapshot)
 
-    def clear(self) -> None:
+    def invalidate(self) -> None:
         with self._lock:
+            self.epoch += 1
             self._cache.clear()
 
 
@@ -277,80 +278,39 @@ class CampaignRuntime:
             diagnostics=self.diagnostics,
             history=self.history,
         )
-        self.jobs = MaintenanceJobCoordinator(
-            max_workers=max_workers,
-            operation_manager=self.operations,
-        )
-        self.generation_cache_epoch: int = 0
         # Runtime-local generation key for the prefix cache.
         self.generation_prefix_cache = GenerationPrefixCache(max_size=16)
         self._rebuild_runtime_services()
         self._confirmation_lock = threading.RLock()
         self._lifecycle_lock = threading.RLock()
-        self._save_task_owner: int | None = None
-        self._active_uows: set[object] = set()
-        self._active_uows_cv = threading.Condition(threading.RLock())
-        self._restore_gate_closed = False
-        self._restore_error: str | None = None
+        self._saving = False
         self._on_save_played = None
         self._configure_pending_persistence()
         self._restore_pending_transactions()
 
     def uow(self, *, write: bool = False) -> CampaignUnitOfWork:
-        """Create and register one owned connection before restore can pause it."""
-        with self._active_uows_cv:
-            if self._restore_gate_closed:
-                raise RuntimeError(self._restore_error or "offline restore in progress")
-            uow = CampaignUnitOfWork(self.paths, write=write, runtime_ref=self)
-            self._active_uows.add(uow)
-            return uow
-
-    def _unregister_uow(self, uow: object) -> None:
-        with self._active_uows_cv:
-            self._active_uows.discard(uow)
-            self._active_uows_cv.notify_all()
-
-    def _wait_for_active_uows(self, *, timeout: float | None = 30.0) -> None:
-        with self._active_uows_cv:
-            if not self._active_uows_cv.wait_for(lambda: not self._active_uows, timeout):
-                raise RuntimeError(f"quiesce timeout: {len(self._active_uows)} active UoW(s) did not close")
+        return CampaignUnitOfWork(self.paths, write=write)
 
     @contextmanager
-    def _pause_connections(self, *, reject_active_operations: bool = False):
-        """Stop submissions, drain owned work, then pause connection creation."""
-        with self._lifecycle_lock:
+    def save_task(self, *, reject_active_operations: bool = True):
+        """Reserve the save, drain accepted workers, then exclude synchronous access."""
+        if not self._lifecycle_lock.acquire(blocking=False):
+            raise ClientValidationError("Another save management task is already running")
+        try:
             if reject_active_operations and self.has_active_operations():
                 raise ClientValidationError(
                     "Current save has an active operation. Wait for it to finish."
                 )
-            owner = threading.get_ident()
-            if self._save_task_owner not in (None, owner):
-                raise ClientValidationError("Another save management task is already running")
-            previous_owner = self._save_task_owner
-            self._save_task_owner = owner
-        try:
-            self.operations.wait_for_idle()
-            self.jobs.wait_for_idle()
-            with self._confirmation_lock:
-                with self._active_uows_cv:
-                    self._restore_gate_closed = True
-                    self._restore_error = None
-                try:
-                    self._wait_for_active_uows()
+            previous = self._saving
+            self._saving = True
+            try:
+                self.operations.wait_for_idle()
+                with self._confirmation_lock:
                     yield
-                except BaseException as exc:
-                    if self.stores.is_closed:
-                        self._restore_error = f"{type(exc).__name__}: {exc}"
-                    raise
-                finally:
-                    with self._active_uows_cv:
-                        self._restore_gate_closed = self.stores.is_closed
-                        if not self._restore_gate_closed:
-                            self._restore_error = None
-                        self._active_uows_cv.notify_all()
+            finally:
+                self._saving = previous
         finally:
-            with self._lifecycle_lock:
-                self._save_task_owner = previous_owner
+            self._lifecycle_lock.release()
 
     def _run_offline_restore(self, fn: Callable[[], Any]) -> Any:
         """Close connections, install files, and reopen complete saved progress."""
@@ -389,11 +349,19 @@ class CampaignRuntime:
         """Serialize commits inside this campaign while allowing other runtimes."""
         return self._confirmation_lock
 
+    @contextmanager
+    def campaign_access(self):
+        """Keep a synchronous save request on the campaign it entered with."""
+        with self.operation_submission(), self._confirmation_lock:
+            yield
+
+    @property
+    def generation_cache_epoch(self) -> int:
+        return self.generation_prefix_cache.epoch
+
     def invalidate_generation_cache(self) -> None:
         """Advance epoch and clear runtime-level generation prefix cache on canonical mutations."""
-        with self._lifecycle_lock:
-            self.generation_cache_epoch += 1
-            self.generation_prefix_cache.clear()
+        self.generation_prefix_cache.invalidate()
 
     def has_pending_content(self) -> bool:
         return bool(len(self.pending_turns) or len(self.pending_openings))
@@ -407,28 +375,20 @@ class CampaignRuntime:
 
     def replace_gateway_factory(self, factory, *, persist=None) -> None:
         """Atomically install model settings for future pipeline work."""
-        with self._lifecycle_lock:
-            if self._save_task_owner is not None:
-                raise ClientValidationError("A save management task is currently running")
-            if self.has_active_operations():
-                raise ClientValidationError(
-                    "模型任务正在运行，请等待当前生成、确认或维护完成后再修改配置"
-                )
-            with self._confirmation_lock:
-                self.jobs.wait_for_idle()
-                if persist is not None:
-                    persist()
-                set_session_id = getattr(factory, "set_session_id", None)
-                if set_session_id is not None:
-                    set_session_id(self.campaign_id)
-                self.gateway_factory = factory
-                self.diagnostics = getattr(
-                    factory,
-                    "diagnostic_logger",
-                    self.diagnostics,
-                )
-                self.operations.diagnostics = self.diagnostics
-                self._rebuild_runtime_services(gateway_factory=factory)
+        with self.save_task():
+            if persist is not None:
+                persist()
+            set_session_id = getattr(factory, "set_session_id", None)
+            if set_session_id is not None:
+                set_session_id(self.campaign_id)
+            self.gateway_factory = factory
+            self.diagnostics = getattr(
+                factory,
+                "diagnostic_logger",
+                self.diagnostics,
+            )
+            self.operations.diagnostics = self.diagnostics
+            self._rebuild_runtime_services(gateway_factory=factory)
 
     def configure_save_touch(self, callback) -> None:
         self._on_save_played = callback
@@ -446,36 +406,21 @@ class CampaignRuntime:
     @contextmanager
     def operation_submission(self):
         """Serialize pipeline submission against save lifecycle mutations."""
-        with self._lifecycle_lock:
-            if self._save_task_owner is not None:
-                raise ClientValidationError("A save management task is currently running")
-            with self._active_uows_cv:
-                if self._restore_gate_closed:
-                    raise RuntimeError(
-                        self._restore_error or "offline restore in progress"
-                    )
-            yield
-
-    @contextmanager
-    def save_task(self):
-        """Reserve this runtime while a save is copied, moved, or archived."""
-        with self._lifecycle_lock:
-            if self._save_task_owner is not None:
-                raise ClientValidationError("Another save management task is already running")
-            if self.has_active_operations():
-                raise ClientValidationError(
-                    "Current save has an active operation. Wait for it to finish."
-                )
-            self._save_task_owner = threading.get_ident()
+        if self._saving:
+            raise ClientValidationError("A save management task is currently running")
+        campaign = self.operations
+        self._lifecycle_lock.acquire()
         try:
-            with self._confirmation_lock:
-                yield
+            if self._saving or campaign is not self.operations:
+                raise ClientValidationError("A save management task is currently running")
+            if self.stores.is_closed:
+                raise ClientValidationError("The save is closed. Reopen it or retry the interrupted restore.")
+            yield
         finally:
-            with self._lifecycle_lock:
-                self._save_task_owner = None
+            self._lifecycle_lock.release()
 
     def discard_pending_turn(self, turn_id: str) -> dict[str, Any]:
-        with self._confirmation_lock:
+        with self.campaign_access():
             pending = self.pending_turns.get(turn_id)
             if pending is None:
                 raise ClientValidationError("Pending turn not found")
@@ -495,7 +440,7 @@ class CampaignRuntime:
         turn_id: str,
         scene_text: str | None,
     ) -> dict[str, Any]:
-        with self._confirmation_lock:
+        with self.campaign_access():
             pending = self.pending_turns.get(turn_id)
             opening = self.pending_openings.get(turn_id)
             selected = pending or opening
@@ -766,7 +711,7 @@ class CampaignRuntime:
             self._persist_pending_turn(pending)
         else:
             self._persist_pending_opening(pending)
-        self.jobs.wait_for_idle()
+        self.operations.wait_for_idle(operation_type="maintenance_scene_summary")
         self.history.begin_confirmation(
             pending.turn_id,
             write_db=write_db,
@@ -780,18 +725,17 @@ class CampaignRuntime:
         self._touch_save_played()
 
     def undo(self) -> dict[str, Any]:
-        with self._pause_connections():
+        with self.save_task(reject_active_operations=False):
             if self.has_pending_content():
                 raise ClientValidationError("Confirm or discard pending content before undo")
             result = self._run_offline_restore(lambda: self.history.undo())
             self._restore_pending_transactions()
-            self._restart_jobs()
             self.invalidate_generation_cache()
             self._touch_save_played()
             return result
 
     def redo(self) -> dict[str, Any]:
-        with self._pause_connections():
+        with self.save_task(reject_active_operations=False):
             restored_ids = set(self.history.redo_pending_turn_ids())
             pending_ids = {
                 *(pending.turn_id for pending in self.pending_turns.values()),
@@ -802,7 +746,6 @@ class CampaignRuntime:
             result = self._run_offline_restore(lambda: self.history.redo())
             self.pending_turns.clear(discard=False)
             self.pending_openings.clear(discard=False)
-            self._restart_jobs()
             self.invalidate_generation_cache()
             self._touch_save_played()
             return result
@@ -816,31 +759,19 @@ class CampaignRuntime:
         self.services = RuntimeServices(
             stores=self.stores,
             gateway_factory=gateway_factory or self.gateway_factory,
-            jobs=self.jobs,
             diagnostics=self.diagnostics,
-            uow_factory=self.uow,
         )
-
-    def _restart_jobs(self) -> None:
-        self.jobs.shutdown(wait=True)
-        self.jobs = MaintenanceJobCoordinator(
-            max_workers=self._max_workers,
-            operation_manager=self.operations,
-        )
-        self._rebuild_runtime_services()
 
     def reconfigure(self, campaign_id: str, paths: CampaignPaths) -> None:
         """Prepare the target first, reopening the old save if activation fails."""
-        with self._pause_connections(reject_active_operations=True):
+        with self.save_task():
             opened = open_campaign_resources(paths)
             old_campaign_id, old_paths = self.campaign_id, self.paths
             self.operations.shutdown(wait=True)
-            self.jobs.shutdown(wait=True)
             self.stores.close()
             try:
                 self._activate_campaign(campaign_id, paths, opened)
             except BaseException:
-                self.jobs.shutdown(wait=True)
                 self.operations.shutdown(wait=True)
                 self.stores.close()
                 self._activate_campaign(old_campaign_id, old_paths, open_campaign_resources(old_paths))
@@ -853,9 +784,6 @@ class CampaignRuntime:
             self.operations = OperationManager(
                 campaign_id, max_workers=self._max_workers,
                 diagnostics=self.diagnostics, history=self.history,
-            )
-            self.jobs = MaintenanceJobCoordinator(
-                max_workers=self._max_workers, operation_manager=self.operations,
             )
             set_session_id = getattr(self.gateway_factory, "set_session_id", None)
             if set_session_id is not None:
@@ -871,11 +799,9 @@ class CampaignRuntime:
             raise
 
     def close(self) -> None:
-        with self._pause_connections():
+        with self.save_task(reject_active_operations=False):
             self.operations.shutdown(wait=True)
-            self.jobs.shutdown(wait=True)
             self.stores.close()
-            self._restore_error = "Runtime is closed"
 
     def begin_shutdown(self) -> int:
         return self.operations.cancel_active(stop_accepting_new=True)

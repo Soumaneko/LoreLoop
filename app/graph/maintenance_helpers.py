@@ -33,7 +33,6 @@ def prepare_scene_summary_state(
         services = RuntimeServices(
             stores=uow,
             gateway_factory=runtime.services.gateway_factory,
-            jobs=runtime.services.jobs,
             diagnostics=runtime.services.diagnostics,
         )
     return {

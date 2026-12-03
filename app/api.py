@@ -81,9 +81,9 @@ from app.runtime.saves import (
     switch_save,
 )
 from app.runtime.session import get_campaign_runtime
-from app.runtime.jobs import JobStatus
 from app.runtime.operation_models import OperationStatus
 from app.runtime.operation_types import operation_policy
+from app.runtime.operations import maintenance_job_payload
 
 
 def _submit_managed_operation(
@@ -93,7 +93,6 @@ def _submit_managed_operation(
     *args,
     request_id: str | None = None,
     metadata: dict | None = None,
-    supersedes_recoverable_types: tuple[str, ...] | None = None,
     **kwargs,
 ) -> str:
     policy = operation_policy(operation_type)
@@ -107,12 +106,6 @@ def _submit_managed_operation(
             *args,
             request_id=request_id,
             exclusive_key=policy.exclusive_key,
-            requires_ack=policy.requires_ack,
-            supersedes_recoverable_types=(
-                policy.supersedes
-                if supersedes_recoverable_types is None
-                else supersedes_recoverable_types
-            ),
             metadata=metadata,
             **kwargs,
         )
@@ -144,21 +137,22 @@ def _start_pending_variant_operation(
     request_id: str | None = None,
 ) -> str:
     runtime = get_campaign_runtime()
-    pending = runtime.pending_turns.get(turn_id)
-    if pending is None:
-        raise ClientValidationError("Pending turn not found. Generate a scene before retrying.")
-    return _submit_managed_operation(
-        operation_type,
-        stream_factory,
-        turn_id,
-        request_id=request_id,
-        metadata={
-            "turn_id": turn_id,
-            "group_id": pending.group_id,
-            "user_input": pending.user_input,
-            "retry_mode": operation_type,
-        },
-    )
+    with runtime.operation_submission():
+        pending = runtime.pending_turns.get(turn_id)
+        if pending is None:
+            raise ClientValidationError("Pending turn not found. Generate a scene before retrying.")
+        return _submit_managed_operation(
+            operation_type,
+            stream_factory,
+            turn_id,
+            request_id=request_id,
+            metadata={
+                "turn_id": turn_id,
+                "group_id": pending.group_id,
+                "user_input": pending.user_input,
+                "retry_mode": operation_type,
+            },
+        )
 
 
 def start_rephrase_operation(
@@ -195,22 +189,23 @@ def start_feedback_rewrite_operation(
     request_id: str | None = None,
 ) -> str:
     runtime = get_campaign_runtime()
-    pending = runtime.pending_turns.get(turn_id)
-    if pending is None:
-        raise ClientValidationError("Pending turn not found. Generate a scene before rewriting.")
-    return _submit_managed_operation(
-        "feedback_rewrite",
-        feedback_rewrite_stream,
-        turn_id,
-        source_scene_text=source_scene_text,
-        user_feedback=user_feedback,
-        request_id=request_id,
-        metadata={
-            "turn_id": turn_id,
-            "group_id": pending.group_id,
-            "user_input": pending.user_input,
-        },
-    )
+    with runtime.operation_submission():
+        pending = runtime.pending_turns.get(turn_id)
+        if pending is None:
+            raise ClientValidationError("Pending turn not found. Generate a scene before rewriting.")
+        return _submit_managed_operation(
+            "feedback_rewrite",
+            feedback_rewrite_stream,
+            turn_id,
+            source_scene_text=source_scene_text,
+            user_feedback=user_feedback,
+            request_id=request_id,
+            metadata={
+                "turn_id": turn_id,
+                "group_id": pending.group_id,
+                "user_input": pending.user_input,
+            },
+        )
 
 
 def start_opening_rewrite_operation(
@@ -219,24 +214,25 @@ def start_opening_rewrite_operation(
     request_id: str | None = None,
 ) -> str:
     runtime = get_campaign_runtime()
-    pending = runtime.pending_openings.get(turn_id)
-    if pending is None:
-        raise ClientValidationError("Pending opening not found.")
-    variants = runtime.pending_openings.variants(pending.group_id)
-    version_index = max(item.version_index for item in variants) + 1
-    return _submit_managed_operation(
-        "opening_rewrite",
-        rewrite_opening_stream,
-        turn_id,
-        request_id=request_id,
-        metadata={
-            "turn_id": turn_id,
-            "group_id": pending.group_id,
-            "version_index": version_index,
-            "opening": True,
-            "user_input": "",
-        },
-    )
+    with runtime.operation_submission():
+        pending = runtime.pending_openings.get(turn_id)
+        if pending is None:
+            raise ClientValidationError("Pending opening not found.")
+        variants = runtime.pending_openings.variants(pending.group_id)
+        version_index = max(item.version_index for item in variants) + 1
+        return _submit_managed_operation(
+            "opening_rewrite",
+            rewrite_opening_stream,
+            turn_id,
+            request_id=request_id,
+            metadata={
+                "turn_id": turn_id,
+                "group_id": pending.group_id,
+                "version_index": version_index,
+                "opening": True,
+                "user_input": "",
+            },
+        )
 
 
 def start_confirmation_operation(
@@ -247,26 +243,27 @@ def start_confirmation_operation(
     request_id: str | None = None,
 ) -> str:
     runtime = get_campaign_runtime()
-    pending = runtime.pending_turns.get(turn_id)
-    opening = runtime.pending_openings.get(turn_id)
-    selected = pending or opening
-    if selected is None:
-        raise ClientValidationError("Pending turn not found. Generate a scene before confirming.")
-    return _submit_managed_operation(
-        "confirmation",
-        confirm_stream,
-        turn_id,
-        write_db=write_db,
-        scene_text=scene_text,
-        request_id=request_id,
-        supersedes_recoverable_types=(None if write_db else ()),
-        metadata={
-            "turn_id": turn_id,
-            "kind": "turn" if pending is not None else "opening",
-            "user_input": getattr(selected, "user_input", ""),
-            "write_db": write_db,
-        },
-    )
+    with runtime.operation_submission():
+        pending = runtime.pending_turns.get(turn_id)
+        opening = runtime.pending_openings.get(turn_id)
+        selected = pending or opening
+        if selected is None:
+            raise ClientValidationError("Pending turn not found. Generate a scene before confirming.")
+        return _submit_managed_operation(
+            "confirmation",
+            confirm_stream,
+            turn_id,
+            write_db=write_db,
+            scene_text=scene_text,
+            request_id=request_id,
+            metadata={
+                "turn_id": turn_id,
+                "kind": "turn" if pending is not None else "opening",
+                "user_input": getattr(selected, "user_input", ""),
+                "write_db": write_db,
+                "group_id": selected.group_id,
+            },
+        )
 
 
 def save_pending_scene_edit(
@@ -415,22 +412,24 @@ def list_operations(
 
 
 def get_maintenance_job(job_id: str) -> dict | None:
-    job = get_campaign_runtime().jobs.get(job_id)
-    return job.as_dict() if job is not None else None
+    operation = get_campaign_runtime().operations.get(job_id)
+    if operation is None or operation.operation_type != "maintenance_scene_summary":
+        return None
+    return maintenance_job_payload(operation)
 
 
 def list_maintenance_jobs(
     *,
-    status: JobStatus | None = None,
+    status: OperationStatus | None = None,
     job_type: str | None = None,
     limit: int = 100,
 ) -> list[dict]:
+    if job_type not in (None, "scene_summary"):
+        return []
     return [
-        job.as_dict()
-        for job in get_campaign_runtime().jobs.list(
-            status=status,
-            job_type=job_type,
-            limit=limit,
+        maintenance_job_payload(operation)
+        for operation in get_campaign_runtime().operations.list(
+            status=status, operation_type="maintenance_scene_summary", limit=limit,
         )
     ]
 

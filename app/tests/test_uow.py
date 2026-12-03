@@ -153,14 +153,6 @@ class _CommitFailingConn:
         raise sqlite3.OperationalError("injected commit failure")
 
 
-class _RecordingRuntimeRef:
-    def __init__(self):
-        self.unregistered = []
-
-    def _unregister_uow(self, uow):
-        self.unregistered.append(uow)
-
-
 def test_commit_failure_still_releases_resources(tmp_path, monkeypatch):
     paths = _paths(tmp_path)
     captured = {}
@@ -172,8 +164,7 @@ def test_commit_failure_still_releases_resources(tmp_path, monkeypatch):
         return _CommitFailingConn(conn)
 
     monkeypatch.setattr(uow_module, "connect_sqlite", failing_connect)
-    ref = _RecordingRuntimeRef()
-    uow = CampaignUnitOfWork(paths, write=True, runtime_ref=ref)
+    uow = CampaignUnitOfWork(paths, write=True)
     with pytest.raises(sqlite3.OperationalError, match="injected commit failure"):
         with uow:
             conn = uow._get_conn()
@@ -184,6 +175,5 @@ def test_commit_failure_still_releases_resources(tmp_path, monkeypatch):
 
     # Commit raised inside __exit__, yet the UoW must still be fully released:
     assert uow.is_closed
-    assert ref.unregistered == [uow]
     with pytest.raises(sqlite3.ProgrammingError):
         captured["real_conn"].execute("SELECT 1")

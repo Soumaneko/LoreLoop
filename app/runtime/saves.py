@@ -180,7 +180,7 @@ class SaveManager:
 
     def copy(self, save_id: str, name: str = "") -> SaveInfo:
         source_id = self._validate_save_id(save_id)
-        with self._require_runtime()._pause_connections(reject_active_operations=True), self._lock:
+        with self._require_runtime().save_task(), self._lock:
             source = self._require_save(source_id)
             if str(name).strip():
                 clean_name = self._available_name(name)
@@ -255,7 +255,7 @@ class SaveManager:
     def export_to(self, save_id: str, destination: str | Path) -> ArchiveInspection:
         clean_id = self._validate_save_id(save_id)
         destination_path = Path(destination)
-        with self._require_runtime()._pause_connections(reject_active_operations=True), self._lock:
+        with self._require_runtime().save_task(), self._lock:
             source = self._require_save(clean_id)
             destination_path.parent.mkdir(parents=True, exist_ok=True)
             temporary = destination_path.with_name(

@@ -34,11 +34,9 @@ class CampaignUnitOfWork:
         paths: CampaignPaths,
         *,
         write: bool = False,
-        runtime_ref: object | None = None,
     ):
         self.paths = paths
         self.write = write
-        self._runtime_ref: object | None = runtime_ref
         self._conn: sqlite3.Connection | None = None
         self._stores: dict[str, object] = {}
         self._closed = False
@@ -148,15 +146,6 @@ class CampaignUnitOfWork:
                 pass
         self._conn = None
         self._stores.clear()
-        # Notify runtime that this operation UoW has exited (quiesce waiter)
-        ref = self._runtime_ref
-        if ref is not None:
-            try:
-                ref._unregister_uow(self)  # type: ignore[attr-defined]
-            except Exception:
-                pass
-            self._runtime_ref = None
-
     def __enter__(self) -> "CampaignUnitOfWork":
         if self._closed:
             raise RuntimeError("UoW is closed")

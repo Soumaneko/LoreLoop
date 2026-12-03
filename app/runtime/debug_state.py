@@ -1,3 +1,4 @@
+from .operations import maintenance_job_payload
 from .current_state_access import load_effective_current_state
 from .serialization import model_data
 from .session import get_campaign_runtime
@@ -6,7 +7,7 @@ from .settings import current_rules
 
 def load_debug_state() -> dict:
     runtime = get_campaign_runtime()
-    with runtime.confirmation_lock:
+    with runtime.campaign_access():
         return _load_debug_state(runtime)
 
 
@@ -144,7 +145,9 @@ def _load_debug_state(runtime) -> dict:
         ],
         "pending_openings": pending_openings,
         "maintenance_jobs": [
-            job.as_dict() for job in runtime.jobs.list(limit=100)
+            maintenance_job_payload(operation) for operation in runtime.operations.list(
+                operation_type="maintenance_scene_summary", limit=100,
+            )
         ],
-        "maintenance_job_status_counts": runtime.jobs.status_counts(),
+        "maintenance_job_status_counts": runtime.operations.status_counts(operation_type="maintenance_scene_summary"),
     }

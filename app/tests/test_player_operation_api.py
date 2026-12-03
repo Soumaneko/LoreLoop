@@ -214,7 +214,6 @@ def test_player_ack_removes_completed_operation_from_recovery(campaign_runtime):
     operation_id = runtime.operations.submit_stream(
         "initialization_campaign_setup",
         stream,
-        requires_ack=True,
     )
     runtime.operations.wait(operation_id, timeout=2)
     handler = object.__new__(DebugHandler)

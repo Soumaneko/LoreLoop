@@ -133,16 +133,15 @@ completes that target and returns its operation result without advancing to
 another turn.
 
 The runtime reserves lifecycle work against new task submissions, lets accepted
-operations and maintenance finish, then pauses new UoWs and waits for owned
-connections to close. Undo/Redo close the session connection, stage and validate
+operations and maintenance finish, and excludes synchronous campaign requests
+while replacing files. Operation workers close their own units of work before
+returning. Undo/Redo close the session connection, stage and validate
 snapshot files, replace them, and reopen the session through the existing
 offline entry. SQLite files use the shared schema/foreign-key/quick-check
 validation; JSON files are parsed before installation. A rejected snapshot
 leaves the current save open for continued play. File replacement uses
 same-directory temporaries, `os.replace`, and filesystem synchronization where
-supported. Runtime UoW creation and registration share one critical section;
-closing a UoW releases its connection and wakes the lifecycle waiter. A closed
-UoW stays closed. During file installation, `control_state.restore_target` names
+supported. During file installation, `control_state.restore_target` names
 the snapshot being installed. Successful installation clears the target;
 reopening completes an interrupted installation before opening domain stores.
 An unfinished installation keeps new connections paused until recovery succeeds.
@@ -2536,8 +2535,13 @@ fields and product defaults for missing rules. Dice display and records
 visibility still follow the current UI settings. Saving a known setting
 preserves unrelated keys in `settings.json`.
 
-Generation, confirmation, initialization, maintenance, and save work run through
-tracked Operations. SSE events may be replayed for recoverable operations. A
+Generation, confirmation, initialization and summary maintenance share one
+OperationManager. Save tasks reserve the runtime separately. Before a new
+confirmation, only prior summary maintenance is drained. The default SSE buffer
+retains the most recent 100 events per operation. A player operation remains
+recoverable until consumed, replaced by a newer result in the same flow, or
+evicted from bounded history. Committing a draft retires recovery entries for
+its group. A
 timed-out operation ends with code `timeout` and a player message naming the
 operation ("生成剧情…"/"确认回合…") plus the 120-second boundary; it never
 offers the model-settings action and never confuses archive reads, model

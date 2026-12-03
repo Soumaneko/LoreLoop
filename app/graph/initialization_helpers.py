@@ -268,7 +268,7 @@ def finalize_initialization_state(
             *state.get("events", []),
             {
                 "step": "initialization_pending",
-                "data": {"turn_id": turn_id, "status": "awaiting_confirm"},
+                "data": {"turn_id": turn_id, "group_id": pending.group_id, "status": "awaiting_confirm"},
             },
         ],
     }

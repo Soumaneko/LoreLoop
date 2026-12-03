@@ -11,11 +11,9 @@ RecoveryKind = Literal["generation", "confirmation", "initialization"]
 class OperationPolicy:
     operation_type: str
     exclusive_key: str
-    requires_ack: bool
     player_visible: bool = False
     cancellable: bool = False
     recovery_kind: RecoveryKind | None = None
-    supersedes: tuple[str, ...] = ()
 
 
 OPERATION_POLICIES = {
@@ -24,7 +22,6 @@ OPERATION_POLICIES = {
         OperationPolicy(
             "generation",
             "generation",
-            True,
             player_visible=True,
             cancellable=True,
             recovery_kind="generation",
@@ -32,68 +29,48 @@ OPERATION_POLICIES = {
         OperationPolicy(
             "rephrase",
             "generation",
-            True,
             player_visible=True,
             cancellable=True,
             recovery_kind="generation",
-            supersedes=("generation", "rephrase", "reroll", "feedback_rewrite"),
         ),
         OperationPolicy(
             "reroll",
             "generation",
-            True,
             player_visible=True,
             cancellable=True,
             recovery_kind="generation",
-            supersedes=("generation", "rephrase", "reroll", "feedback_rewrite"),
         ),
         OperationPolicy(
             "feedback_rewrite",
             "generation",
-            True,
             player_visible=True,
             cancellable=True,
             recovery_kind="generation",
-            supersedes=("generation", "rephrase", "reroll", "feedback_rewrite"),
         ),
         OperationPolicy(
             "opening_rewrite",
             "generation",
-            True,
             player_visible=True,
             cancellable=True,
             recovery_kind="generation",
-            supersedes=("opening_rewrite",),
         ),
         OperationPolicy(
             "confirmation",
             "confirmation",
-            True,
             player_visible=True,
             recovery_kind="confirmation",
-            supersedes=(
-                "generation",
-                "rephrase",
-                "reroll",
-                "feedback_rewrite",
-                "opening_rewrite",
-                "initialization_opening",
-            ),
         ),
         OperationPolicy(
             "initialization_campaign_setup",
             "initialization",
-            True,
             player_visible=True,
             recovery_kind="initialization",
         ),
         OperationPolicy(
             "initialization_opening",
             "initialization",
-            True,
             player_visible=True,
             recovery_kind="initialization",
-            supersedes=("initialization_campaign_setup",),
         ),
     )
 }

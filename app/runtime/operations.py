@@ -26,6 +26,7 @@ from app.core.llm.token_usage import (
     reset_token_usage_sink,
     reset_token_usage_traces,
 )
+from app.runtime.operation_types import OPERATION_POLICIES, PLAYER_OPERATION_TYPES
 from app.runtime.operation_models import (
     TERMINAL_OPERATION_STATUSES,
     OperationCancellationResult,
@@ -49,11 +50,8 @@ class _OperationRecord:
     started_at: str | None = None
     finished_at: str | None = None
     acknowledged_at: str | None = None
-    superseded_by_operation_id: str | None = None
     current_step: str | None = None
     request_id: str | None = None
-    requires_ack: bool = False
-    supersedes_recoverable_types: tuple[str, ...] = ()
     exclusive_key: str | None = None
     result: Any = None
     error_type: str | None = None
@@ -72,11 +70,8 @@ class _OperationRecord:
             started_at=self.started_at,
             finished_at=self.finished_at,
             acknowledged_at=self.acknowledged_at,
-            superseded_by_operation_id=self.superseded_by_operation_id,
             current_step=self.current_step,
             request_id=self.request_id,
-            requires_ack=self.requires_ack,
-            supersedes_recoverable_types=self.supersedes_recoverable_types,
             result=copy.deepcopy(self.result),
             error_type=self.error_type,
             error_message=self.error_message,
@@ -93,7 +88,7 @@ class OperationManager:
         *,
         max_workers: int = 2,
         max_history: int = 200,
-        max_events_per_operation: int = 500,
+        max_events_per_operation: int = 100,
         diagnostics: DiagnosticLogger | NullDiagnosticLogger | None = None,
         history=None,
     ) -> None:
@@ -125,8 +120,6 @@ class OperationManager:
         *args,
         request_id: str | None = None,
         exclusive_key: str | None = None,
-        requires_ack: bool = False,
-        supersedes_recoverable_types: tuple[str, ...] = (),
         metadata: dict[str, Any] | None = None,
         **kwargs,
     ) -> str:
@@ -141,12 +134,6 @@ class OperationManager:
         )
         if exclusive_key is not None and not clean_exclusive_key:
             raise ValueError("exclusive_key cannot be empty")
-        clean_supersedes = tuple(
-            str(candidate).strip()
-            for candidate in supersedes_recoverable_types
-            if str(candidate).strip()
-        )
-
         with self._condition:
             if self._shutdown:
                 raise RuntimeError("operation manager is shut down")
@@ -173,8 +160,6 @@ class OperationManager:
                 submitted_at=operation_timestamp(),
                 request_id=clean_request_id,
                 exclusive_key=clean_exclusive_key,
-                requires_ack=bool(requires_ack),
-                supersedes_recoverable_types=clean_supersedes,
                 metadata=copy.deepcopy(metadata or {}),
                 event_buffer=OperationEventBuffer(
                     operation_id,
@@ -209,8 +194,6 @@ class OperationManager:
         *args,
         request_id: str | None = None,
         exclusive_key: str | None = None,
-        requires_ack: bool = False,
-        supersedes_recoverable_types: tuple[str, ...] = (),
         metadata: dict[str, Any] | None = None,
         **kwargs,
     ) -> str:
@@ -225,8 +208,6 @@ class OperationManager:
             callable_stream,
             request_id=request_id,
             exclusive_key=exclusive_key,
-            requires_ack=requires_ack,
-            supersedes_recoverable_types=supersedes_recoverable_types,
             metadata=metadata,
         )
 
@@ -251,6 +232,8 @@ class OperationManager:
             event = record.event_buffer.append(step, data)
             if event.step != "runtime_notice":
                 record.current_step = event.step
+            if step in {"scene_written", "initialization_pending"} and data and data.get("group_id"):
+                record.metadata.setdefault("group_id", data["group_id"])
             trace_id = (data or {}).get("trace_id")
             if trace_id and not record.metadata.get("trace_id"):
                 record.metadata["trace_id"] = str(trace_id)
@@ -313,7 +296,7 @@ class OperationManager:
                     not recoverable_only
                     or record.status not in TERMINAL_OPERATION_STATUSES
                     or (
-                        record.requires_ack
+                        record.operation_type in PLAYER_OPERATION_TYPES
                         and record.acknowledged_at is None
                     )
                 )
@@ -383,9 +366,12 @@ class OperationManager:
             self.cancel(operation_id)
         return len(operation_ids)
 
-    def status_counts(self) -> dict[str, int]:
+    def status_counts(self, *, operation_type: str | None = None) -> dict[str, int]:
         with self._guard:
-            return dict(Counter(record.status for record in self._records.values()))
+            return dict(Counter(
+                record.status for record in self._records.values()
+                if operation_type is None or record.operation_type == operation_type
+            ))
 
     def read_events(
         self,
@@ -434,10 +420,16 @@ class OperationManager:
             raise KeyError(f"operation not found: {operation_id}")
         return snapshot
 
-    def wait_for_idle(self) -> None:
+    def wait_for_idle(self, *, operation_type: str | None = None) -> None:
         while True:
             with self._guard:
-                futures = [future for future in self._futures.values() if not future.done()]
+                futures = [
+                    future for operation_id, future in self._futures.items()
+                    if not future.done() and (
+                        operation_type is None
+                        or self._records[operation_id].operation_type == operation_type
+                    )
+                ]
             if not futures:
                 return
             concurrent.futures.wait(futures)
@@ -516,7 +508,6 @@ class OperationManager:
                     "group_id",
                     "kind",
                     "stage",
-                    "maintenance_job_id",
                 )
                 if metadata.get(key) is not None
             }
@@ -597,7 +588,7 @@ class OperationManager:
             record.error_type = error_type
             record.error_message = error_message
             if status == "succeeded":
-                self._supersede_recoverable_locked(record)
+                self._retire_previous_results(record)
             if record.exclusive_key is not None:
                 active_id = self._exclusive_index.get(record.exclusive_key)
                 if active_id == operation_id:
@@ -612,10 +603,7 @@ class OperationManager:
                     operation_id
                     for operation_id, record in self._records.items()
                     if record.status in TERMINAL_OPERATION_STATUSES
-                    and (
-                        not record.requires_ack
-                        or record.acknowledged_at is not None
-                    )
+                    and self._futures[operation_id].done()
                 ),
                 None,
             )
@@ -623,21 +611,47 @@ class OperationManager:
                 return
             self._remove_record_locked(removable_id)
 
-    def _supersede_recoverable_locked(self, completed: _OperationRecord) -> None:
-        if not completed.supersedes_recoverable_types:
+    def _retire_previous_results(self, completed: _OperationRecord) -> None:
+        if completed.operation_type not in PLAYER_OPERATION_TYPES:
             return
-        acknowledged_at = operation_timestamp()
+        if completed.metadata.get("write_db") is False:
+            return
+        group_id = completed.metadata.get("group_id")
+        policy = OPERATION_POLICIES[completed.operation_type]
         for record in self._records.values():
             if record.operation_id == completed.operation_id:
+                break
+            if (
+                record.status not in TERMINAL_OPERATION_STATUSES
+                or record.acknowledged_at is not None
+                or record.operation_type not in PLAYER_OPERATION_TYPES
+            ):
                 continue
-            if record.operation_type not in completed.supersedes_recoverable_types:
-                continue
-            if record.status not in TERMINAL_OPERATION_STATUSES:
-                continue
-            if not record.requires_ack or record.acknowledged_at is not None:
-                continue
-            record.acknowledged_at = acknowledged_at
-            record.superseded_by_operation_id = completed.operation_id
+            same_type = (
+                record.operation_type == completed.operation_type
+                and record.metadata.get("group_id") == group_id
+            )
+            revised_draft = (
+                completed.current_step == "scene_written"
+                and policy.recovery_kind == "generation"
+                and OPERATION_POLICIES[record.operation_type].recovery_kind == "generation"
+                and group_id is not None and record.metadata.get("group_id") == group_id
+            )
+            retried_generation = (
+                completed.operation_type == record.operation_type == "generation"
+                and record.status in {"failed", "cancelled"}
+                and record.metadata.get("group_id") is None
+            )
+            confirmed_draft = (
+                completed.operation_type == "confirmation"
+                and group_id is not None and record.metadata.get("group_id") == group_id
+            )
+            finished_setup = (
+                completed.operation_type == "initialization_opening"
+                and record.operation_type == "initialization_campaign_setup"
+            )
+            if same_type or revised_draft or retried_generation or confirmed_draft or finished_setup:
+                record.acknowledged_at = completed.finished_at
 
     def _remove_record_locked(self, operation_id: str) -> None:
         record = self._records.pop(operation_id, None)
@@ -669,3 +683,13 @@ class OperationManager:
             last_sequence=window.last_sequence,
             truncated=window.truncated,
         )
+
+
+def maintenance_job_payload(operation: OperationSnapshot) -> dict[str, Any]:
+    return {
+        **operation.as_dict(),
+        "job_id": operation.operation_id,
+        "job_type": operation.operation_type.removeprefix("maintenance_"),
+        "trace_id": operation.metadata.get("trace_id"),
+        "turn_index": operation.metadata.get("turn_index"),
+    }

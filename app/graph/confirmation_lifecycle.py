@@ -286,36 +286,24 @@ class ConfirmationMaintenanceScheduler:
         self.services = services
 
     def schedule_scene_summary(self, state: ConfirmationState) -> None:
-        cache = ConfirmationCache(state["cache"])
         if not state.get("write_db", True):
             return
 
         pipeline_input = state["pipeline_input"]
         updated_state = state["updated_state"]
-        summary_future = self.runtime.jobs.submit_job(
-            "scene_summary",
+        self.runtime.operations.submit_callable(
+            "maintenance_scene_summary",
             self.services.run_scene_summary_maintenance,
             state["trace_id"],
             pipeline_input.turn_index,
-            trace_id=state["trace_id"],
-            turn_index=pipeline_input.turn_index,
             metadata={
+                "trace_id": state["trace_id"],
+                "turn_index": pipeline_input.turn_index,
                 "campaign_id": self.runtime.campaign_id,
                 "scene_id": updated_state.scene.scene_id,
             },
             core_memory=state["core_memory"],
         )
-        cache.set_result("scene_summary_future", summary_future)
-        cache.set_result("scene_summary_job_id", getattr(
-            summary_future,
-            "job_id",
-            None,
-        ))
-        cache.set_result("scene_summary_operation_id", getattr(
-            summary_future,
-            "operation_id",
-            None,
-        ))
 
 
 
