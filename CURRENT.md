@@ -1985,11 +1985,17 @@ finish, so navigation locks cannot consume the continuation intent prematurely.
 
 ## 19. Player, Debug, and Operation Surfaces
 
-The player entry module `app.js` owns bootstrap, cross-feature reload/recovery
-dispatch, and the reading/generation flow. `initialization.js` owns initialization
-DOM bindings, form stages, drafts, submission, and operation subscriptions; it
-reuses the existing draft and campaign-setup helpers. Application coordination
-uses explicit callbacks rather than importing the entry module.
+The player entry module `app.js` assembles feature controllers and owns bootstrap,
+cross-feature reload and recovery, page coordination, and shared action admission.
+`reading_view.js` owns story rendering, dice details, paging, and the turn navigator.
+`pending_scene.js` owns draft selection and editing, `turn_actions.js` owns
+generation and its live stream, and `confirmation.js` owns confirmation and its
+durable outcome lookup. `initialization.js` owns form stages, drafts, submission,
+and initialization recovery. `campaign_settings.js` owns in-save rule and display
+controls. `codex_profile.js` owns story highlights and profile popovers, including
+evidence navigation through the reading controller. Native ES modules use
+explicit callbacks for application coordination. The Windows spec collects the
+player assets recursively.
 
 `app_navigation.js` owns reading, library, creation, model-list and model-editor
 views and their scroll/focus context, separately from the operation mode. The brand and Journey Library control use
@@ -2465,7 +2471,8 @@ shows an explanation and an empty, non-writable editor. Saving locks its inputs,
 add/delete actions, and closing until completion; failures keep the draft and
 successful saves apply the returned items without a second read.
 
-Records editing stays in `app.js` alongside polling and dirty-state ownership.
+`records.js` owns the archive drawer, polling, dirty-state tracking, and record
+projection. `record_card.js` binds individual record displays and editors.
 Record saves and experience-mode changes share a local busy state that locks
 editing controls and rejects conflicting close, category, and save changes.
 Writes use the shared player action admission, preventing overlap with generation

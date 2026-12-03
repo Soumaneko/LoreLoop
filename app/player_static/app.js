@@ -1,142 +1,161 @@
-import { createJourneyLibrary } from "./journey_library.js";
-import { createPresetHub } from "./preset_hub.js";
-import { createPresetEditor } from "./preset_editor.js";
-import { createManagementWorkspace } from "./management_workspace.js";
-import { createAppNavigation } from "./app_navigation.js";
+import { showConfirmModal } from "./confirmation_dialog.js";
+import { createTokenUsageController } from "./token_usage.js";
+import { node, $ } from "./player_dom.js";
+import { installClientDiagnostics } from "./client_diagnostics.js";
 import { createRuntimeNotices } from "./runtime_notices.js";
+import { state, activePending, selectedVariant, canChangePlayerState, modeLabels, setMode as setStateMode, readDraft } from "./state.js";
+import { playerErrorFeedback } from "./error_feedback.js";
+import { request, waitForOperation, requireOperationSuccess, stream } from "./api.js";
+import { createManagementWorkspace } from "./management_workspace.js";
 import { createCoreMemoryEditor } from "./core_memory_editor.js";
 import { createModelSettings } from "./model_settings.js";
 import { createInitialization } from "./initialization.js";
+import { createAppNavigation } from "./app_navigation.js";
+import { createJourneyLibrary } from "./journey_library.js";
+import { createPresetHub } from "./preset_hub.js";
+import { createPresetEditor } from "./preset_editor.js";
 import { createConfirmationActions } from "./confirmation.js";
-import { acknowledgeOperation, cancelOperation, loadEvents, loadRecords, request, saveExperienceMode, stream, waitForOperation, requireOperationSuccess, updateRecord } from "./api.js";
-import { playerErrorFeedback } from "./error_feedback.js";
-import {
-  enhanceCustomSelect,
-  syncCustomSelect,
-  syncCustomSelects,
-} from "./custom_select.js";
-import { createReaderPreferencesController } from "./reader_preferences.js";
-import { bindPopoverFallbackDismiss } from "./popover_fallback.js";
-import { bindSettingInfoButtons, bindSettingInfoDismiss } from "./setting_info.js";
-import {
-  installClientDiagnostics,
-} from "./client_diagnostics.js";
-import { createTokenUsageController, renderCardTokenFooter } from "./token_usage.js";
-import {
-  activePending,
-  applySavedDraft,
-  canChangePlayerState,
-  canUsePending,
-  canSubmitPlayerInput,
-  hasDraft,
-  modeLabels,
-  readDraft,
-  selectedVariant,
-  setMode as setStateMode,
-  shouldAutoConfirmTurn,
-  state,
-} from "./state.js";
-import { PROGRESS_LABELS as progressLabels } from "./progress_labels.js";
-import {
-  isConfirmationTailStep,
-  tailProgressLabel,
-} from "./progress_labels.js";
-import {
-  isRecordsPollingPaused,
-  shouldSuppressRecordsPollError,
-} from "./records_policy.js";
+import { createRecordsDrawer } from "./records.js";
+import { createCodexProfile } from "./codex_profile.js";
+import { createReadingView } from "./reading_view.js";
+import { createPendingScene } from "./pending_scene.js";
+import { createTurnActions } from "./turn_actions.js";
+import { createCampaignSettings } from "./campaign_settings.js";
 
-const $ = (id) => document.getElementById(id);
 const els = {
-  worldTime: $("worldTime"), worldLocation: $("worldLocation"), statusPill: $("statusPill"),
-  story: $("story"), welcome: $("welcome"), history: $("history"),
-  activePlayerAction: $("activePlayerAction"),
-  streamingCard: $("streamingCard"), streamingText: $("streamingText"), streamingLabel: $("streamingLabel"),
-  stopGenerationBtn: $("stopGenerationBtn"),
-  pendingCard: $("pendingCard"), suggestions: $("suggestions"), suggestionList: $("suggestionList"),
-  turnNavigator: $("turnNavigator"), turnNavigatorList: $("turnNavigatorList"),
-  turnNavigatorLatest: $("turnNavigatorLatest"),
-  errorCard: $("errorCard"), errorTitle: $("errorTitle"), errorMessage: $("errorMessage"), dismissErrorBtn: $("dismissErrorBtn"),
-  playerInput: $("playerInput"), generateBtn: $("generateBtn"), inputHint: $("inputHint"),
-  composerModeBadge: $("composerModeBadge"), composerHelp: $("composerHelp"),
-  drawer: $("drawer"), leftDrawer: $("leftDrawer"), drawerBackdrop: $("drawerBackdrop"), openDrawerBtn: $("openDrawerBtn"), closeDrawerBtn: $("closeDrawerBtn"),
-  closeLeftDrawerBtn: $("closeLeftDrawerBtn"), codexMetaBar: $("codexMetaBar"),
+  worldTime: $("worldTime"),
+  worldLocation: $("worldLocation"),
+  statusPill: $("statusPill"),
+  errorCard: $("errorCard"),
+  errorTitle: $("errorTitle"),
+  errorMessage: $("errorMessage"),
+  dismissErrorBtn: $("dismissErrorBtn"),
+  playerInput: $("playerInput"),
+  drawer: $("drawer"),
+  leftDrawer: $("leftDrawer"),
+  drawerBackdrop: $("drawerBackdrop"),
+  openDrawerBtn: $("openDrawerBtn"),
+  closeDrawerBtn: $("closeDrawerBtn"),
   recordsDrawer: $("recordsDrawer"),
-  recordsRefreshState: $("recordsRefreshState"),
-  openLeftDrawerRailBtn: $("openLeftDrawerRailBtn"),
-  experienceModePlayerBtn: $("experienceModePlayerBtn"), experienceModeCreatorBtn: $("experienceModeCreatorBtn"),
-  recordsContinuityList: $("recordsContinuityList"), recordsNpcList: $("recordsNpcList"), recordsSettingList: $("recordsSettingList"), recordsEventList: $("recordsEventList"),
-  recordsRail: $("recordsRail"), recordsTabContinuity: $("recordsTabContinuity"), recordsTabNpc: $("recordsTabNpc"), recordsTabSetting: $("recordsTabSetting"), recordsTabEvent: $("recordsTabEvent"),
   openCoreMemoryBtn: $("openCoreMemoryBtn"),
-  playerSummary: $("playerSummary"), sceneSummary: $("sceneSummary"), resourceSummary: $("resourceSummary"),
-  feedbackRewriteDialog: $("feedbackRewriteDialog"), feedbackRewriteForm: $("feedbackRewriteForm"),
-  feedbackRewriteInput: $("feedbackRewriteInput"), feedbackRewriteCancelBtn: $("feedbackRewriteCancelBtn"),
-  difficultySelect: $("difficultySelect"), diceDisplaySelect: $("diceDisplaySelect"), canonValidationBtn: $("canonValidationBtn"), canonInfoBtn: $("canonInfoBtn"), tokenUsageInfoBtn: $("tokenUsageInfoBtn"), oneClickInfoBtn: $("oneClickInfoBtn"), settingInfoDialog: $("settingInfoDialog"), settingInfoTitle: $("settingInfoTitle"), settingInfoContent: $("settingInfoContent"), fontSizeSelect: $("fontSizeSelect"), fontFamilySelect: $("fontFamilySelect"), themeSelect: $("themeSelect"), tokenUsageSelect: $("tokenUsageSelect"), oneClickConfirm: $("oneClickConfirm"), tokenUsageDialog: $("tokenUsageDialog"), tokenUsageDialogContent: $("tokenUsageDialogContent"), undoBtn: $("undoBtn"), redoBtn: $("redoBtn"),
-  codexDialog: $("codexDialog"), codexTitle: $("codexTitle"), codexContent: $("codexContent"), codexFooter: $("codexFooter"), closeCodexBtn: $("closeCodexBtn"),
-  codexConfirmDialog: $("codexConfirmDialog"), codexConfirmEyebrow: $("codexConfirmEyebrow"), codexConfirmTitle: $("codexConfirmTitle"), codexConfirmMessage: $("codexConfirmMessage"), codexConfirmCancelBtn: $("codexConfirmCancelBtn"), codexConfirmOkBtn: $("codexConfirmOkBtn"),
-  toast: $("toast"), refreshStateBtn: $("refreshStateBtn"),
+  settingInfoDialog: $("settingInfoDialog"),
+  tokenUsageDialog: $("tokenUsageDialog"),
+  undoBtn: $("undoBtn"),
+  redoBtn: $("redoBtn"),
+  toast: $("toast"),
+  refreshStateBtn: $("refreshStateBtn"),
 };
 
-let streamBuffer = "";
-let streamFrame = 0;
 let saveManagerBusy = false;
+
 let resumeJourney = null;
+
 let resumeCreation = null;
-let activeGenerationRun = null;
-let pendingEditor = null;
+
 let playerWriteBusy = false;
-let recordsSaveBusy = false;
+
 let stateRefreshBusy = false;
-let confirmationTailSeen = new Set();
-let historyLoadPromise = null;
-let historyLoadSaveName = null;
-let navigationRenderSignature = "";
-let navigationObserver = null;
-let navigationObservedAnchors = [];
-let navigationObservedKey = null;
-let navigationActiveKey = null;
-let navigationButtons = new Map();
-let navigationJumpSequence = 0;
-let pinnedNavigationKey = null;
-let navigationSettleTimer = 0;
-let navigationScrollEndHandler = null;
-let highlightCacheSignature = "";
-let highlightCache = null;
-let highlightCacheSource = null;
-const highlightProfiles = new WeakMap();
-let highlightPointerState = null;
-const HISTORY_PAGE_SIZE = 5;
-const HISTORY_NAVIGATION_LOAD_SIZE = 20;
 
 const tokenUsage = createTokenUsageController({
   node,
 });
 
-const readerPreferences = createReaderPreferencesController({
-  elements: {
-    fontSize: els.fontSizeSelect,
-    fontFamily: els.fontFamilySelect,
-    theme: els.themeSelect,
-    tokenUsage: els.tokenUsageSelect,
-    oneClickConfirm: els.oneClickConfirm,
-  },
-  request,
-  state,
-  showToast,
-  showError,
-  onTokenUsageVisibilityChange: (visible) => {
-    if (tokenUsage.isVisible() === visible) return;
-    tokenUsage.setVisible(visible);
-  },
-});
 installClientDiagnostics();
 
-function node(tag, className, text) {
-  const element = document.createElement(tag);
-  if (className) element.className = className;
-  if (text !== undefined) element.textContent = text;
-  return element;
+const setPlayerWriteBusy = value => { playerWriteBusy = value; };
+
+function renderDrawer() {
+  records.renderCampaignSummary();
+  settings.renderSettings();
 }
+
+const codex = createCodexProfile({
+  closeRecordsDrawer: (...args) => records.closeRecordsDrawer(...args),
+  closeLeftDrawer: (...args) => records.closeLeftDrawer(...args),
+  jumpToHistoryTurn: (...args) => reading.jumpToHistoryTurn(...args),
+});
+
+const records = createRecordsDrawer({
+  openCodexProfile: codex.openCodexProfile,
+  buildCodexDisclosure: codex.buildCodexDisclosure,
+  showConfirmModal,
+  playerActionContext,
+  applyUiMode: (...args) => settings.applyUiMode(...args),
+  showToast,
+  renderExperienceModeToggle: (...args) => settings.renderExperienceModeToggle(...args),
+  showError,
+  renderControls,
+  isRefreshing: () => stateRefreshBusy,
+  buildCodexOverview: codex.buildCodexOverview,
+  buildCodexDetails: codex.buildCodexDetails,
+  appendCodexField: codex.appendCodexField,
+  jumpFromCodex: codex.jumpFromCodex,
+  autoExpandTextarea: (...args) => turns.autoExpandTextarea(...args),
+});
+
+const reading = createReadingView({
+  appendHighlightedText: codex.appendHighlightedText,
+  tokenUsage,
+  getGenerationRun: () => turns.getGenerationRun(),
+  getNavigation: () => appNavigation,
+  showToast,
+  isRefreshing: () => stateRefreshBusy,
+  renderControls,
+});
+
+const pendingScene = createPendingScene({
+  playerActionContext,
+  showToast,
+  showActivePlayerAction: (...args) => turns.showActivePlayerAction(...args),
+  appendHighlightedText: codex.appendHighlightedText,
+  confirmTurn: (...args) => confirmTurn(...args),
+  retryTurn: (...args) => turns.retryTurn(...args),
+  openFeedbackRewrite: (...args) => turns.openFeedbackRewrite(...args),
+  retryOpening: (...args) => turns.retryOpening(...args),
+  tokenUsage,
+  buildSceneInformation: reading.buildSceneInformation,
+  setPlayerWriteBusy,
+  renderControls,
+  showError,
+  getNavigation: () => appNavigation,
+  showConfirmModal,
+  scrollToBottom: reading.scrollToBottom,
+  setOperationMode,
+  loadAll,
+  autoSizeInput: (...args) => turns.autoSizeInput(...args),
+});
+
+const turns = createTurnActions({
+  buildPlayerAction: reading.buildPlayerAction,
+  playerActionContext,
+  renderControls,
+  nextGeneratedTurnIndex: reading.nextGeneratedTurnIndex,
+  setOperationMode,
+  getNavigation: () => appNavigation,
+  showError,
+  renderAll,
+  showToast,
+  renderTurnNavigator: reading.renderTurnNavigator,
+  handleRuntimeNotice: (...args) => handleRuntimeNotice(...args),
+  tokenUsage,
+  loadAll,
+  allowPendingAction: (...args) => pendingScene.allowPendingAction(...args),
+  clearError,
+  pendingTarget: (...args) => pendingScene.pendingTarget(...args),
+  showConfirmModal,
+  isCurrentPendingTarget: (...args) => pendingScene.isCurrentPendingTarget(...args),
+  confirmTurn: (...args) => confirmTurn(...args),
+});
+
+const settings = createCampaignSettings({
+  showToast,
+  showError,
+  tokenUsage,
+  applyArchiveMode: creator => records.applyArchiveMode(creator),
+  switchExperienceMode: records.switchExperienceMode,
+  renderControls,
+  refreshPlayerResolutions: reading.refreshPlayerResolutions,
+});
 
 function showToast(message) {
   els.toast.textContent = message;
@@ -189,7 +208,7 @@ function showError(
     button.onclick = options.retryEntry || options.recheckConfirmation;
     els.errorCard.appendChild(button);
   }
-  if (!options.preserveScroll) scrollToBottom();
+  if (!options.preserveScroll) reading.scrollToBottom();
 }
 
 function clearError() {
@@ -209,55 +228,15 @@ function clearError() {
   setOperationMode(!state.modelConfig?.configured ? "needs_model" : state.playerState?.needs_init ? "needs_init" : pending ? "pending" : "idle");
 }
 
-function setInputHintText(actionText) {
-  if (!els.inputHint) return;
-  els.inputHint.replaceChildren(
-    node("kbd", "", "Ctrl"),
-    document.createTextNode(" / "),
-    node("kbd", "", "⌘"),
-    document.createTextNode(" + "),
-    node("kbd", "", "Enter"),
-    document.createTextNode(` ${actionText}`),
-  );
-}
-
 function playerActionContext() {
   return {
     mode: state.mode, pending: activePending(), variant: selectedVariant(),
-    editing: Boolean(pendingEditor),
-    busy: stateRefreshBusy || saveManagerBusy || modelSettings.isBusy() || coreMemoryEditor.isBusy() || recordsSaveBusy || playerWriteBusy
+    editing: pendingScene.isEditing(),
+    busy: stateRefreshBusy || saveManagerBusy || modelSettings.isBusy() || coreMemoryEditor.isBusy() || records.isSaving() || playerWriteBusy
       || presetHub.isBusy() || presetEditor.isBusy()
-      || state.confirmationInFlight || Boolean(activeGenerationRun?.inFlight),
+      || state.confirmationInFlight || Boolean(turns.getGenerationRun()?.inFlight),
     confirmationUncertain: state.uncertainConfirmation?.saveId === state.activeSave,
   };
-}
-
-function allowPendingAction(variant = selectedVariant()) {
-  if (canUsePending(playerActionContext()) && variant?.turn_id === selectedVariant()?.turn_id) return true;
-  if (pendingEditor) showToast("请先保存或取消正文编辑");
-  return false;
-}
-
-function pendingTarget() {
-  return { saveId: state.activeSave, turnId: selectedVariant()?.turn_id };
-}
-
-function isCurrentPendingTarget(target) {
-  return target.saveId === state.activeSave && target.turnId === selectedVariant()?.turn_id;
-}
-
-const PENDING_RULES_LOCK_REASON = "请先确认或放弃当前草稿后再修改";
-let difficultySaveBusy = false;
-function renderDifficulty() {
-  for (const button of $("difficultyOptions").querySelectorAll("button")) {
-    const selected = button.dataset.difficulty === els.difficultySelect.value;
-    button.classList.toggle("is-active", selected);
-    button.setAttribute("aria-pressed", String(selected));
-    button.disabled = els.difficultySelect.disabled;
-  }
-  $("difficultyDescription").textContent = activePending()
-    ? PENDING_RULES_LOCK_REASON
-    : els.difficultySelect.selectedOptions[0]?.textContent.split(" · ")[1] || "";
 }
 
 function renderControls({ updateNavigation = true } = {}) {
@@ -274,18 +253,7 @@ function renderControls({ updateNavigation = true } = {}) {
   els.statusPill.dataset.mode = state.mode;
   els.statusPill.querySelector("span").textContent = modeLabels[state.mode] || "等待行动";
 
-  const opening = pending?.kind === "opening";
-  const feedback = pending && !opening;
-  els.composerModeBadge.textContent = opening ? "等待确认开场" : feedback ? "正文修改意见" : "下一步行动";
-  els.playerInput.disabled = busy || opening || state.playerState?.needs_init;
-  els.playerInput.placeholder = opening ? "请先确认或重新生成开场"
-    : feedback ? "输入你希望怎样修改这段正文……" : "你打算怎么做？";
-  els.composerHelp.textContent = opening ? "确认序章后即可开始行动"
-    : feedback ? "当前输入用于修改这段正文" : "";
-  setInputHintText(opening ? "等待确认开场" : feedback ? "提交修改意见" : "执行行动");
-  els.generateBtn.querySelector("span").textContent = feedback ? "意见重写" : "执行行动";
-
-  els.generateBtn.disabled = !canSubmitPlayerInput(context, els.playerInput.value);
+  turns.renderComposerControls(context, busy);
   const controls = state.playerState?.history_controls || {};
   const pendingIds = (activePending()?.variants || []).map((variant) => variant.turn_id);
   const canRedoPending = pendingIds.some((turnId) => (controls.redo_pending_turn_ids || []).includes(turnId));
@@ -295,23 +263,12 @@ function renderControls({ updateNavigation = true } = {}) {
   els.refreshStateBtn.disabled = Boolean(refreshReason);
   els.refreshStateBtn.title = refreshReason || "重新读取当前存档，保留未发送的行动";
   els.refreshStateBtn.setAttribute("aria-busy", String(stateRefreshBusy));
-  const ruleLockReason = pending ? PENDING_RULES_LOCK_REASON : "";
-  els.difficultySelect.disabled = busy || difficultySaveBusy || Boolean(ruleLockReason);
-  renderDifficulty();
-  els.diceDisplaySelect.disabled = busy;
-  els.canonValidationBtn.disabled = busy || Boolean(ruleLockReason);
-  $("canonValidationBtnDescription").textContent = ruleLockReason || "检查新正文是否与已发生事实冲突";
-  syncCustomSelects([
-    els.diceDisplaySelect,
-    els.fontSizeSelect,
-    els.fontFamilySelect,
-    els.themeSelect,
-  ]);
+  settings.renderSettingsControls(busy);
   systemWorkspace.refresh();
-  refreshPendingControls();
-  refreshSuggestionControls(context);
+  pendingScene.refreshPendingControls();
+  turns.refreshSuggestionControls(context);
   initialization.refreshControls();
-  if (updateNavigation) renderTurnNavigator();
+  if (updateNavigation) reading.renderTurnNavigator();
   journeyLibrary.refreshControls();
   presetHub.refreshControls();
   presetEditor.refreshControls();
@@ -336,1552 +293,13 @@ function renderHeader() {
   }
 }
 
-function renderCanonValidation() {
-  const enabled = Boolean(state.playerState?.canon_validation_enabled);
-  els.canonValidationBtn.checked = enabled;
-}
-
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function currentHighlightMatcher() {
-  const highlights = state.playerState?.highlights || [];
-  const signature = highlights
-    .map((item) => `${item.kind || ""}\0${item.surface || ""}`)
-    .join("\u0001");
-  if (
-    highlightCache
-    && highlights === highlightCacheSource
-    && signature === highlightCacheSignature
-  ) {
-    return highlightCache;
-  }
-  const terms = [...highlights].sort((a, b) => b.surface.length - a.surface.length);
-  const lookup = new Map(terms.map((item) => [item.surface.toLocaleLowerCase(), item]));
-  const pattern = terms.map((item) => escapeRegExp(item.surface)).join("|");
-  highlightCacheSignature = signature;
-  highlightCacheSource = highlights;
-  highlightCache = {
-    lookup,
-    pattern,
-  };
-  return highlightCache;
-}
-
-function appendHighlightedText(element, text) {
-  const { lookup, pattern } = currentHighlightMatcher();
-  if (!text || !pattern) {
-    element.textContent = text || "";
-    return element;
-  }
-  const matcher = new RegExp(pattern, "giu");
-  let cursor = 0;
-  for (const match of text.matchAll(matcher)) {
-    const start = match.index ?? 0;
-    if (start > cursor) element.appendChild(document.createTextNode(text.slice(cursor, start)));
-    const value = match[0];
-    const highlight = lookup.get(value.toLocaleLowerCase());
-    const mark = node("mark", `story-highlight story-highlight-${highlight?.kind || "npc"}`, value);
-    if (highlight?.profile) {
-      mark.classList.add("story-highlight-clickable");
-      mark.tabIndex = 0;
-      mark.setAttribute("role", "button");
-      mark.setAttribute("aria-label", `查看${value}的典籍条目`);
-      highlightProfiles.set(mark, highlight.profile);
-    }
-    element.appendChild(mark);
-    cursor = start + value.length;
-  }
-  if (cursor < text.length) element.appendChild(document.createTextNode(text.slice(cursor)));
-  return element;
-}
-
-function highlightedTarget(event) {
-  return event.target.closest?.(".story-highlight-clickable") || null;
-}
-
-function handleHighlightPointerDown(event) {
-  const target = highlightedTarget(event);
-  if (!target) return;
-  highlightPointerState = {
-    target,
-    startX: event.clientX,
-    startY: event.clientY,
-    dragging: false,
-  };
-  if (event.detail > 1) event.preventDefault();
-}
-
-function handleHighlightPointerMove(event) {
-  const pointer = highlightPointerState;
-  if (!pointer || pointer.target !== highlightedTarget(event)) return;
-  if (Math.hypot(
-    event.clientX - pointer.startX,
-    event.clientY - pointer.startY,
-  ) > 4) {
-    pointer.dragging = true;
-  }
-}
-
-function handleHighlightClick(event) {
-  const target = highlightedTarget(event);
-  const profile = target && highlightProfiles.get(target);
-  if (!target || !profile) return;
-  const dragged = highlightPointerState?.target === target
-    && highlightPointerState.dragging;
-  highlightPointerState = null;
-  if (dragged) return;
-  event.preventDefault();
-  window.getSelection()?.removeAllRanges();
-  openCodexProfile(profile, target);
-}
-
-function handleHighlightKeydown(event) {
-  if (!["Enter", " "].includes(event.key)) return;
-  const target = highlightedTarget(event);
-  const profile = target && highlightProfiles.get(target);
-  if (!target || !profile) return;
-  event.preventDefault();
-  openCodexProfile(profile, target);
-}
-
-const sceneResolutions = new WeakMap();
-
-function renderTurn(turn, { showClosing = false } = {}) {
-  const wrap = node("section", "turn");
-  wrap.dataset.turnIndex = String(turn.turn_index);
-  const defaultActionText = Number(turn.turn_index) === 0 ? "故事从这里开始" : "继续故事";
-  wrap.appendChild(buildPlayerAction(turn.user_input || defaultActionText, turn.turn_index));
-  const card = node("article", "narrative-card");
-  card.appendChild(appendHighlightedText(node("div", "scene-text"), turn.scene_text));
-  if (showClosing && turn.closing_prompt) {
-    card.appendChild(node("div", "closing-prompt", turn.closing_prompt));
-  }
-  const usageData = turn.token_usage || tokenUsage.turnUsageStore.get(String(turn.turn_index)) || tokenUsage.turnUsageStore.get(String(turn.turn_id));
-  card.appendChild(buildSceneInformation(turn.player_resolution, usageData));
-  wrap.appendChild(card);
-  return wrap;
-}
-
-const outcomeLabels = {
-  critical_failure: "大失败",
-  failure: "失败",
-  partial_success: "部分成功",
-  success: "成功",
-  critical_success: "大成功",
-};
-
-function buildSceneInformation(resolution, usageData) {
-  const information = node("section", "scene-information");
-  information.setAttribute("aria-label", "回合信息");
-  sceneResolutions.set(information, resolution);
-  const panel = renderPlayerResolution(resolution);
-  if (panel) information.appendChild(panel);
-  const usage = renderCardTokenFooter(usageData, { visible: tokenUsage.isVisible(), detailButtons: true });
-  if (usage) information.appendChild(usage);
-  return information;
-}
-
-function refreshPlayerResolutions() {
-  const anchor = [...els.story.querySelectorAll(".scene-text, .scene-editor")].find((element) => {
-    const rect = element.getBoundingClientRect();
-    return rect.bottom > 64 && rect.top < window.innerHeight;
-  });
-  const top = anchor?.getBoundingClientRect().top;
-  for (const information of els.story.querySelectorAll(".scene-information")) {
-    const previous = information.querySelector(".resolution-panel");
-    const next = renderPlayerResolution(sceneResolutions.get(information));
-    if (previous) {
-      if (next) previous.replaceWith(next);
-      else previous.remove();
-    } else if (next) information.prepend(next);
-  }
-  if (anchor) window.scrollBy({ top: anchor.getBoundingClientRect().top - top, behavior: "instant" });
-}
-
-function renderPlayerResolution(resolution) {
-  const mode = state.playerState?.dice_display || "outcome";
-  const actions = (resolution?.actions || []).filter(hasVisibleRoll);
-  if (mode === "hidden" || !actions.length) return null;
-  const panel = node("div", "information-row resolution-panel");
-  const list = node("div", "resolution-list");
-  panel.append(node("div", "information-label", "行动判定"), list);
-  actions.forEach((action) => {
-    const row = node("div", `resolution-row resolution-${action.outcome_band || "success"}`);
-    const heading = node("div", "resolution-heading");
-    heading.append(
-      node("strong", "resolution-outcome resolution-seal-badge", outcomeLabels[action.outcome_band] || "已判定"),
-      node("span", "resolution-action", action.action_text || "本次行动"),
-    );
-    row.appendChild(heading);
-    if (mode === "full") row.appendChild(renderRollDetail(action));
-    list.appendChild(row);
-  });
-  return panel;
-}
-
-function hasVisibleRoll(action) {
-  return action?.resolution_source === "roll"
-    && Array.isArray(action.raw_values)
-    && action.raw_values.length > 0;
-}
-
-function renderRollDetail(action) {
-  const values = action.raw_values || [];
-  const keptValue = values.length ? Math.max(...values.map(Number)) : null;
-  const modifier = Number(action.modifier_total || 0);
-  const finalValue = action.final_value == null ? "未记录" : action.final_value;
-  const sides = action.dice_sides == null ? "未记录" : action.dice_sides;
-  const detail = node("div", "resolution-detail");
-  const diceRow = node("div", "resolution-detail-row");
-  const diceLabel = values.length === 1 ? "单骰判定" : values.length === 2 ? "双骰取高"
-    : values.length === 3 ? "三骰取高" : values.length ? `${values.length}骰取高` : "骰点";
-  const diceValues = node("div", "resolution-detail-values");
-  values.forEach((value) => {
-    const kept = Number(value) === keptValue;
-    const chip = node("span", `dice-chip${kept ? " dice-kept" : ""}`, String(value));
-    chip.setAttribute("aria-label", `${kept ? "采用骰点" : "原始骰点"} ${value}`);
-    diceValues.appendChild(chip);
-  });
-  diceValues.appendChild(node("span", "dice-adopted", keptValue == null ? "未记录" : `采用 ${keptValue}`));
-  diceRow.append(node("span", "resolution-detail-label", diceLabel), diceValues);
-
-  const modifierRow = node("div", "resolution-detail-row");
-  const modifierValues = node("div", "resolution-detail-values resolution-modifiers");
-  const modifiers = action.modifiers || [];
-  modifiers.forEach((item) => {
-    const value = Number(item.value || 0);
-    const tone = value > 0 ? "positive" : value < 0 ? "negative" : "neutral";
-    modifierValues.appendChild(node("span", `resolution-modifier resolution-modifier-${tone}`, `${item.label} ${value > 0 ? "+" : ""}${value}`));
-  });
-  if (!modifiers.length) modifierValues.textContent = modifier === 0 ? "无额外修正" : "本次记录未包含修正明细";
-  modifierRow.append(node("span", "resolution-detail-label", "修正"), modifierValues);
-
-  const finalRow = node("div", "resolution-detail-row");
-  const calculation = node("div", "resolution-calculation");
-  const modText = modifier >= 0 ? `+ ${modifier}` : `− ${Math.abs(modifier)}`;
-  if (keptValue != null) calculation.appendChild(document.createTextNode(`${keptValue} ${modText} = `));
-  calculation.appendChild(node("strong", "resolution-final-value", `${finalValue} / ${sides}`));
-  finalRow.append(node("span", "resolution-detail-label", "最终值"), calculation);
-  detail.append(diceRow, modifierRow, finalRow);
-  return detail;
-}
-
-function renderHistory() {
-  els.history.replaceChildren();
-  const history = state.playerState?.history || [];
-  els.welcome.hidden = history.length > 0 || Boolean(activePending());
-  const needsInit = Boolean(state.playerState?.needs_init);
-  const welcomeTitle = els.welcome.querySelector("h1");
-  const welcomeText = els.welcome.querySelector("h1 + p");
-  if (welcomeTitle) welcomeTitle.textContent = needsInit ? "故事尚未启程" : "故事等待你的选择";
-  if (welcomeText) {
-    welcomeText.textContent = needsInit
-      ? "初始化草稿会按当前存档保留，你可以随时返回继续。"
-      : "这里没有预设答案。描述你想做的事，世界会记住已经发生的一切。";
-  }
-  const fragment = document.createDocumentFragment();
-  history.forEach((turn, index) => fragment.appendChild(renderTurn(turn, {
-    showClosing: index === history.length - 1 && !activePending(),
-  })));
-  els.history.appendChild(fragment);
-}
-
-function navigationEntries() {
-  const confirmed = (state.playerState?.history_navigation || []).map((item) => ({
-    key: `turn:${item.turn_index}`,
-    turnIndex: Number(item.turn_index),
-    label: Number(item.turn_index) === 0 ? "开场" : `回合${item.turn_index}`,
-    excerpt: item.user_input_excerpt || "",
-    status: "confirmed",
-  }));
-  const pending = activePending();
-  if (pending) {
-    const variant = selectedVariant() || pending.variants?.[0];
-    const turnIndex = Number(variant?.turn_index ?? 0);
-    const regenerating = state.mode === "generating" && Boolean(activeGenerationRun);
-    confirmed.push({
-      key: regenerating ? "streaming" : "pending",
-      turnIndex,
-      label: pending.kind === "opening" ? "开场" : `回合${turnIndex}`,
-      excerpt: pending.user_input || "",
-      status: state.mode === "confirming"
-        ? "confirming"
-        : regenerating
-          ? "regenerating"
-          : "pending",
-    });
-  } else if (state.mode === "generating" && activeGenerationRun) {
-    const turnIndex = activeGenerationRun.turnIndex ?? nextGeneratedTurnIndex();
-    confirmed.push({
-      key: "streaming",
-      turnIndex,
-      label: turnIndex === null ? "正在生成" : `回合${turnIndex}`,
-      excerpt: activeGenerationRun.userInput || "",
-      status: "generating",
-    });
-  }
-  return confirmed;
-}
-
-function navigationItemText(entry) {
-  if (entry.status === "pending") return `${entry.label} · 待确认`;
-  if (entry.status === "confirming") return `${entry.label} · 正在确认`;
-  if (entry.status === "regenerating") return `${entry.label} · 正在生成新版本`;
-  if (entry.status === "generating") return `${entry.label} · 正在生成`;
-  return entry.label;
-}
-
-function renderTurnNavigator() {
-  if (!els.turnNavigator || !els.turnNavigatorList) return;
-  const entries = navigationEntries();
-  const signature = JSON.stringify(entries);
-  els.turnNavigator.hidden = entries.length === 0;
-  if (signature === navigationRenderSignature) {
-    refreshNavigationObserver();
-    return;
-  }
-  const previousActiveKey = navigationActiveKey;
-  navigationRenderSignature = signature;
-  navigationButtons = new Map();
-  navigationActiveKey = null;
-  els.turnNavigatorList.replaceChildren();
-  const fragment = document.createDocumentFragment();
-  const totalEntries = entries.length;
-  for (let i = 0; i < totalEntries; i++) {
-    const entry = entries[i];
-    const isOpening = entry.turnIndex === 0 || entry.label === "开场";
-    const isLatest = i === totalEntries - 1;
-    const isMultipleOfFive = entry.turnIndex !== null && entry.turnIndex > 0 && (entry.turnIndex % 5 === 0);
-    const showLabel = isOpening || isLatest || isMultipleOfFive;
-
-    const isMilestone = isOpening || isMultipleOfFive;
-    const button = node("button", `turn-nav-item turn-nav-${entry.status}${showLabel ? " show-label" : ""}${isMilestone ? " turn-nav-milestone" : ""}`);
-    button.type = "button";
-    button.dataset.navKey = entry.key;
-    if (entry.turnIndex !== null) button.dataset.turnIndex = String(entry.turnIndex);
-    const text = navigationItemText(entry);
-    button.setAttribute(
-      "aria-label",
-      entry.excerpt ? `${text}：${entry.excerpt}` : text,
-    );
-    button.title = entry.excerpt ? `${text}\n${entry.excerpt}` : text;
-    button.append(
-      node("span", "turn-nav-label", text),
-      node("span", "turn-nav-dot"),
-    );
-    button.onclick = () => {
-      if (entry.status === "confirmed") jumpToHistoryTurn(entry.turnIndex);
-      else jumpToCurrentTurn(entry.key);
-    };
-    navigationButtons.set(entry.key, button);
-    fragment.appendChild(button);
-  }
-  els.turnNavigatorList.appendChild(fragment);
-  const targetActiveKey = (previousActiveKey && navigationButtons.has(previousActiveKey))
-    ? previousActiveKey
-    : (entries.length > 0 ? entries[entries.length - 1].key : null);
-  if (targetActiveKey) {
-    setNavigationActive(targetActiveKey);
-  }
-  refreshNavigationObserver({ force: true });
-}
-
-function visibleNavigationAnchors() {
-  const anchors = [...els.history.querySelectorAll(".turn[data-turn-index]")].map(
-    (element) => ({
-      key: `turn:${element.dataset.turnIndex}`,
-      element,
-    }),
-  );
-  if (!els.streamingCard.hidden) {
-    anchors.push({ key: "streaming", element: els.activePlayerAction.hidden ? els.streamingCard : els.activePlayerAction });
-  } else if (!els.pendingCard.hidden) {
-    anchors.push({ key: "pending", element: els.activePlayerAction.hidden ? els.pendingCard : els.activePlayerAction });
-  }
-  return anchors;
-}
-
-function setNavigationActive(key) {
-  const nextKey = pinnedNavigationKey || key;
-  if (!nextKey || navigationActiveKey === nextKey) return;
-  const previous = navigationButtons.get(navigationActiveKey);
-  if (previous) {
-    previous.classList.remove("active");
-    previous.removeAttribute("aria-current");
-  }
-  const next = navigationButtons.get(nextKey);
-  navigationActiveKey = nextKey;
-  if (!next) return;
-  next.classList.add("active");
-  next.setAttribute("aria-current", "step");
-  if (appNavigation.isReading()) next.scrollIntoView({ block: "nearest", behavior: "auto" });
-}
-
-function navigationKeyAtReadingLine(anchors) {
-  if (!anchors.length) return null;
-  const readingLine = Math.min(
-    Math.max(0, window.innerHeight - 1),
-    Math.max(82, window.innerHeight * 0.3),
-  );
-  let active = anchors[0];
-  for (const candidate of anchors) {
-    if (candidate.element.getBoundingClientRect().top <= readingLine) {
-      active = candidate;
-    } else {
-      break;
-    }
-  }
-  return active.key;
-}
-
-function sameNavigationAnchors(left, right) {
-  return left.length === right.length && left.every(
-    (anchor, index) => (
-      anchor.key === right[index].key
-      && anchor.element === right[index].element
-    ),
-  );
-}
-
-function refreshNavigationObserver({ force = false } = {}) {
-  if (!appNavigation.isReading() || !els.turnNavigator || els.turnNavigator.hidden) {
-    navigationObserver?.disconnect();
-    navigationObserver = null;
-    navigationObservedAnchors = [];
-    return;
-  }
-  const anchors = visibleNavigationAnchors();
-  if (!force && sameNavigationAnchors(anchors, navigationObservedAnchors)) {
-    setNavigationActive(navigationObservedKey);
-    return;
-  }
-  navigationObserver?.disconnect();
-  navigationObserver = null;
-  navigationObservedAnchors = anchors;
-  navigationObservedKey = navigationKeyAtReadingLine(anchors);
-  setNavigationActive(navigationObservedKey);
-  if (!anchors.length) return;
-
-  const readingLine = Math.min(
-    Math.max(0, window.innerHeight - 1),
-    Math.max(82, Math.round(window.innerHeight * 0.3)),
-  );
-  const lowerMargin = Math.max(0, window.innerHeight - readingLine - 1);
-  const intersecting = new Set();
-  const observer = new IntersectionObserver((entries) => {
-    if (navigationObserver !== observer) return;
-    for (const entry of entries) {
-      const key = entry.target.dataset.navigationAnchorKey;
-      if (entry.isIntersecting) intersecting.add(key);
-      else intersecting.delete(key);
-    }
-    const active = navigationObservedAnchors.find(
-      (anchor) => intersecting.has(anchor.key),
-    );
-    if (!active) return;
-    navigationObservedKey = active.key;
-    setNavigationActive(active.key);
-  }, {
-    root: null,
-    rootMargin: `-${readingLine}px 0px -${lowerMargin}px 0px`,
-    threshold: 0,
-  });
-  navigationObserver = observer;
-  for (const anchor of anchors) {
-    anchor.element.dataset.navigationAnchorKey = anchor.key;
-    navigationObserver.observe(anchor.element);
-  }
-}
-
-function cancelNavigationSettlement() {
-  window.clearTimeout(navigationSettleTimer);
-  navigationSettleTimer = 0;
-  if (navigationScrollEndHandler) {
-    window.removeEventListener("scrollend", navigationScrollEndHandler);
-    navigationScrollEndHandler = null;
-  }
-}
-
-function settleNavigationTarget(key) {
-  if (pinnedNavigationKey !== key) return;
-  cancelNavigationSettlement();
-  pinnedNavigationKey = null;
-  setNavigationActive(navigationObservedKey);
-}
-
-function scrollToNavigationTarget(element, key) {
-  if (!appNavigation.isReading()) return;
-  cancelNavigationSettlement();
-  pinnedNavigationKey = key;
-  if ("onscrollend" in window) {
-    navigationScrollEndHandler = () => settleNavigationTarget(key);
-    window.addEventListener("scrollend", navigationScrollEndHandler, { once: true });
-  }
-  navigationSettleTimer = window.setTimeout(
-    () => settleNavigationTarget(key),
-    2000,
-  );
-  element.scrollIntoView({ block: "start", behavior: "smooth" });
-  setNavigationActive(key);
-}
-
-async function jumpToHistoryTurn(turnIndex) {
-  if (!appNavigation.isReading()) return;
-  const jumpSequence = ++navigationJumpSequence;
-  let target = els.history.querySelector(`[data-turn-index="${turnIndex}"]`);
-  while (!target) {
-    const history = state.playerState?.history || [];
-    const pagination = state.playerState?.history_pagination || {};
-    const oldestTurn = Number(history[0]?.turn_index);
-    if (
-      !pagination.has_more
-      || !Number.isFinite(oldestTurn)
-      || oldestTurn <= turnIndex
-    ) {
-      break;
-    }
-    const limit = Math.min(
-      HISTORY_NAVIGATION_LOAD_SIZE,
-      Math.max(1, oldestTurn - turnIndex),
-    );
-    const loaded = await loadEarlierHistory({ force: true, limit });
-    if (jumpSequence !== navigationJumpSequence) return;
-    if (!loaded) break;
-    target = els.history.querySelector(`[data-turn-index="${turnIndex}"]`);
-  }
-  if (jumpSequence !== navigationJumpSequence) return;
-  if (!target) {
-    showToast(`第 ${turnIndex} 回合暂时无法载入`);
-    return;
-  }
-  scrollToNavigationTarget(target, `turn:${turnIndex}`);
-}
-
-function jumpToCurrentTurn(key) {
-  ++navigationJumpSequence;
-  const target = key === "streaming" ? els.streamingCard : els.pendingCard;
-  if (!target.hidden) scrollToNavigationTarget(els.activePlayerAction.hidden ? target : els.activePlayerAction, key);
-}
-
-function jumpToLatestTurn() {
-  ++navigationJumpSequence;
-  const pending = activePending();
-  if (state.mode === "generating" && !els.streamingCard.hidden) {
-    jumpToCurrentTurn("streaming");
-    return;
-  }
-  if (pending && !els.pendingCard.hidden) {
-    jumpToCurrentTurn("pending");
-    return;
-  }
-  const turns = els.history.querySelectorAll(".turn[data-turn-index]");
-  const latest = turns[turns.length - 1];
-  if (latest) scrollToNavigationTarget(latest, `turn:${latest.dataset.turnIndex}`);
-}
-
-function buildPlayerAction(text, turnIndex) {
-  const group = node("div", "turn-action");
-  const label = turnIndex === 0 ? "开场"
-    : Number.isInteger(turnIndex) && turnIndex > 0 ? `第 ${turnIndex} 回合` : "正在生成";
-  group.append(node("div", "turn-label", label), node("div", "player-action", text));
-  return group;
-}
-
-function showActivePlayerAction(text, turnIndex = activeGenerationRun?.turnIndex ?? selectedVariant()?.turn_index) {
-  els.activePlayerAction.replaceChildren();
-  if (text) els.activePlayerAction.appendChild(buildPlayerAction(text, turnIndex));
-  els.activePlayerAction.hidden = !text;
-}
-
-async function loadEarlierHistory({
-  force = false,
-  limit = HISTORY_PAGE_SIZE,
-} = {}) {
-  if (stateRefreshBusy || !appNavigation.isReading()) return 0;
-  if (historyLoadPromise && historyLoadSaveName === state.activeSave) {
-    return historyLoadPromise;
-  }
-  const pagination = state.playerState?.history_pagination || {};
-  const history = state.playerState?.history || [];
-  if (
-    (!force && !state.historyPagingEnabled)
-    || !pagination.has_more
-    || !history.length
-  ) {
-    return 0;
-  }
-
-  const loadPromise = (async () => {
-    state.historyLoading = true;
-    const saveName = state.activeSave;
-    try {
-      const page = await request(
-        `/api/player/history?before_turn=${encodeURIComponent(history[0].turn_index)}&limit=${encodeURIComponent(limit)}`,
-      );
-      if (saveName !== state.activeSave) return 0;
-      const knownHighlights = state.playerState.highlights || [];
-      const seenHighlights = new Set(knownHighlights.map((item) => item.surface.toLocaleLowerCase()));
-      for (const item of page.highlights || []) {
-        const key = item.surface.toLocaleLowerCase();
-        if (!seenHighlights.has(key)) {
-          knownHighlights.push(item);
-          seenHighlights.add(key);
-        }
-      }
-      state.playerState.highlights = knownHighlights;
-      const earlier = page.history || [];
-      let insertedCount = 0;
-      if (earlier.length) {
-        const knownTurnIndexes = new Set(
-          state.playerState.history.map((turn) => Number(turn.turn_index)),
-        );
-        const uniqueEarlier = earlier.filter(
-          (turn) => !knownTurnIndexes.has(Number(turn.turn_index)),
-        );
-        insertedCount = uniqueEarlier.length;
-        state.playerState.history = [...uniqueEarlier, ...state.playerState.history];
-        const fragment = document.createDocumentFragment();
-        uniqueEarlier.forEach((turn) => fragment.appendChild(renderTurn(turn)));
-        const anchor = els.history.firstElementChild;
-        const previousTop = anchor?.getBoundingClientRect().top;
-        els.history.prepend(fragment);
-        if (appNavigation.isReading() && anchor) window.scrollBy({ top: anchor.getBoundingClientRect().top - previousTop, behavior: "instant" });
-      }
-      state.playerState.history_pagination = page.pagination || { has_more: false };
-      refreshNavigationObserver({ force: true });
-      return insertedCount;
-    } catch (error) {
-      showToast(error.message || "更早的故事暂时无法载入");
-      return 0;
-    }
-  })();
-  historyLoadPromise = loadPromise;
-  historyLoadSaveName = state.activeSave;
-  try {
-    return await loadPromise;
-  } finally {
-    if (historyLoadPromise === loadPromise) {
-      historyLoadPromise = null;
-      historyLoadSaveName = null;
-      state.historyLoading = false;
-      renderControls({ updateNavigation: false });
-    }
-  }
-}
-
-function _buildVersionControl(pending) {
-  const versions = node("div", "version-control");
-  const previous = node("button", "", "‹");
-  const position = node("span", "", `版本 ${state.selectedPendingIndex + 1} / ${pending.variants.length}`);
-  const next = node("button", "", "›");
-  previous.type = next.type = "button";
-  previous.setAttribute("aria-label", "上一个版本");
-  next.setAttribute("aria-label", "下一个版本");
-  previous.dataset.pendingAction = "previous";
-  next.dataset.pendingAction = "next";
-  previous.onclick = () => selectVariant(state.selectedPendingIndex - 1);
-  next.onclick = () => selectVariant(state.selectedPendingIndex + 1);
-  versions.append(previous, position, next);
-  return versions;
-}
-
-
-function refreshPendingControls() {
-  const pending = activePending();
-  if (!pending) return;
-  const context = playerActionContext();
-  const allowed = canUsePending(context);
-  const confirming = state.mode === "confirming";
-  const rewriting = !allowed || pending.kind === "opening";
-  if (pendingEditor) {
-    const locked = !canChangePlayerState(context);
-    pendingEditor.editor.disabled = locked;
-    pendingEditor.save.disabled = locked;
-    pendingEditor.cancel.disabled = locked;
-  }
-  for (const button of els.pendingCard.querySelectorAll("[data-pending-action]")) {
-    const action = button.dataset.pendingAction;
-    if (["rephrase", "feedbackRewrite", "reroll", "dropdownTrigger"].includes(action)) {
-      button.disabled = rewriting;
-    } else if (action === "previous") {
-      button.disabled = !allowed || state.selectedPendingIndex === 0;
-    } else if (action === "next") {
-      button.disabled = !allowed || state.selectedPendingIndex === pending.variants.length - 1;
-    } else {
-      button.disabled = !allowed;
-    }
-    if (action === "dropdownTrigger" && button.disabled) {
-      button.setAttribute("aria-expanded", "false");
-      button.nextElementSibling.hidden = true;
-    }
-    if (action === "confirm") button.textContent = confirming ? "正在保存……" : "确认本回合";
-  }
-  const existingProgress = els.pendingCard.querySelector("#confirmationProgress");
-  if (!confirming) existingProgress?.remove();
-  if (confirming && !existingProgress) {
-    const progress = node("div", "confirmation-status");
-    progress.id = "confirmationProgress";
-    const kicker = node("div", "narrative-kicker confirmation-status-kicker");
-    kicker.append(node("span", "quill", "✦"), node("span", "confirmation-progress-label", "正在读取最终正文"));
-    progress.appendChild(kicker);
-    const toolbar = els.pendingCard.querySelector(".scene-toolbar");
-    els.pendingCard.insertBefore(progress, toolbar);
-  }
-}
-
-function renderPending() {
-  const pending = activePending();
-  if (pendingEditor && isCurrentPendingTarget(pendingEditor) && els.pendingCard.contains(pendingEditor.editor)) {
-    refreshPendingControls();
-    return;
-  }
-  pendingEditor = null;
-  if (!pending) {
-    if (state.mode !== "generating") showActivePlayerAction("");
-    els.pendingCard.hidden = true;
-    els.pendingCard.replaceChildren();
-    return;
-  }
-  if (state.selectedPendingIndex >= pending.variants.length) {
-    state.selectedPendingIndex = pending.variants.length - 1;
-  }
-  const variant = selectedVariant();
-  els.pendingCard.replaceChildren();
-  els.pendingCard.hidden = false;
-
-  const defaultPendingText = pending.kind === "opening" ? "故事从这里开始" : "";
-  showActivePlayerAction(pending.user_input || defaultPendingText, variant.turn_index);
-  const toolbar = node("div", "pending-toolbar");
-  const kicker = node("div", "narrative-kicker");
-  kicker.append(node("span", "quill", "✦"), node("span", "", pending.kind === "opening" ? "开场 · 待确认" : "新场景 · 待确认"));
-  toolbar.append(kicker);
-
-  const display = appendHighlightedText(node("div", "scene-text"), readDraft(variant));
-  const closing = variant.closing_prompt ? node("div", "closing-prompt", variant.closing_prompt) : null;
-  const actions = node("div", "pending-actions");
-  const confirm = node("button", "primary-action confirm-button", "确认本回合");
-  confirm.dataset.pendingAction = "confirm";
-  const edit = node("button", "soft-button", "编辑正文");
-  edit.dataset.pendingAction = "edit";
-  const restoreOriginal = node("button", "soft-button", "恢复原文");
-  restoreOriginal.dataset.pendingAction = "restoreOriginal";
-  const rephrase = node("button", "soft-button dropdown-item", "重写正文");
-  rephrase.dataset.pendingAction = "rephrase";
-  const feedbackRewrite = node("button", "soft-button dropdown-item", "根据意见修改");
-  feedbackRewrite.dataset.pendingAction = "feedbackRewrite";
-  const reroll = node("button", "soft-button dropdown-item", "重构回合");
-  reroll.dataset.pendingAction = "reroll";
-  const rewriteOpening = node("button", "soft-button", "重新生成序章");
-  rewriteOpening.dataset.pendingAction = "rewriteOpening";
-  const discard = node("button", "soft-button danger-button compact-discard", "删除");
-  discard.dataset.pendingAction = "discard";
-
-  confirm.onclick = confirmTurn;
-
-  edit.onclick = () => beginEdit(display, closing, actions, variant);
-
-  restoreOriginal.onclick = () => restoreOriginalScene(variant);
-
-  rephrase.title = "保留本次判定结果，仅重写剧情正文";
-  rephrase.onclick = () => retryTurn("rephrase");
-
-  feedbackRewrite.title = "按你的意见修改这段正文";
-  feedbackRewrite.onclick = openFeedbackRewrite;
-
-  reroll.title = "重新判定本回合行动并重写正文";
-  reroll.onclick = () => retryTurn("reroll");
-
-  rewriteOpening.title = "用相同设定重新生成一个序章版本，原版本会保留";
-  rewriteOpening.onclick = retryOpening;
-
-  discard.onclick = discardPending;
-
-  const mainActions = node("div", "pending-main-actions");
-  mainActions.append(confirm, edit);
-  actions.appendChild(mainActions);
-  if (hasDraft(variant)) mainActions.appendChild(restoreOriginal);
-
-  if (pending.kind === "opening") {
-    mainActions.appendChild(rewriteOpening);
-  } else {
-    const dropdown = node("div", "rewrite-dropdown");
-    const dropdownTrigger = node("button", "soft-button rewrite-dropdown-trigger", "重写选项");
-    dropdownTrigger.dataset.pendingAction = "dropdownTrigger";
-    const dropdownMenu = node("div", "rewrite-dropdown-menu");
-    dropdownMenu.id = "pendingRewriteOptions";
-    dropdownMenu.hidden = true;
-    dropdownTrigger.setAttribute("aria-controls", dropdownMenu.id);
-    dropdownTrigger.setAttribute("aria-expanded", "false");
-    dropdownTrigger.onclick = () => {
-      if (dropdownTrigger.disabled) return;
-      dropdownMenu.hidden = !dropdownMenu.hidden;
-      dropdownTrigger.setAttribute("aria-expanded", String(!dropdownMenu.hidden));
-      if (!dropdownMenu.hidden) rephrase.focus();
-    };
-    dropdown.onkeydown = (event) => {
-      if (event.key !== "Escape" || dropdownMenu.hidden) return;
-      event.preventDefault();
-      dropdownMenu.hidden = true;
-      dropdownTrigger.setAttribute("aria-expanded", "false");
-      dropdownTrigger.focus();
-    };
-    dropdown.addEventListener("focusout", (event) => {
-      if (dropdown.contains(event.relatedTarget)) return;
-      dropdownMenu.hidden = true;
-      dropdownTrigger.setAttribute("aria-expanded", "false");
-    });
-    dropdownMenu.append(rephrase, reroll);
-    dropdown.append(dropdownTrigger, dropdownMenu);
-    mainActions.appendChild(dropdown);
-    actions.appendChild(discard);
-  }
-  els.pendingCard.append(toolbar, display);
-  if (closing) els.pendingCard.appendChild(closing);
-  const usageData = variant.token_usage || tokenUsage.getVariantUsage(variant.turn_id) || tokenUsage.getCurrentPendingUsage();
-  els.pendingCard.appendChild(buildSceneInformation(variant.player_resolution, usageData));
-  const sceneToolbar = node("div", "scene-toolbar");
-  if (pending.variants.length > 1) sceneToolbar.appendChild(_buildVersionControl(pending));
-  sceneToolbar.appendChild(actions);
-  els.pendingCard.appendChild(sceneToolbar);
-  refreshPendingControls();
-}
-
-function beginEdit(display, closing, actions, variant) {
-  if (!allowPendingAction(variant)) return;
-  const editor = node("textarea", "scene-editor");
-  editor.value = readDraft(variant);
-  const editActions = node("div", "pending-actions");
-  const cancel = node("button", "soft-button", "取消");
-  const save = node("button", "primary-action", "保存修改");
-  display.hidden = true;
-  if (closing) closing.hidden = true;
-  actions.hidden = true;
-  actions.style.display = "none";
-
-  display.after(editor);
-  editor.after(editActions);
-
-  pendingEditor = { ...pendingTarget(), editor, save, cancel };
-  cancel.onclick = () => {
-    if (!canChangePlayerState(playerActionContext()) || !isCurrentPendingTarget(pendingEditor)) return;
-    pendingEditor = null;
-    renderPending(); renderControls();
-  };
-  save.onclick = async () => {
-    if (!pendingEditor || !canChangePlayerState(playerActionContext()) || !isCurrentPendingTarget(pendingEditor)) return;
-    const target = pendingTarget();
-    playerWriteBusy = true;
-    renderControls();
-    try {
-      const result = await request("/api/player/pending/edit", {
-        method: "POST",
-        body: JSON.stringify({
-          turn_id: variant.turn_id,
-          scene_text: editor.value,
-        }),
-      });
-      if (!isCurrentPendingTarget(target)) return;
-      applySavedDraft(selectedVariant(), result);
-      pendingEditor = null;
-      renderPending();
-      showToast("正文修改已保存");
-    } catch (error) {
-      showError(error, undefined, { pendingPreserved: true });
-    } finally {
-      playerWriteBusy = false;
-      renderControls();
-    }
-  };
-  editActions.append(cancel, save);
-  renderControls();
-  editor.focus();
-  const visit = appNavigation.revision;
-  window.setTimeout(() => {
-    if (!editor.isConnected || !appNavigation.isReading() || visit !== appNavigation.revision) return;
-    const rect = editor.getBoundingClientRect();
-    const targetY = window.scrollY + rect.top - 100;
-    window.scrollTo({ top: Math.max(0, targetY), behavior: "smooth" });
-  }, 30);
-}
-
-function showConfirmModal({
-  title = "请确认操作",
-  message = "是否确定继续执行此操作？",
-  eyebrow = "CONFIRMATION",
-  confirmText = "确定",
-  cancelText = "取消",
-  isDanger = false,
-  cancelResult = false,
-} = {}) {
-  if (els.codexConfirmDialog?.open) return Promise.resolve(false);
-  return new Promise((resolve) => {
-    if (!els.codexConfirmDialog) {
-      resolve(window.confirm(message));
-      return;
-    }
-    if (els.codexConfirmEyebrow) els.codexConfirmEyebrow.textContent = eyebrow;
-    if (els.codexConfirmTitle) els.codexConfirmTitle.textContent = title;
-    if (els.codexConfirmMessage) els.codexConfirmMessage.textContent = message;
-    if (els.codexConfirmCancelBtn) els.codexConfirmCancelBtn.textContent = cancelText;
-
-    const okBtn = els.codexConfirmOkBtn;
-    if (okBtn) {
-      okBtn.textContent = confirmText;
-      okBtn.classList.toggle("danger-confirm", isDanger);
-      okBtn.classList.toggle("primary-action", !isDanger);
-    }
-
-    function cleanup() {
-      els.codexConfirmDialog.close();
-      els.codexConfirmCancelBtn.removeEventListener("click", onCancel);
-      els.codexConfirmOkBtn.removeEventListener("click", onConfirm);
-      els.codexConfirmDialog.removeEventListener("cancel", onCancel);
-      els.codexConfirmDialog.removeEventListener("click", onBackdrop);
-    }
-
-    function onConfirm(e) {
-      if (e) e.preventDefault();
-      cleanup();
-      resolve(true);
-    }
-
-    function onCancel(e) {
-      if (e) e.preventDefault();
-      cleanup();
-      resolve(e?.currentTarget === els.codexConfirmCancelBtn ? cancelResult : false);
-    }
-
-    function onBackdrop(e) {
-      if (e.target === els.codexConfirmDialog) {
-        onCancel(e);
-      }
-    }
-
-    els.codexConfirmCancelBtn.addEventListener("click", onCancel);
-    els.codexConfirmOkBtn.addEventListener("click", onConfirm);
-    els.codexConfirmDialog.addEventListener("cancel", onCancel);
-    els.codexConfirmDialog.addEventListener("click", onBackdrop);
-
-    els.codexConfirmDialog.showModal();
-  });
-}
-
-async function restoreOriginalScene(variant) {
-  if (!allowPendingAction(variant) || !hasDraft(variant)) return;
-  const target = pendingTarget();
-  const confirmed = await showConfirmModal({
-    title: "恢复版本确认",
-    message: "恢复后，当前版本已保存的正文修改将被删除。是否继续？",
-    confirmText: "恢复原始正文",
-    isDanger: true,
-  });
-  if (!confirmed || !isCurrentPendingTarget(target) || !allowPendingAction(variant)) return;
-  playerWriteBusy = true;
-  renderControls();
-  try {
-    const result = await request("/api/player/pending/edit", {
-      method: "POST",
-      body: JSON.stringify({
-        turn_id: variant.turn_id,
-        scene_text: null,
-      }),
-    });
-    if (!isCurrentPendingTarget(target)) return;
-    applySavedDraft(selectedVariant(), result);
-    renderPending();
-    showToast("已恢复该版本的原始正文");
-  } catch (error) {
-    showError(error, undefined, { pendingPreserved: true });
-  } finally {
-    playerWriteBusy = false;
-    renderControls();
-  }
-}
-
-function selectVariant(index) {
-  if (!allowPendingAction()) return;
-  const pending = activePending();
-  if (!pending || index < 0 || index >= pending.variants.length) return;
-  state.selectedPendingIndex = index;
-  renderPending();
-  renderControls();
-  scrollToBottom("instant");
-}
-
-let activeCodexProfile = null;
-let activeCodexTrigger = null;
-
-function closeCodexProfile({ restoreFocus = true } = {}) {
-  const trigger = activeCodexTrigger;
-  if (els.codexDialog && els.codexDialog.open) {
-    els.codexDialog.close();
-    els.codexDialog.classList.remove("is-floating");
-    els.codexDialog.style.top = "";
-    els.codexDialog.style.left = "";
-    if (els.codexFooter) {
-      els.codexFooter.hidden = true;
-      els.codexFooter.replaceChildren();
-    }
-    activeCodexProfile = null;
-    activeCodexTrigger = null;
-    document.removeEventListener("pointerdown", handleCodexOutsideClick);
-    document.removeEventListener("keydown", handleCodexKeydown);
-    if (restoreFocus && trigger?.isConnected) trigger.focus({ preventScroll: true });
-  }
-}
-
-function handleCodexOutsideClick(event) {
-  if (isDraggingCodex) return;
-  if (els.codexDialog && els.codexDialog.open) {
-    if (event.target === els.codexDialog) {
-      const rect = els.codexDialog.getBoundingClientRect();
-      const isInContent = (
-        rect.top <= event.clientY && event.clientY <= rect.top + rect.height &&
-        rect.left <= event.clientX && event.clientX <= rect.left + rect.width
-      );
-      if (!isInContent) {
-        closeCodexProfile({ restoreFocus: false });
-        return;
-      }
-    }
-    if (!els.codexDialog.contains(event.target) && !event.target.closest(".story-highlight") && !event.target.closest(".codex-participant-chip")) {
-      closeCodexProfile({ restoreFocus: false });
-    }
-  }
-}
-
-function handleCodexKeydown(event) {
-  if (event.key === "Escape") {
-    event.preventDefault();
-    closeCodexProfile();
-  }
-}
-
-function positionCodexPopover(triggerElement, keepCurrentPosition = false) {
-  if (!els.codexDialog || !els.codexDialog.open) return;
-
-  if (window.innerWidth < 640) {
-    if (els.codexDialog.classList.contains("is-floating")) {
-      els.codexDialog.close();
-      els.codexDialog.classList.remove("is-floating");
-      els.codexDialog.showModal();
-    }
-    els.codexDialog.style.position = "";
-    els.codexDialog.style.top = "";
-    els.codexDialog.style.left = "";
-    els.codexDialog.style.margin = "";
-    els.codexDialog.style.width = "";
-    return;
-  }
-
-  if (!els.codexDialog.classList.contains("is-floating")) {
-    els.codexDialog.close();
-    els.codexDialog.classList.add("is-floating");
-    els.codexDialog.show();
-  }
-
-  const dialogWidth = Math.min(470, window.innerWidth - 24);
-  els.codexDialog.style.width = `${dialogWidth}px`;
-  const popoverHeight = els.codexDialog.offsetHeight || 220;
-
-  const triggerRect = triggerElement ? triggerElement.getBoundingClientRect() : null;
-  const isTriggerVisible = triggerRect && triggerRect.bottom > 0 && triggerRect.top < window.innerHeight;
-
-  let left = 16;
-  let top = 80;
-
-  if (keepCurrentPosition || !isTriggerVisible) {
-    const curTop = parseFloat(els.codexDialog.style.top) || (window.innerHeight / 2 - popoverHeight / 2);
-    const curLeft = parseFloat(els.codexDialog.style.left) || 16;
-
-    top = Math.max(16, Math.min(curTop, window.innerHeight - popoverHeight - 16));
-    left = Math.max(12, Math.min(curLeft, window.innerWidth - dialogWidth - 12));
-  } else {
-    left = triggerRect.left + triggerRect.width / 2 - dialogWidth / 2;
-    left = Math.max(12, Math.min(left, window.innerWidth - dialogWidth - 12));
-
-    top = triggerRect.bottom + 10;
-    if (top + popoverHeight > window.innerHeight - 16) {
-      top = Math.max(16, triggerRect.top - popoverHeight - 10);
-      if (top < 16 || top + popoverHeight > window.innerHeight - 16) {
-        top = Math.max(16, window.innerHeight - popoverHeight - 16);
-      }
-    }
-    top = Math.max(16, Math.min(top, window.innerHeight - popoverHeight - 16));
-  }
-
-  els.codexDialog.style.position = "fixed";
-  els.codexDialog.style.top = `${top}px`;
-  els.codexDialog.style.left = `${left}px`;
-  els.codexDialog.style.margin = "0";
-  els.codexDialog.style.width = `${dialogWidth}px`;
-}
-
-window.addEventListener("resize", () => {
-  if (els.codexDialog && els.codexDialog.open && activeCodexTrigger) {
-    positionCodexPopover(activeCodexTrigger);
-  }
-});
-
-function presentCodexDialog(triggerElement) {
-  if (triggerElement && window.innerWidth >= 640) {
-    els.codexDialog.classList.add("is-floating");
-    if (!els.codexDialog.open) els.codexDialog.show();
-    positionCodexPopover(triggerElement);
-  } else {
-    els.codexDialog.classList.remove("is-floating");
-    els.codexDialog.style.position = "";
-    els.codexDialog.style.top = "";
-    els.codexDialog.style.left = "";
-    els.codexDialog.style.margin = "";
-    els.codexDialog.style.width = "";
-    if (!els.codexDialog.open) els.codexDialog.showModal();
-  }
-
-  document.addEventListener("pointerdown", handleCodexOutsideClick);
-  document.addEventListener("keydown", handleCodexKeydown);
-}
-
-const SETTING_KIND_LABELS = {
-  faction: "势力",
-  location: "地点",
-  item: "物品",
-  lore: "知识",
-};
-
-function buildCodexDisclosure(label) {
-  const disclosure = node("span", "codex-disclosure");
-  disclosure.appendChild(node("span", "codex-disclosure-label", label));
-  const arrow = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  arrow.setAttribute("viewBox", "0 0 24 24");
-  arrow.setAttribute("aria-hidden", "true");
-  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  path.setAttribute("d", "m6 9 6 6 6-6");
-  arrow.appendChild(path);
-  disclosure.appendChild(arrow);
-  return disclosure;
-}
-
-function appendCodexField(parent, label, value) {
-  if (value == null || value === "" || (Array.isArray(value) && !value.length)) return;
-  const field = node("section", "codex-field");
-  field.appendChild(node("span", "resource-label", label));
-  if (Array.isArray(value)) {
-    const list = node("ul", "codex-fact-list");
-    value.forEach(item => list.appendChild(node("li", "", String(item))));
-    field.appendChild(list);
-  } else {
-    field.appendChild(node("p", "", value));
-  }
-  parent.appendChild(field);
-}
-
-async function jumpFromCodex(turnIndex) {
-  if (!await closeRecordsDrawer()) return;
-  closeCodexProfile({ restoreFocus: false });
-  closeLeftDrawer();
-  await jumpToHistoryTurn(turnIndex);
-}
-
-function buildCodexOverview(profile) {
-  const overview = node("div", "codex-overview");
-  const setting = profile.kind === "setting";
-  if (!setting) {
-    appendCodexField(overview, "身份", profile.role);
-    appendCodexField(overview, "所属", profile.faction);
-  }
-  if (!setting && profile.attitude_to_player) {
-    const attitude = node("div", "codex-attitude");
-    attitude.append(node("span", "resource-label", "对你的态度"), node("span", "", profile.attitude_to_player));
-    overview.appendChild(attitude);
-  }
-  const recent = !setting && (profile.last_scene_summary || profile.last_scene_turn != null);
-  const text = setting ? profile.summary : recent ? profile.last_scene_summary : profile.appearance;
-  if (text || recent) {
-    const summary = node("section", "codex-summary");
-    const head = node("div", "codex-summary-head");
-    head.appendChild(node("span", "resource-label", setting ? "概述" : recent ? "最近出场" : "外貌"));
-    if (recent && profile.last_scene_turn != null) {
-      const jump = node("button", "codex-turn-jump-btn", `第 ${profile.last_scene_turn} 回合`);
-      jump.type = "button";
-      jump.title = "当前档案中的最近出场，点击跳转";
-      jump.onclick = () => jumpFromCodex(profile.last_scene_turn);
-      head.appendChild(jump);
-    }
-    summary.appendChild(head);
-    if (text) summary.appendChild(node("p", "codex-summary-text", text));
-    overview.appendChild(summary);
-  }
-  return overview;
-}
-
-function buildCodexDetails(profile) {
-  const details = node("div", "codex-details-panel");
-  if (profile.kind === "setting") {
-    details.classList.add("codex-setting-details");
-    appendCodexField(details, "公开记载", profile.public_facts);
-    return details;
-  }
-  appendCodexField(details, "最后出场地点", profile.last_known_location);
-  appendCodexField(details, "特质", profile.personality_trait);
-  appendCodexField(details, "别名", profile.aliases?.join("、"));
-  if (profile.known_abilities?.length) {
-    const abilities = node("section", "codex-detail-section");
-    abilities.appendChild(node("h3", "", "已知能力"));
-    const list = node("div", "codex-ability-list");
-    profile.known_abilities.forEach(ability => {
-      const item = node("div", "codex-ability-item");
-      item.appendChild(node("span", "codex-ability-name", typeof ability === "string" ? ability : ability.name));
-      if (ability.description) item.appendChild(node("span", "codex-ability-desc", ability.description));
-      list.appendChild(item);
-    });
-    abilities.appendChild(list);
-    details.appendChild(abilities);
-  }
-  if ((profile.last_scene_summary || profile.last_scene_turn != null) && profile.appearance) {
-    const appearance = node("section", "codex-detail-section");
-    appearance.append(node("h3", "", "外貌"), node("p", "", profile.appearance));
-    details.appendChild(appearance);
-  }
-  return details;
-}
-
-function openCodexProfile(profile, triggerElement) {
-  if (!profile) return;
-  if (els.codexDialog.open && (activeCodexProfile === profile || (triggerElement && activeCodexTrigger === triggerElement))) {
-    closeCodexProfile();
-    return;
-  }
-  activeCodexProfile = profile;
-  activeCodexTrigger = triggerElement || null;
-  els.codexDialog.classList.remove("is-expanded");
-  els.codexTitle.textContent = profile.name || "典籍条目";
-  if (profile.kind === "setting") {
-    const kindLabel = SETTING_KIND_LABELS[profile.setting_kind] || profile.setting_kind;
-    if (kindLabel) els.codexTitle.appendChild(node("span", "codex-kind-label", kindLabel));
-  }
-  const overview = buildCodexOverview(profile);
-  const details = buildCodexDetails(profile);
-  details.id = "codexDetails";
-  const canCollapse = overview.querySelector(".codex-summary") != null;
-  details.hidden = canCollapse;
-  els.codexContent.replaceChildren(overview);
-  els.codexFooter.replaceChildren();
-  els.codexFooter.hidden = true;
-  if (details.childNodes.length) {
-    els.codexContent.appendChild(details);
-    if (canCollapse) {
-      if (profile.kind === "setting") details.querySelector(".resource-label").remove();
-      const toggle = node("button", "codex-toggle-more");
-      toggle.append(
-        node("span", "", profile.kind === "setting" ? `公开记载 · ${profile.public_facts.length} 条` : "人物详情"),
-        buildCodexDisclosure("展开"),
-      );
-      toggle.type = "button";
-      toggle.setAttribute("aria-expanded", "false");
-      toggle.setAttribute("aria-controls", details.id);
-      toggle.onclick = () => {
-        details.hidden = !details.hidden;
-        toggle.setAttribute("aria-expanded", String(!details.hidden));
-        toggle.querySelector(".codex-disclosure-label").textContent = details.hidden ? "展开" : "收起";
-        els.codexDialog.classList.toggle("is-expanded", !details.hidden);
-        window.requestAnimationFrame(() => positionCodexPopover(triggerElement, true));
-      };
-      details.before(toggle);
-    }
-  } else if (!overview.childNodes.length) {
-    els.codexContent.appendChild(node("p", "codex-empty", "暂无更多公开资料。"));
-  }
-  presentCodexDialog(triggerElement);
-}
-
-function renderDrawer() {
-  const campaign = state.playerState?.campaign || {};
-  const player = campaign.player || {};
-
-  if (els.codexMetaBar) {
-    els.codexMetaBar.replaceChildren();
-    const fields = [];
-    if (campaign.turn_index != null) fields.push(["回合", `第 ${campaign.turn_index} 回合`]);
-    if (campaign.location) fields.push(["地点", campaign.location]);
-    if (campaign.world_time) fields.push(["时间", campaign.world_time]);
-    els.codexMetaBar.hidden = !fields.length;
-    if (fields.length) {
-      const metadata = node("dl", "codex-meta-bar-inner");
-      for (const [label, value] of fields) {
-        const row = node("div", "codex-scene-field");
-        row.append(node("dt", "", label), node("dd", "", value));
-        metadata.appendChild(row);
-      }
-      els.codexMetaBar.appendChild(metadata);
-    }
-  }
-
-  // 2. 主角档案
-  els.playerSummary.replaceChildren();
-  const playerCard = node("div", "codex-player-card-inner");
-  const playerHead = node("div", "codex-player-head");
-  const nameEl = node("span", "codex-player-name", player.name || "尚未命名");
-  playerHead.appendChild(nameEl);
-  playerCard.appendChild(playerHead);
-
-  if (player.visible_status) {
-    const statusRow = node("div", "codex-player-status-row");
-    statusRow.append(
-      node("span", "codex-player-status-label", "外观状态"),
-      node("span", "codex-player-status-text", player.visible_status),
-    );
-    playerCard.appendChild(statusRow);
-  }
-  els.playerSummary.appendChild(playerCard);
-
-  // 3. 在场角色 (点击联动 NPC 档案)
-  const participants = campaign.participants || [];
-  els.sceneSummary.replaceChildren();
-  const list = node("div", "scene-summary-items");
-  if (participants.length) {
-    participants.forEach((name) => {
-      const isPlayer = name === player.name;
-      const chip = node("span", `codex-participant-chip${isPlayer ? " is-player" : ""}`, name);
-      if (isPlayer) {
-        chip.title = `${name} (主角)`;
-      } else {
-        const npcList = state.records?.npc_profiles || [];
-        const nameTrimmed = String(name || "").trim().toLowerCase();
-        const match = npcList.find((n) => {
-          const d = n.public || n.fields?.public || n.fields || n || {};
-          const nName = String(d.name || "").trim().toLowerCase();
-          if (nName && (nName === nameTrimmed || nameTrimmed.includes(nName) || nName.includes(nameTrimmed))) {
-            return true;
-          }
-          if (Array.isArray(d.aliases)) {
-            return d.aliases.some((al) => {
-              const alTrim = String(al || "").trim().toLowerCase();
-              return alTrim && (alTrim === nameTrimmed || nameTrimmed.includes(alTrim) || alTrim.includes(nameTrimmed));
-            });
-          }
-          return false;
-        });
-        if (match) {
-          const button = node("button", "codex-participant-chip story-highlight story-highlight-npc story-highlight-clickable", name);
-          button.type = "button";
-          const profileData = {
-            ...(match.public || match.fields?.public || match.fields || match),
-            id: match.id,
-          };
-          button.title = `查看 ${name} 的人物档案`;
-          button.setAttribute("aria-label", button.title);
-          button.onclick = (e) => {
-            e.stopPropagation();
-            openCodexProfile(profileData, button);
-          };
-          list.appendChild(button);
-          return;
-        }
-      }
-      list.appendChild(chip);
-    });
-  } else {
-    list.appendChild(node("span", "resource-empty", "暂无在场角色记录"));
-  }
-  els.sceneSummary.appendChild(list);
-
-  // 4. 资产与物品
-  const resources = campaign.resources || {};
-  const money = resources.money == null ? "未记录" : `${resources.money}${resources.money_unit ? ` ${resources.money_unit}` : ""}`;
-  const moneyCard = node("div", "resource-money");
-  moneyCard.append(node("span", "resource-label", "可用资金"), node("strong", "", money));
-
-  const previousGroups = new Map([...els.resourceSummary.querySelectorAll("details[data-resource-kind]")]
-    .map(group => [group.dataset.resourceKind, group.open]));
-  const resourceGroup = (label, items, kind) => {
-    const populated = items.length > 0;
-    const group = node(populated ? "details" : "section", `resource-group resource-group-${kind}${populated ? "" : " is-empty"}`);
-    group.dataset.resourceKind = kind;
-    const header = node(populated ? "summary" : "div", "resource-group-header");
-    const unit = kind === "inventory" ? "种" : "项";
-    header.append(node("span", "resource-label", label), node("span", "resource-count", `${items.length} ${unit}`));
-    if (populated) {
-      group.open = previousGroups.get(kind) ?? true;
-      header.appendChild(buildCodexDisclosure(group.open ? "收起" : "展开"));
-      group.ontoggle = () => {
-        header.querySelector(".codex-disclosure-label").textContent = group.open ? "收起" : "展开";
-      };
-    } else {
-      header.appendChild(node("span", "resource-empty-inline", "暂无记录"));
-    }
-    group.appendChild(header);
-    if (populated) {
-      const groupList = node("div", "resource-items");
-      if (kind === "inventory") {
-        items.forEach(item => {
-          const row = node("div", "inventory-item");
-          row.append(node("span", "inventory-name", item.name), node("span", "inventory-quantity", `×${item.quantity ?? 1}`));
-          groupList.appendChild(row);
-        });
-      } else {
-        items.forEach(item => groupList.appendChild(node("div", "asset-item", item)));
-      }
-      group.appendChild(groupList);
-    }
-    return group;
-  };
-
-  els.resourceSummary.replaceChildren(
-    moneyCard,
-    resourceGroup("物品", resources.inventory || [], "inventory"),
-    resourceGroup("固定资产", resources.fixed_assets || [], "fixed"),
-    resourceGroup("临时资产", resources.temporary_assets || [], "temporary"),
-  );
-  readerPreferences.apply(state.readerPreferences);
-  els.difficultySelect.value = state.playerState?.difficulty || "困难";
-  els.diceDisplaySelect.value = state.playerState?.dice_display || "outcome";
-  renderCanonValidation();
-  renderDifficulty();
-  enhanceCustomSelect(els.diceDisplaySelect);
-  enhanceCustomSelect(els.fontSizeSelect);
-  enhanceCustomSelect(els.fontFamilySelect);
-  enhanceCustomSelect(els.themeSelect);
-}
-
 function renderSaves() {
   journeyLibrary.update({ saves: state.saves, active: state.activeSave });
 }
 
-function autoExpandTextarea(textarea) {
-  if (!textarea) return;
-  textarea.style.height = "0px";
-  const scrollHeight = textarea.scrollHeight;
-  const computed = window.getComputedStyle(textarea);
-  const minHeight = parseFloat(computed.minHeight) || 0;
-  const maxHeight = parseFloat(computed.maxHeight) || Infinity;
-  const lineHeight = parseFloat(computed.lineHeight) || 20;
-  const verticalPadding = (parseFloat(computed.paddingTop) || 0) + (parseFloat(computed.paddingBottom) || 0);
-  const floor = Math.max(minHeight, lineHeight + verticalPadding);
-  const targetHeight = Math.min(Math.max(scrollHeight, floor), maxHeight);
-  textarea.style.height = `${targetHeight}px`;
-  textarea.style.overflowY = scrollHeight > maxHeight ? "auto" : "hidden";
-}
-
-function initAutoExpandingTextareas() {
-  document.addEventListener("input", (event) => {
-    if (event.target && event.target.tagName === "TEXTAREA") {
-      autoExpandTextarea(event.target);
-    }
-  });
-
-  window.addEventListener("resize", () => {
-    document.querySelectorAll("textarea").forEach(autoExpandTextarea);
-  }, { passive: true });
-
-  document.querySelectorAll("textarea").forEach(autoExpandTextarea);
-}
-
-function setTextareaValueWithUndo(textarea, text) {
-  textarea.focus();
-  textarea.select();
-  let inserted = false;
-  try {
-    inserted = document.execCommand("insertText", false, text);
-  } catch (_e) {
-    inserted = false;
-  }
-  if (!inserted) {
-    textarea.value = text;
-    textarea.dispatchEvent(new Event("input", { bubbles: true }));
-  }
-  autoExpandTextarea(textarea);
-}
-
-function canUseSuggestion(context, text) {
-  return !context.pending && canSubmitPlayerInput(context, text);
-}
-
-function refreshSuggestionControls(context = playerActionContext()) {
-  const replacing = els.playerInput.value.length > 0;
-  for (const button of els.suggestionList.querySelectorAll(".suggestion-pick")) {
-    button.disabled = !canUseSuggestion(context, button.dataset.suggestionInput);
-    button.textContent = replacing ? "替换输入" : "填入行动";
-    button.setAttribute("aria-label", `${button.textContent}：${button.dataset.suggestionInput}`);
-  }
-}
-
-function renderSuggestions() {
-  els.suggestionList.replaceChildren();
-  els.suggestions.hidden = state.suggestions.length === 0 || Boolean(activePending());
-  state.suggestions.forEach((preview) => {
-    const item = node("article", "suggestion-item");
-    const header = node("div", "suggestion-header");
-    const directionType = preview.level || "建议";
-    const pick = node("button", "suggestion-pick", "填入行动");
-    pick.type = "button";
-    pick.dataset.suggestionInput = preview.label;
-    pick.onclick = () => {
-      if (!canUseSuggestion(playerActionContext(), preview.label)) return;
-      setTextareaValueWithUndo(els.playerInput, preview.label);
-      autoSizeInput();
-      renderControls();
-    };
-    header.append(node("span", "suggestion-type", directionType), pick);
-    const results = node("dl", "suggestion-results");
-    if (preview.good_result) results.append(node("dt", "", "收益"), node("dd", "", preview.good_result));
-    if (preview.risk) results.append(node("dt", "suggestion-risk", "风险"), node("dd", "", preview.risk));
-    item.append(header, node("h3", "suggestion-title", preview.label), results);
-    els.suggestionList.appendChild(item);
-  });
-  refreshSuggestionControls();
-}
-
 function renderAll() {
-  applyUiMode();
-  renderHeader(); renderHistory(); renderPending(); renderDrawer(); renderSaves(); renderSuggestions(); renderControls();
-}
-
-function activeOperation(operation) {
-  return operation && !["succeeded", "failed", "cancelled"].includes(operation.status);
-}
-
-function nextGeneratedTurnIndex() {
-  const entries = state.playerState?.history_navigation || [];
-  const maxTurn = entries.reduce(
-    (current, entry) => Math.max(current, Number(entry.turn_index ?? -1)),
-    -1,
-  );
-  return maxTurn >= 0 ? maxTurn + 1 : null;
-}
-
-function generationRunFromOperation(operation) {
-  if (!operation || operation.recovery_kind !== "generation") return null;
-  return {
-    operationId: operation.operation_id || null,
-    operationType: operation.operation_type || "generation",
-    userInput: operation.metadata?.user_input || "",
-    turnIndex: nextGeneratedTurnIndex(),
-    cancellationRequested: operation.current_step === "cancellation_requested",
-  };
-}
-
-function restoreGenerationRunPlaceholder(run) {
-  if (!run) return false;
-  prepareGenerationRun(
-    run.operationType || "generation",
-    run.userInput || "",
-    run.operationId || null,
-    {
-      turnIndex: run.turnIndex ?? nextGeneratedTurnIndex(),
-      cancellationRequested: Boolean(run.cancellationRequested),
-    },
-  );
-  setOperationMode("generating");
-  showActivePlayerAction(activeGenerationRun.userInput);
-  startStreaming(
-    activeGenerationRun.cancellationRequested
-      ? "正在停止生成"
-      : "正在恢复生成进度",
-  );
-  return true;
+  settings.applyUiMode();
+  renderHeader(); reading.renderHistory(); pendingScene.renderPending(); renderDrawer(); renderSaves(); turns.renderSuggestions(); renderControls();
 }
 
 function enterModelSetup(config) {
@@ -1903,13 +321,12 @@ async function loadAll({ scroll = false, resumeOperation = true, knownModelConfi
     state.playerState = null;
     state.suggestions = [];
     els.playerInput.value = "";
-    autoSizeInput();
+    turns.autoSizeInput();
     clearRuntimeNotices();
-    recordsDirty = false;
     state.records = null;
     state.events = null;
     state.eventsError = null;
-    renderRecords({});
+    records.resetArchive();
   }
   const activeSave = state.saves.find(save => save.save_id === state.activeSave);
   if (!modelConfig.configured && !activeSave?.initialized) {
@@ -1922,13 +339,11 @@ async function loadAll({ scroll = false, resumeOperation = true, knownModelConfi
     renderSaves();
     return;
   }
-  ++navigationJumpSequence;
-  cancelNavigationSettlement();
-  pinnedNavigationKey = null;
+  reading.resetNavigation();
   if (
     !state.playerState
     && resumeOperation
-    && !activeGenerationRun
+    && !turns.getGenerationRun()
     && !["booting", "generating", "confirming", "switching"].includes(state.mode)
   ) {
     setOperationMode("booting");
@@ -1940,24 +355,24 @@ async function loadAll({ scroll = false, resumeOperation = true, knownModelConfi
     : [];
   const firstOperation = recoverableOperations[0] || null;
   const activeGenerationOperation = recoverableOperations.find(
-    (operation) => operation.recovery_kind === "generation" && activeOperation(operation),
+    (operation) => operation.recovery_kind === "generation" && turns.activeOperation(operation),
   );
   if (activeGenerationOperation) {
-    restoreGenerationRunPlaceholder(generationRunFromOperation(activeGenerationOperation));
+    turns.restoreGenerationRunPlaceholder(turns.generationRunFromOperation(activeGenerationOperation));
   }
   const recovered = [];
   for (const operation of recoverableOperations) {
-    if (activeOperation(operation)) {
+    if (turns.activeOperation(operation)) {
       if (operation.recovery_kind === "confirmation") setOperationMode("confirming");
       else setOperationMode("generating");
     }
     try {
       recovered.push(await waitForOperation(operation, {
-        onStatus: status => { if (activeOperation(status)) setProgress(status.current_step); },
+        onStatus: status => { if (turns.activeOperation(status)) turns.setProgress(status.current_step); },
       }));
     } catch (error) {
-      stopStreaming();
-      finishGenerationRun();
+      turns.stopStreaming();
+      turns.finishGenerationRun();
       setOperationMode("error");
       throw error;
     }
@@ -1968,15 +383,12 @@ async function loadAll({ scroll = false, resumeOperation = true, knownModelConfi
   state.playerState = playerState;
   state.experienceMode = playerState.experience_mode || "player";
   state.suggestions = playerState.action_preview?.previews || [];
-  const editingIndex = pendingEditor?.saveId === state.activeSave
-    ? activePending()?.variants?.findIndex((variant) => variant.turn_id === pendingEditor.turnId) : -1;
+  const editingIndex = pendingScene.editingVariantIndex();
   const preservedIndex = previousSaveId === state.activeSave && previousSelection
     ? activePending()?.variants?.findIndex(variant => variant.turn_id === previousSelection) : -1;
   state.selectedPendingIndex = editingIndex >= 0 ? editingIndex
     : preservedIndex >= 0 ? preservedIndex : Math.max(0, (activePending()?.variants?.length || 1) - 1);
-  if (activeGenerationRun && (previousSaveId !== state.activeSave || activeGenerationRun.turnIndex === null)) {
-    activeGenerationRun.turnIndex = selectedVariant()?.turn_index ?? nextGeneratedTurnIndex();
-  }
+  turns.updateGenerationTurnIndex(previousSaveId !== state.activeSave);
   // The write result is installed; target-save recovery may now start its own operation.
   if (completePlayerWrite) playerWriteBusy = false;
   setOperationMode(
@@ -1994,7 +406,7 @@ async function loadAll({ scroll = false, resumeOperation = true, knownModelConfi
           : "idle",
   );
   renderAll();
-  if (state.activeSave) refreshRecords();
+  if (state.activeSave) records.refreshRecords();
   if (recovered.length) {
     let autoConfirmTurnId = null;
     for (const operation of recovered) {
@@ -2003,22 +415,22 @@ async function loadAll({ scroll = false, resumeOperation = true, knownModelConfi
       } else if (operation.recovery_kind === "confirmation") {
         await resumeConfirmationOperation(operation);
       } else if (operation.recovery_kind === "generation") {
-        const turnId = await resumeGenerationOperation(operation);
+        const turnId = await turns.resumeGenerationOperation(operation);
         if (turnId && operation.operation_type === "generation") autoConfirmTurnId = turnId;
       }
     }
     await loadAll({ scroll, resumeOperation: false });
-    if (autoConfirmTurnId && selectedVariant()?.turn_id === autoConfirmTurnId) await maybeAutoConfirm();
+    if (autoConfirmTurnId && selectedVariant()?.turn_id === autoConfirmTurnId) await turns.maybeAutoConfirm();
     return;
   }
   if (!state.playerState?.needs_init && appNavigation.isCreation() && !initialization.isBusy()) await appNavigation.showReading();
-  if (scroll) scrollToBottom(scroll, () => { state.historyPagingEnabled = true; });
+  if (scroll) reading.scrollToBottom(scroll, () => { state.historyPagingEnabled = true; });
   else window.requestAnimationFrame(() => { state.historyPagingEnabled = true; });
 }
 
 async function bootstrap() {
   initialization.bind();
-  initAutoExpandingTextareas();
+  turns.initAutoExpandingTextareas();
   modelSettings.bind();
   coreMemoryEditor.bind();
   new ResizeObserver(([entry]) => {
@@ -2031,9 +443,9 @@ async function bootstrap() {
     }
   });
   for (const bar of document.querySelectorAll("[data-action-bar]")) actionBars.observe(bar);
-  applyUiMode();
-  restoreRecordsTabPreference();
-  await readerPreferences.load();
+  settings.applyUiMode();
+  records.restoreRecordsTabPreference();
+  await settings.readerPreferences.load();
   journeyLibrary.bind();
   state.modelConfig = await request("/api/player/model-config");
   let saves;
@@ -2042,499 +454,9 @@ async function bootstrap() {
   await loadAll({ knownModelConfig: state.modelConfig, knownSaves: saves });
 }
 
-function setProgress(step) {
-  const label = progressLabels[step];
-  if (label) els.streamingLabel.textContent = label;
-  if (label && appNavigation.isLibrary() && $("journeyLibraryStatus")) $("journeyLibraryStatus").textContent = label;
-  const confirmationLabel = document.querySelector("#confirmationProgress .confirmation-progress-label");
-  if (label && confirmationLabel) confirmationLabel.textContent = label;
-}
-
-function prepareGenerationRun(operationType, userInput, operationId = null, options = {}) {
-  activeGenerationRun = {
-    operationId,
-    operationType,
-    userInput: userInput || "",
-    turnIndex: options.turnIndex ?? selectedVariant()?.turn_index ?? nextGeneratedTurnIndex(),
-    cancellationRequested: Boolean(options.cancellationRequested),
-    cancelled: false,
-    inFlight: true,
-  };
-}
-
-function finishGenerationRun() {
-  activeGenerationRun = null;
-  els.stopGenerationBtn.hidden = true;
-  els.stopGenerationBtn.disabled = true;
-  els.stopGenerationBtn.textContent = "停止生成";
-  renderControls();
-}
-
-function updateGenerationRunFromEvent(event) {
-  if (!activeGenerationRun) return;
-  if (event.step === "operation_started") {
-    activeGenerationRun.operationId = event.data?.operation_id || activeGenerationRun.operationId;
-    activeGenerationRun.operationType = event.data?.operation_type || activeGenerationRun.operationType;
-    els.stopGenerationBtn.disabled = !activeGenerationRun.operationId;
-  } else if (event.step === "cancellation_requested") {
-    activeGenerationRun.cancellationRequested = true;
-    els.streamingLabel.textContent = "正在停止生成";
-  } else if (event.step === "operation_cancelled") {
-    activeGenerationRun.cancelled = true;
-  }
-}
-
-async function stopActiveGeneration() {
-  const run = activeGenerationRun;
-  if (!run?.operationId || run.cancellationRequested) return;
-  run.cancellationRequested = true;
-  els.stopGenerationBtn.disabled = true;
-  els.stopGenerationBtn.textContent = "正在停止……";
-  els.streamingLabel.textContent = "正在停止生成";
-  els.streamingText.replaceChildren();
-  try {
-    const result = await cancelOperation(run.operationId);
-    if (result.status === "already_completed") {
-      run.cancellationRequested = false;
-      els.stopGenerationBtn.textContent = "停止生成";
-      els.streamingLabel.textContent = "生成已经完成，正在载入";
-    }
-  } catch (error) {
-    run.cancellationRequested = false;
-    els.stopGenerationBtn.disabled = false;
-    els.stopGenerationBtn.textContent = "停止生成";
-    showError(error, undefined, { preserveMode: true });
-  }
-}
-
-function settleCancelledGeneration({ retryMode = null, userInput = "" } = {}) {
-  stopStreaming();
-  if (retryMode) {
-    setOperationMode("pending");
-    renderAll();
-  } else {
-    showActivePlayerAction("");
-    els.playerInput.value = userInput;
-    autoSizeInput();
-    setOperationMode("idle");
-    renderControls();
-    els.playerInput.focus();
-  }
-  showToast("已停止生成");
-}
-
-function startStreaming(label = "正在书写剧情正文") {
-  streamBuffer = "";
-  if (streamFrame) window.cancelAnimationFrame(streamFrame);
-  streamFrame = 0;
-  els.streamingText.replaceChildren();
-  els.streamingLabel.textContent = label;
-  els.streamingCard.hidden = false;
-  if (activeGenerationRun) {
-    const action = activeGenerationRun.userInput || activePending()?.user_input
-      || (selectedVariant()?.turn_index === 0 ? "故事从这里开始" : "");
-    showActivePlayerAction(action);
-  }
-  els.stopGenerationBtn.hidden = false;
-  els.stopGenerationBtn.disabled = !activeGenerationRun?.operationId
-    || activeGenerationRun.cancellationRequested;
-  els.stopGenerationBtn.textContent = activeGenerationRun?.cancellationRequested
-    ? "正在停止……"
-    : "停止生成";
-  els.pendingCard.hidden = true;
-  renderTurnNavigator();
-}
-
-function appendStreamingText(delta) {
-  if (!delta) return;
-  streamBuffer += delta;
-  if (streamFrame) return;
-  streamFrame = window.requestAnimationFrame(() => {
-    if (streamBuffer) els.streamingText.appendChild(document.createTextNode(streamBuffer));
-    streamBuffer = "";
-    streamFrame = 0;
-  });
-}
-
-function flushStreamingText() {
-  if (streamFrame) window.cancelAnimationFrame(streamFrame);
-  streamFrame = 0;
-  if (streamBuffer) els.streamingText.appendChild(document.createTextNode(streamBuffer));
-  streamBuffer = "";
-}
-
-function stopStreaming() {
-  flushStreamingText();
-  els.streamingCard.hidden = true;
-  renderTurnNavigator();
-}
-
-function newRequestId() {
-  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
-  return `request-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-}
-
-async function acknowledgeHandledOperation(operationId) {
-  if (!operationId) return;
-  try {
-    await acknowledgeOperation(operationId);
-  } catch (_ackError) {
-    // Keep the terminal Operation recoverable for the next refresh.
-  }
-}
-
-async function acknowledgeFailedOperation(error, operationId = null) {
-  if (error?.operationTerminal) await acknowledgeHandledOperation(operationId || error.operationId);
-}
-
-function handleGenerationEvent(event, { retryMode = null } = {}) {
-  if (handleRuntimeNotice(event)) return;
-  tokenUsage.handleEvent(event);
-  updateGenerationRunFromEvent(event);
-  setProgress(event.step);
-  if (event.step === "action_parsed") {
-    const parsed = event.data?.action_parse_result;
-    const firstAction = parsed?.atomic_actions?.[0];
-    if (firstAction) {
-      const desc = [firstAction.verb, firstAction.target].filter(Boolean).join(" ");
-      if (desc) {
-        els.streamingLabel.textContent = `正在解析：尝试「${desc}」`;
-      }
-    }
-  }
-  if (event.step === "context_facts_done") {
-    els.streamingLabel.textContent = "前情已检索 · 正在推演因果";
-  }
-  if (event.step === "rolls_done") {
-    const rolls = event.data?.roll_results || [];
-    const mode = state.playerState?.dice_display || "outcome";
-    const values = mode === "full" ? rolls.map((roll) => {
-      const value = roll.value ?? roll.raw_value;
-      return value == null ? "未记录" : `${value}${roll.dice_sides ? `/${roll.dice_sides}` : ""}`;
-    }).join("、") : "";
-    els.streamingLabel.textContent = values ? `骰点 ${values} · 正在结算行动判定` : "正在结算行动判定";
-  }
-  if (event.step === "action_judgments_done") {
-    const judgments = event.data?.action_judgments || [];
-    const mode = state.playerState?.dice_display || "outcome";
-    const outcomes = mode !== "hidden" ? judgments.map((judgment) => outcomeLabels[judgment.outcome_band] || "已判定").join("、") : "";
-    els.streamingLabel.textContent = outcomes
-      ? `行动判定：${outcomes} · 正在构思正文`
-      : "行动判定完成 · 正在构思正文";
-  }
-  if (event.step === "feedback_rewrite_strategy_selected") {
-    const strategy = event.data?.strategy;
-    if (strategy === "revise_from_source") els.streamingLabel.textContent = "正在基于原文修订正文";
-    if (strategy === "recompose") els.streamingLabel.textContent = "正在重新构思剧情正文";
-  }
-  if (event.step === "scene_stream_started") startStreaming(
-    event.data?.rewrite_mode === "recompose"
-      ? "正在重新构思剧情正文"
-      : retryMode === "feedback_rewrite"
-        ? "正在基于原文修订正文"
-      : event.data?.revision
-      ? "发现逻辑偏差，正在自动修订正文"
-      : retryMode === "rephrase"
-        ? "正在重写正文"
-        : retryMode === "reroll"
-          ? "正在重构回合"
-        : "正在书写剧情正文",
-  );
-  if (event.step === "scene_text_delta") {
-    appendStreamingText(event.data?.delta || "");
-  }
-}
-
-async function resumeGenerationOperation(operation) {
-  const retryMode = operation.operation_type !== "generation" ? operation.operation_type : null;
-  const userInput = operation.metadata?.user_input || "";
-  stopStreaming();
-  finishGenerationRun();
-  if (operation.status === "cancelled") {
-    settleCancelledGeneration({ retryMode, userInput });
-    await acknowledgeHandledOperation(operation.operation_id);
-    return null;
-  }
-  try {
-    const result = requireOperationSuccess(operation);
-    await acknowledgeHandledOperation(operation.operation_id);
-    if (result?.strategy === "no_rewrite") {
-      showToast(feedbackNoRewriteMessage(result.reason_code));
-    } else if (retryMode && result?.turn_id) {
-      showToast("已生成新版本");
-    }
-    return result?.turn_id;
-  } catch (error) {
-    if (!retryMode && userInput) {
-      els.playerInput.value = userInput;
-      autoSizeInput();
-    }
-    showError(error, undefined, { pendingPreserved: Boolean(retryMode) });
-    await acknowledgeFailedOperation(error);
-    return null;
-  }
-}
-
-function handleConfirmationEvent(event) {
-  if (handleRuntimeNotice(event)) return;
-  tokenUsage.handleEvent(event);
-  if (event.step === "confirm_started") confirmationTailSeen = new Set();
-  if (isConfirmationTailStep(event.step)) {
-    confirmationTailSeen.add(event.step);
-    const label = tailProgressLabel([...confirmationTailSeen]);
-    els.streamingLabel.textContent = label;
-    const confirmationLabel = document.querySelector("#confirmationProgress .confirmation-progress-label");
-    if (confirmationLabel) confirmationLabel.textContent = label;
-  } else {
-    setProgress(event.step);
-  }
-  if (event.step === "action_preview_done" || event.step === "finish") {
-    const previews = event.data?.action_preview?.previews;
-    if (previews) state.suggestions = previews;
-  }
-  if (event.step === "finish") {
-    const warnings = event.data?.state_update_warnings || [];
-    const fallback = warnings.find(
-      (warning) => warning && warning.code === "state_update_fallback",
-    );
-    if (fallback) {
-      showToast("本回合已保存，但角色与环境状态未能自动更新");
-    }
-  }
-}
-
-async function recoverGenerationAfterDisconnect(error) {
-  if (!error.operationId || error.operationTerminal) return false;
-  try {
-    await loadAll({ scroll: "smooth" });
-  } catch (lookupError) {
-    stopStreaming();
-    setOperationMode("error");
-    showError(lookupError);
-  }
-  return true;
-}
-
-async function rewriteFromFeedbackText(userFeedback) {
-  const pending = activePending(); const variant = selectedVariant();
-  if (!allowPendingAction() || pending.kind === "opening" || !userFeedback) return;
-  if (els.feedbackRewriteDialog?.open) els.feedbackRewriteDialog.close();
-  prepareGenerationRun("feedback_rewrite", pending.user_input || "");
-  setOperationMode("generating");
-  startStreaming("正在分析修改意见");
-  let decision = null;
-  try {
-    const operationId = await stream("/api/player/feedback-rewrite", {
-      turn_id: variant.turn_id,
-      source_scene_text: readDraft(variant),
-      user_feedback: userFeedback,
-      request_id: newRequestId(),
-    }, (event) => {
-      if (event.step === "feedback_rewrite_strategy_selected") decision = event.data;
-      handleGenerationEvent(event, { retryMode: "feedback_rewrite" });
-    });
-    if (activeGenerationRun) activeGenerationRun.inFlight = false;
-    if (activeGenerationRun?.cancelled) {
-      await acknowledgeHandledOperation(operationId);
-      settleCancelledGeneration({ retryMode: "feedback_rewrite" });
-      return;
-    }
-    stopStreaming();
-    await loadAll({ scroll: decision?.strategy === "no_rewrite" ? "instant" : "smooth", resumeOperation: false });
-    await acknowledgeHandledOperation(operationId);
-    els.feedbackRewriteInput.value = "";
-    if (decision?.strategy !== "no_rewrite") {
-      const pendingAfterRewrite = activePending();
-      if (pendingAfterRewrite) {
-        const latest = pendingAfterRewrite.variants[pendingAfterRewrite.variants.length - 1];
-        if (latest) tokenUsage.saveVariantGenerationUsage(latest.turn_id);
-      }
-      showToast("已生成新版本");
-    } else {
-      showToast(feedbackNoRewriteMessage(decision.reason_code));
-    }
-  } catch (error) {
-    if (await recoverGenerationAfterDisconnect(error)) return;
-    stopStreaming(); setOperationMode("pending"); renderAll(); showError(error, undefined, { pendingPreserved: true });
-    await acknowledgeFailedOperation(error);
-  } finally {
-    finishGenerationRun();
-  }
-}
-
-async function rewriteFromFeedback() {
-  const userFeedback = els.feedbackRewriteInput.value.trim();
-  await rewriteFromFeedbackText(userFeedback);
-}
-
-async function generateTurn() {
-  const userInput = els.playerInput.value.trim();
-  const pending = activePending();
-  if (!canSubmitPlayerInput(playerActionContext(), userInput)) return;
-  if (pending) {
-    els.playerInput.value = "";
-    autoSizeInput();
-    await rewriteFromFeedbackText(userInput);
-    return;
-  }
-  if (!userInput || state.mode !== "idle") return;
-  prepareGenerationRun("generation", userInput);
-  clearError(); setOperationMode("generating"); state.suggestions = []; renderSuggestions(); renderControls();
-  showActivePlayerAction(userInput);
-  els.playerInput.value = ""; autoSizeInput(); renderControls();
-  startStreaming("正在解析行动意图");
-  try {
-    const operationId = await stream("/api/player/generate", {
-      user_input: userInput,
-      difficulty: els.difficultySelect.value,
-      request_id: newRequestId(),
-    }, (event) => handleGenerationEvent(event));
-    if (activeGenerationRun) activeGenerationRun.inFlight = false;
-    if (activeGenerationRun?.cancelled) {
-      await acknowledgeHandledOperation(operationId);
-      settleCancelledGeneration({ userInput });
-      return;
-    }
-    stopStreaming();
-    await loadAll({ scroll: "smooth", resumeOperation: false });
-    await acknowledgeHandledOperation(operationId);
-    const pendingAfterGen = activePending();
-    if (pendingAfterGen) {
-      const latest = pendingAfterGen.variants[pendingAfterGen.variants.length - 1];
-      if (latest) tokenUsage.saveVariantGenerationUsage(latest.turn_id);
-    }
-    await maybeAutoConfirm();
-  } catch (error) {
-    if (await recoverGenerationAfterDisconnect(error)) return;
-    stopStreaming(); showActivePlayerAction("");
-    els.playerInput.value = userInput; autoSizeInput();
-    showError(error);
-    await acknowledgeFailedOperation(error);
-  } finally {
-    finishGenerationRun();
-  }
-}
-
-async function retryTurn(retryMode) {
-  const pending = activePending(); const variant = selectedVariant();
-  if (!allowPendingAction() || pending.kind === "opening") return;
-  const rephrase = retryMode === "rephrase";
-  const endpoint = rephrase ? "rephrase" : "reroll";
-  prepareGenerationRun(retryMode, pending.user_input || "");
-  setOperationMode("generating");
-  startStreaming(rephrase ? "正在重写正文" : "正在重构回合");
-  try {
-    const operationId = await stream(`/api/player/${endpoint}`, {
-      turn_id: variant.turn_id,
-      request_id: newRequestId(),
-    }, (event) => handleGenerationEvent(event, { retryMode }));
-    if (activeGenerationRun) activeGenerationRun.inFlight = false;
-    if (activeGenerationRun?.cancelled) {
-      await acknowledgeHandledOperation(operationId);
-      settleCancelledGeneration({ retryMode });
-      return;
-    }
-    stopStreaming();
-    await loadAll({ scroll: "smooth", resumeOperation: false });
-    await acknowledgeHandledOperation(operationId);
-    const pendingAfterRetry = activePending();
-    if (pendingAfterRetry) {
-      const latest = pendingAfterRetry.variants[pendingAfterRetry.variants.length - 1];
-      if (latest) tokenUsage.saveVariantGenerationUsage(latest.turn_id);
-    }
-    showToast("已生成新版本");
-  } catch (error) {
-    if (await recoverGenerationAfterDisconnect(error)) return;
-    stopStreaming(); setOperationMode("pending"); renderAll(); showError(error, undefined, { pendingPreserved: true });
-    await acknowledgeFailedOperation(error);
-  } finally {
-    finishGenerationRun();
-  }
-}
-
-async function retryOpening() {
-  const pending = activePending(); const variant = selectedVariant();
-  if (!allowPendingAction() || pending.kind !== "opening") return;
-  const target = pendingTarget();
-  if (
-    pending.variants.length >= 5
-    && !await showConfirmModal({
-      title: "继续生成开场版本？",
-      message: "当前已经保留 5 个或更多开场版本。继续会产生一次新的模型调用。",
-      confirmText: "继续生成",
-    })
-  ) return;
-  if (!isCurrentPendingTarget(target) || !allowPendingAction()) return;
-  prepareGenerationRun("opening_rewrite", "");
-  setOperationMode("generating");
-  startStreaming("正在重新生成开场");
-  try {
-    const operationId = await stream("/api/player/opening/rewrite", {
-      turn_id: variant.turn_id,
-      request_id: newRequestId(),
-    }, (event) => handleGenerationEvent(event, { retryMode: "opening_rewrite" }));
-    if (activeGenerationRun) activeGenerationRun.inFlight = false;
-    if (activeGenerationRun?.cancelled) {
-      await acknowledgeHandledOperation(operationId);
-      settleCancelledGeneration({ retryMode: "opening_rewrite" });
-      return;
-    }
-    stopStreaming();
-    await loadAll({ scroll: "smooth", resumeOperation: false });
-    await acknowledgeHandledOperation(operationId);
-    const pendingAfterRetry = activePending();
-    if (pendingAfterRetry) {
-      const latest = pendingAfterRetry.variants[pendingAfterRetry.variants.length - 1];
-      if (latest) tokenUsage.saveVariantGenerationUsage(latest.turn_id);
-    }
-    showToast("已生成新序章");
-  } catch (error) {
-    if (await recoverGenerationAfterDisconnect(error)) return;
-    stopStreaming(); setOperationMode("pending"); renderAll(); showError(error, undefined, { pendingPreserved: true });
-    await acknowledgeFailedOperation(error);
-  } finally {
-    finishGenerationRun();
-  }
-}
-
-function openFeedbackRewrite() {
-  const pending = activePending();
-  if (!allowPendingAction() || pending.kind === "opening") return;
-  els.feedbackRewriteDialog.showModal();
-  window.setTimeout(() => els.feedbackRewriteInput.focus(), 0);
-}
-
-function feedbackNoRewriteMessage(reasonCode) {
-  if (["changes_player_action", "changes_resolved_outcome"].includes(reasonCode)) {
-    return "这会改变你的行动或检定结果，请改用「重构回合」";
-  }
-  if (reasonCode === "conflicts_with_authority") {
-    return "这项意见与当前已经确定的事实冲突，未执行重写";
-  }
-  if (reasonCode === "no_actionable_request") {
-    return "没有识别到明确可执行的修改要求";
-  }
-  if (reasonCode === "strategy_unavailable") {
-    return "暂时无法判断修改方式，原文已保留，可重试";
-  }
-  return "这项意见不适用于正文重写，原版本保持不变";
-}
-
-async function maybeAutoConfirm() {
-  const preferences = state.readerPreferences || {};
-  if (!shouldAutoConfirmTurn({
-    enabled: preferences.one_click_confirm,
-    pendingKind: activePending()?.kind,
-  })) return;
-  if (state.confirmationInFlight) return;
-  const variant = selectedVariant();
-  if (variant && !readDraft(variant).trim()) return;
-  await confirmTurn();
-}
-
 function canManageModelSettings() {
-  return !stateRefreshBusy && !saveManagerBusy && !playerWriteBusy && !recordsSaveBusy && !coreMemoryEditor.isBusy() && !state.confirmationInFlight
-    && !activeGenerationRun?.inFlight
+  return !stateRefreshBusy && !saveManagerBusy && !playerWriteBusy && !records.isSaving() && !coreMemoryEditor.isBusy() && !state.confirmationInFlight
+    && !turns.getGenerationRun()?.inFlight
     && state.uncertainConfirmation?.saveId !== state.activeSave
     && !["booting", "generating", "confirming", "switching"].includes(state.mode);
 }
@@ -2551,7 +473,7 @@ const systemWorkspace = createManagementWorkspace({
 
 const coreMemoryEditor = createCoreMemoryEditor({
   node, canWrite: () => canChangePlayerState(playerActionContext()),
-  onBusyChange: renderControls, showToast, workspace: systemWorkspace, resizeTextarea: autoExpandTextarea,
+  onBusyChange: renderControls, showToast, workspace: systemWorkspace, resizeTextarea: turns.autoExpandTextarea,
 });
 
 const modelSettings = createModelSettings({
@@ -2590,8 +512,8 @@ function resumeConfiguredJourney() {
 }
 
 const initialization = createInitialization({
-  setOperationMode, loadAll, acknowledgeHandledOperation, acknowledgeFailedOperation,
-  showToast, newRequestId,
+  setOperationMode, loadAll, acknowledgeHandledOperation: turns.acknowledgeHandledOperation, acknowledgeFailedOperation: turns.acknowledgeFailedOperation,
+  showToast, newRequestId: turns.newRequestId,
   navigation: {
     isCreation: () => appNavigation.isCreation(),
     showCreation: () => appNavigation.showCreation(),
@@ -2602,7 +524,7 @@ const initialization = createInitialization({
   onEvent(event) {
     if (handleRuntimeNotice(event)) return true;
     tokenUsage.handleEvent(event);
-    setProgress(event.step);
+    turns.setProgress(event.step);
     return false;
   },
 });
@@ -2614,9 +536,7 @@ const appNavigation = createAppNavigation({
     if (previous === "library") journeyLibrary.clearWelcomeAnimation();
     if (previous === "modelEditor") modelSettings.leaveEditor();
     if (["models", "modelEditor"].includes(previous) && !appNavigation.isModels()) { resumeJourney = null; resumeCreation = null; }
-    ++navigationJumpSequence;
-    cancelNavigationSettlement();
-    pinnedNavigationKey = null;
+    reading.resetNavigation();
     const notices = $(
       appNavigation.isReading() ? "readingNotices"
       : appNavigation.isModels() ? "modelNotices"
@@ -2626,40 +546,41 @@ const appNavigation = createAppNavigation({
       : "libraryNotices"
     );
     notices.append($("runtimeNotices"), els.errorCard);
-    refreshNavigationObserver({ force: true });
-    autoSizeInput();
+    reading.refreshNavigationObserver({ force: true });
+    turns.autoSizeInput();
     journeyLibrary.refreshControls();
     presetHub.refreshControls();
     presetEditor.refreshControls();
   },
 });
+
 $("libraryNotices").append($("runtimeNotices"), els.errorCard);
 
 function pageNavigationBlocked() {
-  return stateRefreshBusy || saveManagerBusy || playerWriteBusy || recordsSaveBusy || difficultySaveBusy
+  return stateRefreshBusy || saveManagerBusy || playerWriteBusy || records.isSaving() || settings.isSavingDifficulty()
     || modelSettings.isBusy() || coreMemoryEditor.isBusy() || presetHub.isBusy() || presetEditor.isBusy()
     || ["booting", "switching"].includes(state.mode);
 }
 
 async function preparePageNavigation(destination) {
   if (pageNavigationBlocked()) { showToast("当前操作尚未完成，请稍候"); return false; }
-  if (pendingEditor) { showToast("请先保存或取消正文编辑"); return false; }
+  if (pendingScene.isEditing()) { showToast("请先保存或取消正文编辑"); return false; }
   const saveId = state.activeSave;
   if (appNavigation.isModelEditor() && !await modelSettings.canLeaveEditor()) return false;
   if (appNavigation.isPresetEditor() && !await presetEditor.canLeave()) return false;
   if (appNavigation.isLibrary() && !["models", "modelEditor"].includes(destination) && !await journeyLibrary.canLeave()) return false;
   journeyLibrary.closeMenu();
   if (appNavigation.isCreation() && !await initialization.canLeave()) return false;
-  closeCodexProfile({ restoreFocus: false });
+  codex.closeCodexProfile({ restoreFocus: false });
   if (document.querySelector("dialog[open]")) return false;
   for (const popover of [els.tokenUsageDialog, els.settingInfoDialog]) {
     if (popover.hidePopover) popover.hidePopover();
     else popover.removeAttribute("open");
   }
   if (els.drawer.classList.contains("open") && !await systemWorkspace.close()) return false;
-  if (!await closeRecordsDrawer()) return false;
+  if (!await records.closeRecordsDrawer()) return false;
   if (saveId !== state.activeSave || pageNavigationBlocked()) return false;
-  closeLeftDrawer();
+  records.closeLeftDrawer();
   els.drawerBackdrop.hidden = true;
   return true;
 }
@@ -2718,6 +639,7 @@ const presetEditor = createPresetEditor({
   showConfirm: showConfirmModal,
   showToast,
 });
+
 presetEditor.bind();
 
 function setOperationMode(mode) {
@@ -2727,35 +649,15 @@ function setOperationMode(mode) {
 
 const { confirmTurn, resumeConfirmationOperation } = createConfirmationActions({
   state, activePending, selectedVariant, requireOperationSuccess, waitForOperation,
-  setMode: setOperationMode, canConfirm: allowPendingAction, refreshControls: renderControls,
-  renderAll, readDraft, newRequestId,
-  handleConfirmationEvent, acknowledgeHandledOperation, acknowledgeFailedOperation,
-  refreshRecords, refreshRecordsAfterTurn, showToast, showError, stream,
+  setMode: setOperationMode, canConfirm: pendingScene.allowPendingAction, refreshControls: renderControls,
+  renderAll, readDraft, newRequestId: turns.newRequestId,
+  handleConfirmationEvent: turns.handleConfirmationEvent, acknowledgeHandledOperation: turns.acknowledgeHandledOperation, acknowledgeFailedOperation: turns.acknowledgeFailedOperation,
+  refreshRecords: records.refreshRecords, refreshRecordsAfterTurn: records.refreshRecords, showToast, showError, stream,
   request, loadAll, tokenUsage
 });
 
-async function discardPending() {
-  const variant = selectedVariant();
-  if (!allowPendingAction()) return;
-  const target = pendingTarget();
-  const confirmed = await showConfirmModal({
-    title: "删除待确认段落",
-    message: "删除全部未确认版本，并回到输入行动之前？",
-    confirmText: "确定删除",
-    isDanger: true,
-  });
-  if (!confirmed || !isCurrentPendingTarget(target) || !allowPendingAction()) return;
-  playerWriteBusy = true;
-  setOperationMode("switching");
-  try {
-    const result = await request("/api/player/pending/discard", { method: "POST", body: JSON.stringify({ turn_id: variant.turn_id }) });
-    await loadAll({ completePlayerWrite: true }); els.playerInput.value = result.user_input || ""; autoSizeInput(); renderControls(); els.playerInput.focus(); showToast("未确认内容已删除");
-  } catch (error) { showError(error, undefined, { pendingPreserved: true }); }
-  finally { playerWriteBusy = false; renderControls(); }
-}
-
 async function changeHistory(action) {
-  if (!canChangePlayerState(playerActionContext()) || pendingEditor) return;
+  if (!canChangePlayerState(playerActionContext()) || pendingScene.isEditing()) return;
   const pendingIds = (activePending()?.variants || []).map((variant) => variant.turn_id);
   const historyControls = state.playerState?.history_controls || {};
   if (action === "undo" && !historyControls.can_undo || action === "redo" && !historyControls.can_redo) return;
@@ -2766,16 +668,6 @@ async function changeHistory(action) {
   try { await request(`/api/player/history/${action}`, { method: "POST", body: "{}" }); await loadAll({ scroll: "smooth", completePlayerWrite: true }); showToast(action === "undo" ? "已撤销上一回合" : "已重做回合"); }
   catch (error) { showError(error); }
   finally { playerWriteBusy = false; renderControls(); }
-}
-
-async function confirmDiscardUnsavedPendingEdit() {
-  if (!pendingEditor) return true;
-  return showConfirmModal({
-    title: "放弃当前编辑",
-    message: "当前正文仍在编辑，切换存档会丢失尚未保存的修改。是否继续？",
-    confirmText: "放弃修改并切换",
-    isDanger: true,
-  });
 }
 
 async function enterJourney(saveId, alreadyActive = false, options = null) {
@@ -2793,8 +685,8 @@ async function enterJourney(saveId, alreadyActive = false, options = null) {
   };
   if (saveId !== state.activeSave || !state.playerState) {
     if (!canEnter()) return;
-    const target = pendingTarget();
-    if (!await confirmDiscardUnsavedPendingEdit() || !isCurrentPendingTarget(target) || !canEnter()) return;
+    const target = pendingScene.pendingTarget();
+    if (!await pendingScene.confirmDiscardUnsavedPendingEdit() || !pendingScene.isCurrentPendingTarget(target) || !canEnter()) return;
     playerWriteBusy = true; setOperationMode("switching");
     try {
       if (!alreadyActive && saveId !== state.activeSave) await request("/api/player/saves/switch", { method: "POST", body: JSON.stringify({ save_id: saveId }) });
@@ -2814,1335 +706,12 @@ async function enterJourney(saveId, alreadyActive = false, options = null) {
   if (state.uncertainConfirmation?.saveId === saveId) await els.errorCard.querySelector('[data-retry="confirmation"]')?.onclick();
 }
 
-async function openLeftDrawer() {
-  if (els.leftDrawer) {
-    const closed = await closeRecordsDrawer();
-    if (!closed) return;
-    renderDrawer();
-    els.leftDrawer.classList.add("open");
-    els.leftDrawer.setAttribute("aria-hidden", "false");
-    renderRecordsRail();
-  }
-}
-function closeLeftDrawer() {
-  if (els.leftDrawer) {
-    els.leftDrawer.classList.remove("open");
-    els.leftDrawer.setAttribute("aria-hidden", "true");
-    renderRecordsRail();
-  }
-}
-
-/* ===== World Archive (records) drawer ===== */
-
-const RECORDS_POLL_INTERVAL = 10000;
-let recordsPollTimer = null;
-
-const CONTINUITY_EDITABLE_FIELDS = [
-  ["subject", "主题", false],
-  ["entities", "关联实体", true],
-  ["location", "地点", false],
-];
-const CONTINUITY_VIEW_FIELDS = [
-  ["premise", "原始事项", false],
-  ["current_state_text", "当前状态", false],
-  ...CONTINUITY_EDITABLE_FIELDS,
-];
-
-const NPC_PUBLIC_FIELDS = [
-  ["name", "姓名", false],
-  ["aliases", "别名", true],
-  ["role", "身份", false],
-  ["appearance", "外貌", false],
-  ["personality_trait", "性格倾向", false],
-  ["known_abilities", "已知能力", true],
-  ["faction", "阵营", false],
-  ["last_known_location", "最后出场地点", false],
-  ["attitude_to_player", "对玩家态度", false],
-];
-
-const NPC_ADVANCED_DIRECTOR_FIELDS = [
-  ["core_motivation", "核心动机", false],
-  ["hidden_secret", "隐藏秘密", false],
-  ["conflict_style", "冲突风格", false],
-  ["social_style", "社交风格", false],
-  ["director_notes", "导演备注", false],
-];
-
-// 显示/编辑字段显式拆分：NPC_VIEW_FIELDS 是程序驱动的只读展示字段
-// （last-scene pair 永不可编辑），NPC_EDITABLE_FIELDS 保持现有可编辑字段。
-// 显示格式化器单独放 NPC_VIEW_FORMATTERS——不复用字段元组第 4 位
-// （该位在 Setting 元组中是 "textarea" 字符串约定）。
-const NPC_VIEW_FIELDS = [
-  ["last_scene_summary", "最近出场", false],
-  ["last_scene_turn", "出场回合", false],
-];
-const NPC_VIEW_FORMATTERS = {
-  // 回合数用显式 null 判断：turn=0（开场回合）也必须显示「第 0 回合」。
-  last_scene_turn: (raw) => (raw == null ? null : `第 ${raw} 回合`),
-};
-const NPC_EDITABLE_FIELDS = [
-  ...NPC_PUBLIC_FIELDS,
-  ...NPC_ADVANCED_DIRECTOR_FIELDS,
-];
-
-const SETTING_FIELDS = [
-  ["name", "名称", false],
-  ["summary", "摘要", false, "textarea"],
-  ["public_facts", "公开事实", true, "textarea"],
-  ["hidden_facts", "导演事实", true, "textarea"],
-];
-
-const RECORDS_TAB_STORAGE_KEY = "loreloop:records-tab";
-let recordsActiveTab = "continuity";
-
-function restoreRecordsTabPreference() {
-  try {
-    const stored = window.localStorage.getItem(RECORDS_TAB_STORAGE_KEY);
-    if (["continuity", "npc", "setting", "event"].includes(stored)) recordsActiveTab = stored;
-  } catch (_error) {
-    // Fall back to the continuity tab.
-  }
-  renderRecordsRail();
-}
-
-function openRecordsTab(tab) {
-  if (recordsSaveBusy) return;
-  if (!els.recordsDrawer) return;
-  if (els.recordsDrawer.classList.contains("open") && recordsActiveTab === tab) {
-    closeRecordsDrawer();
-    return;
-  }
-  if (recordsDirty || recomputeRecordsDirty()) {
-    showConfirmModal({
-      title: "切换档案分类",
-      message: "当前有未保存的修改，切换分类会丢弃它们。确定继续吗？",
-      eyebrow: "RECORDS TAB",
-      confirmText: "继续切换",
-      cancelText: "取消",
-    }).then((proceed) => {
-      if (!proceed || recordsSaveBusy) return;
-      recordsDirty = false;
-      switchRecordsTab(tab);
-    });
-    return;
-  }
-  switchRecordsTab(tab);
-}
-
-function switchRecordsTab(tab) {
-  recordsActiveTab = tab;
-  try {
-    window.localStorage.setItem(RECORDS_TAB_STORAGE_KEY, tab);
-  } catch (_error) {
-    // Preference is per-session only when storage is unavailable.
-  }
-  renderRecordsRail();
-  openRecordsDrawer();
-}
-
-function renderRecordsRail() {
-  const panes = {
-    continuity: els.recordsContinuityList,
-    npc: els.recordsNpcList,
-    setting: els.recordsSettingList,
-    event: els.recordsEventList,
-  };
-  const counts = {
-    continuity: (state.records?.continuity || []).length,
-    npc: (state.records?.npc_profiles || []).length,
-    setting: (state.records?.world_settings || []).length,
-    event: state.events?.length ?? null,
-  };
-  const tabs = {
-    continuity: els.recordsTabContinuity,
-    npc: els.recordsTabNpc,
-    setting: els.recordsTabSetting,
-    event: els.recordsTabEvent,
-  };
-  const codexOpen = els.leftDrawer.classList.contains("open");
-  els.openLeftDrawerRailBtn.classList.toggle("is-active", codexOpen);
-  els.openLeftDrawerRailBtn.setAttribute("aria-expanded", String(codexOpen));
-  const isOpen = els.recordsDrawer.classList.contains("open");
-  for (const key of Object.keys(tabs)) {
-    const btn = tabs[key];
-    if (!btn) continue;
-    const expanded = isOpen && key === recordsActiveTab;
-    const count = counts[key];
-    const countLabel = count == null ? (state.eventsError ? "读取失败" : "正在读取") : `${count} 个条目`;
-    btn.classList.toggle("is-active", expanded);
-    btn.setAttribute("aria-expanded", String(expanded));
-    btn.setAttribute("aria-label", `${btn.title}，${countLabel}`);
-    const countEl = btn.querySelector(".rail-count");
-    if (countEl) countEl.textContent = count > 0 ? String(count) : "";
-  }
-  const browseHeader = $("recordsBrowseHeader");
-  browseHeader.hidden = false;
-  $("recordsBrowseTitle").textContent = { continuity: "未决事项", npc: "人物档案", setting: "世界设定", event: "导演事件" }[recordsActiveTab];
-  const count = counts[recordsActiveTab];
-  $("recordsBrowseCount").textContent = count == null ? (state.eventsError ? "读取失败" : "正在读取…") : `${count} 个条目`;
-  for (const key of Object.keys(panes)) {
-    const pane = panes[key];
-    if (pane) pane.classList.toggle("is-active", key === recordsActiveTab);
-  }
-}
-
-function renderExperienceModeToggle() {
-  const creator = state.experienceMode === "creator";
-  if (els.experienceModePlayerBtn) els.experienceModePlayerBtn.classList.toggle("is-active", !creator);
-  if (els.experienceModeCreatorBtn) els.experienceModeCreatorBtn.classList.toggle("is-active", creator);
-  els.experienceModePlayerBtn?.setAttribute("aria-pressed", String(!creator));
-  els.experienceModeCreatorBtn?.setAttribute("aria-pressed", String(creator));
-}
-
-function applyUiMode() {
-  const creator = state.experienceMode === "creator";
-  document.body.dataset.uiMode = creator ? "creator" : "player";
-  if (els.recordsTabEvent) els.recordsTabEvent.hidden = !creator;
-  if (!creator && recordsActiveTab === "event") {
-    recordsActiveTab = "continuity";
-    try { window.localStorage.setItem(RECORDS_TAB_STORAGE_KEY, "continuity"); } catch (_error) {}
-  }
-  renderExperienceModeToggle();
-  renderRecordsRail();
-}
-
-async function switchExperienceMode(mode) {
-  if (!canChangePlayerState(playerActionContext())) return;
-  if (mode === state.experienceMode) return;
-  if (!["player", "creator"].includes(mode)) return;
-  if (recordsDirty || recomputeRecordsDirty()) {
-    const proceed = await showConfirmModal({
-      title: "切换体验模式",
-      message: "当前档案有未保存的修改，切换模式会丢弃它们。确定继续吗？",
-      eyebrow: "EXPERIENCE MODE",
-      confirmText: "丢弃修改并切换",
-      cancelText: "取消",
-      isDanger: true,
-    });
-    if (!proceed) return;
-  }
-  if (!canChangePlayerState(playerActionContext())) return;
-  setRecordsSaveBusy(true);
-  try {
-    const result = await saveExperienceMode(mode);
-    state.experienceMode = result.experience_mode;
-    state.events = null;
-    state.eventsError = null;
-    state.records = null;
-    renderRecords({ continuity: [], npc_profiles: [], world_settings: [] });
-    recordsDirty = false;
-    applyUiMode();
-    showToast(result.experience_mode === "creator" ? "已切换到创作者模式" : "已切换到玩家模式");
-  } catch (error) {
-    renderExperienceModeToggle();
-    showError(error);
-  } finally {
-    setRecordsSaveBusy(false);
-    refreshRecords();
-  }
-}
-
-function setRecordsRefreshState(text) {
-  els.recordsRefreshState.textContent = text || "";
-  els.recordsRefreshState.hidden = !text;
-}
-
-function openRecordsDrawer() {
-  if (!els.recordsDrawer) return;
-  const wasOpen = els.recordsDrawer.classList.contains("open");
-  els.recordsDrawer.classList.add("open");
-  els.recordsDrawer.setAttribute("aria-hidden", "false");
-  closeLeftDrawer();
-  if (!wasOpen) {
-    recordsDirty = false;
-    renderRecordsRail();
-    refreshRecords();
-  }
-}
-async function closeRecordsDrawer() {
-  if (!els.recordsDrawer || recordsCloseInFlight || recordsSaveBusy) return false;
-  recordsCloseInFlight = true;
-  try {
-    if (els.recordsDrawer.classList.contains("open") && (recordsDirty || recomputeRecordsDirty())) {
-      const proceed = await showConfirmModal({
-        title: "丢弃未保存的修改？",
-        message: "当前档案有未保存的修改，关闭后将丢弃它们。确定继续吗？",
-        eyebrow: "RECORDS",
-        confirmText: "丢弃修改",
-        cancelText: "继续编辑",
-        isDanger: true,
-      });
-      if (!proceed || recordsSaveBusy) return false;
-      recordsDirty = false;
-    }
-    stopRecordsPoll();
-    ++recordsRefreshGeneration;
-    els.recordsDrawer.classList.remove("open");
-    els.recordsDrawer.setAttribute("aria-hidden", "true");
-    if (currentRecordEditor()) renderRecords(state.records || {});
-    renderRecordsRail();
-    return true;
-  } finally {
-    recordsCloseInFlight = false;
-  }
-}
-function stopRecordsPoll() {
-  window.clearInterval(recordsPollTimer);
-  recordsPollTimer = null;
-}
-function startRecordsPoll() {
-  if (!els.recordsDrawer.classList.contains("open") || recordsPollTimer !== null) return;
-  recordsPollTimer = window.setInterval(() => {
-    if (isRecordsPollingPaused(state.mode) || recordsDirty || recordsSaveBusy || currentRecordEditor()) return;
-    refreshRecords();
-  }, RECORDS_POLL_INTERVAL);
-}
-
-let recordsRefreshInFlight = false;
-let recordsRefreshGeneration = 0;
-let recordsRefreshPending = false;
-let recordsDirty = false;
-let recordsLockedControls = [];
-function setRecordsSaveBusy(busy) {
-  recordsSaveBusy = busy;
-  if (busy) {
-    recordsLockedControls = [...els.recordsDrawer.querySelectorAll(
-      ".record-edit input, .record-edit textarea, .record-edit select, .record-edit button, .record-edit-button, #closeRecordsBrowseBtn",
-    )].map(control => [control, control.disabled]);
-    for (const [control] of recordsLockedControls) control.disabled = true;
-  } else {
-    for (const [control, disabled] of recordsLockedControls) control.disabled = disabled;
-    recordsLockedControls = [];
-  }
-  renderControls();
-}
-let recordsCloseInFlight = false;
-const recordsExpandedIds = new Set();
-function collectFactValues(editor) {
-  return [...editor.querySelectorAll(".record-fact-input")]
-    .map((input) => input.value.trim())
-    .filter(Boolean);
-}
-function currentRecordEditor() {
-  return els.recordsDrawer.querySelector(".record-edit:not([hidden])");
-}
-function recomputeRecordsDirty() {
-  for (const list of els.recordsDrawer.querySelectorAll(".record-edit:not([hidden])")) {
-    for (const editor of list.querySelectorAll(".record-fact-editor")) {
-      if (JSON.stringify(collectFactValues(editor)) !== String(editor.dataset.originalValue)) {
-        return true;
-      }
-    }
-    for (const editor of list.querySelectorAll(".record-ability-editor")) {
-      if (snapshotAbilityValues(editor) !== String(editor.dataset.originalValue)) {
-        return true;
-      }
-    }
-    for (const control of list.querySelectorAll("input, textarea")) {
-      if (control.closest(".record-fact-editor")) continue;
-      if (control.closest(".record-ability-editor")) continue;
-      const original = control.dataset.originalValue ?? "";
-      const current = control.value;
-      if (control.dataset.isList === "1") {
-        if (JSON.stringify(_splitListValue(current)) !== JSON.stringify(_splitListValue(original))) {
-          return true;
-        }
-      } else if (current !== original) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-async function refreshRecords() {
-  if (stateRefreshBusy) return;
-  if (!els.recordsSettingList) return;
-  const generation = ++recordsRefreshGeneration;
-  const startedMode = state.mode;
-  if (recordsRefreshInFlight) {
-    recordsRefreshPending = true;
-    return;
-  }
-  recordsRefreshInFlight = true;
-  try {
-    const records = await loadRecords(state.experienceMode === "creator" ? "advanced" : "general");
-    if (generation !== recordsRefreshGeneration) {
-      return;
-    }
-    state.records = records;
-    if (!recordsSaveBusy && !recordsDirty && !currentRecordEditor()) {
-      renderRecords(records);
-      recordsDirty = false;
-    }
-    renderDrawer();
-    if (state.experienceMode === "creator") {
-      state.eventsError = null;
-      if (state.events == null) {
-        renderEventRecords(null);
-        renderRecordsRail();
-      }
-      try {
-        const events = await loadEvents();
-        if (generation !== recordsRefreshGeneration) return;
-        state.events = events.events || [];
-        renderEventRecords(state.events);
-        renderRecordsRail();
-      } catch (error) {
-        if (generation !== recordsRefreshGeneration) return;
-        state.events = null;
-        state.eventsError = error;
-        renderEventRecords(null, error);
-        renderRecordsRail();
-      }
-    }
-    setRecordsRefreshState(records.maintenance_running ? "后台维护进行中 · 自动刷新" : "");
-    if (records.maintenance_running) {
-      startRecordsPoll();
-    } else {
-      stopRecordsPoll();
-    }
-  } catch (error) {
-    if (generation !== recordsRefreshGeneration) {
-      recordsRefreshPending = true;
-      return;
-    }
-    if (
-      shouldSuppressRecordsPollError({ startedMode, currentMode: state.mode })
-    ) {
-      return;
-    }
-    setRecordsRefreshState("读取失败");
-  } finally {
-    recordsRefreshInFlight = false;
-    if (recordsRefreshPending) {
-      if (isRecordsPollingPaused(state.mode)) {
-        recordsRefreshPending = false;
-        return;
-      }
-      recordsRefreshPending = false;
-      refreshRecords();
-    }
-  }
-}
-
-function refreshRecordsAfterTurn() {
-  refreshRecords();
-}
-
-function _abilityText(item) {
-  if (!item || typeof item !== "object") return String(item);
-  return item.description ? `${item.name}：${item.description}` : String(item.name);
-}
-function _formatEditListValue(value) {
-  const items = Array.isArray(value) ? value : [];
-  return items.join(", ");
-}
-function _splitListValue(value) {
-  return String(value || "")
-    .split(/[,，\n]/)
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
-function collectAbilityValues(editor) {
-  return [...editor.querySelectorAll(".record-ability-row")]
-    .map((rowEl) => ({
-      name: (rowEl.querySelector(".record-ability-name")?.value ?? "").trim(),
-      description: (rowEl.querySelector(".record-ability-desc")?.value ?? "").trim(),
-    }))
-    .filter((item) => item.name);
-}
-function snapshotAbilityValues(editor) {
-  return JSON.stringify(collectAbilityValues(editor));
-}
-
-const recordsGroupExpanded = new Set();
-
-function buildRecordsGroup({ id, title, count }) {
-  const group = node("div", "records-archive-group");
-  let expanded = recordsGroupExpanded.has(id);
-
-  const header = node("button", "records-archive-header");
-  header.type = "button";
-  header.setAttribute("aria-expanded", String(expanded));
-
-  const headerLeft = node("div", "records-archive-header-left");
-  const titleEl = node("span", "records-archive-title", title);
-  const countBadge = node("span", "records-archive-badge", String(count));
-  headerLeft.append(titleEl, countBadge);
-  header.append(headerLeft, buildCodexDisclosure(expanded ? "收起" : "展开"));
-
-  const body = node("div", "records-archive-body");
-  body.hidden = !expanded;
-  if (expanded) {
-    group.classList.add("is-expanded");
-  }
-
-  const toggle = () => {
-    expanded = !expanded;
-    if (expanded) recordsGroupExpanded.add(id);
-    else recordsGroupExpanded.delete(id);
-    header.setAttribute("aria-expanded", String(expanded));
-    header.querySelector(".codex-disclosure-label").textContent = expanded ? "收起" : "展开";
-    group.classList.toggle("is-expanded", expanded);
-    body.hidden = !expanded;
-  };
-
-  header.onclick = toggle;
-
-
-  group.append(header, body);
-  return { group, body };
-}
-
-function buildRecordCard({
-  id = null,
-  title,
-  statusText = "",
-  statusActive = false,
-  profile = null,
-  metaRows = [],
-  quote = null,
-  pills = [],
-  details = [],
-  fields = [],
-  editableFields = fields,
-  viewFormatters = {},
-  onSave,
-}) {
-  const card = node("div", `record-card${profile ? " record-profile" : ""}`);
-  const head = node("div", "record-card-head");
-  
-  const titleWrap = node("div", "record-card-title-wrap");
-  const titleEl = node("button", "record-card-title");
-  const nameEl = node("span", "record-card-name", title);
-  titleEl.type = "button";
-  titleEl.setAttribute("aria-controls", `record-details-${id}`);
-  titleEl.append(nameEl, buildCodexDisclosure("展开"));
-  titleWrap.appendChild(titleEl);
-  head.appendChild(titleWrap);
-
-  const headActions = node("div", "record-head-actions");
-  const editButton = node("button", "record-edit-button", "编辑");
-  editButton.type = "button";
-  editButton.title = "编辑";
-  editButton.setAttribute("aria-label", "编辑档案");
-  headActions.appendChild(editButton);
-  head.appendChild(headActions);
-  card.appendChild(head);
-
-  // 核心引语区（折叠与展开状态下均展示，保持内外一致）
-  const quoteBox = node("div", "record-overview");
-  quoteBox.hidden = true;
-  card.appendChild(quoteBox);
-
-  // 可折叠的内容区（属性网格、胶囊、深度详查）
-  const collapsibleBody = node("div", "record-collapsible-body");
-  collapsibleBody.id = `record-details-${id}`;
-  const editContainer = node("div", "record-edit");
-  editContainer.hidden = true;
-  card.appendChild(collapsibleBody);
-  card.appendChild(editContainer);
-
-  let collapsed = !(id != null && recordsExpandedIds.has(id));
-  let editing = false;
-
-  const controls = {};
-  const valueSource = {};
-  const factRenderers = {};
-
-  const syncCollapse = () => {
-    card.classList.toggle("is-collapsed", collapsed);
-    titleEl.setAttribute("aria-expanded", String(!collapsed));
-    titleEl.querySelector(".codex-disclosure-label").textContent = collapsed ? "展开" : "收起";
-    if (editing) return;
-    collapsibleBody.hidden = collapsed;
-    editContainer.hidden = true;
-  };
-
-  const toggleCollapse = (event) => {
-    if (event.target.closest(".record-edit-button")) return;
-    if (editing) return;
-    collapsed = !collapsed;
-    if (id != null) {
-      if (collapsed) recordsExpandedIds.delete(id);
-      else recordsExpandedIds.add(id);
-    }
-    syncCollapse();
-  };
-  titleEl.onclick = toggleCollapse;
-
-  const populate = (data) => {
-    fields.forEach(([key]) => { valueSource[key] = data[key]; });
-    editableFields.forEach(([key]) => { valueSource[key] = data[key]; });
-  };
-
-  const appendViewField = ([key, label, isList]) => {
-    const row = node("div", "codex-field");
-    row.appendChild(node("span", "resource-label", label));
-    const raw = valueSource[key];
-    if (isList) {
-      const values = Array.isArray(raw) ? raw.filter((item) => String(item).trim()) : [];
-      if (values.length) {
-        if (RECORD_FACT_KEYS.has(key)) {
-          const factList = node("ul", "codex-fact-list");
-          values.forEach((item) => factList.appendChild(node("li", "", String(item))));
-          row.appendChild(factList);
-        } else if (key === "known_abilities") {
-          const factList = node("ul", "codex-fact-list");
-          values.forEach((item) => factList.appendChild(node("li", "", _abilityText(item))));
-          row.appendChild(factList);
-        } else {
-          const pillsWrap = node("div", "codex-pills");
-          values.forEach((item) => pillsWrap.appendChild(node("span", "codex-pill pill-alias", String(item))));
-          row.appendChild(pillsWrap);
-        }
-      } else {
-        row.appendChild(node("p", "", "—"));
-      }
-    } else {
-      const format = viewFormatters[key];
-      const text = raw == null || raw === ""
-        ? "—"
-        : (typeof format === "function" ? format(raw) : String(raw));
-      row.appendChild(node("p", "", text));
-    }
-    collapsibleBody.appendChild(row);
-  };
-
-  const renderView = () => {
-    collapsibleBody.replaceChildren();
-    quoteBox.replaceChildren();
-    quoteBox.hidden = true;
-    if (profile) {
-      const current = { ...profile, ...valueSource };
-      nameEl.textContent = current.name || title;
-      quoteBox.appendChild(buildCodexOverview(current));
-      quoteBox.hidden = !quoteBox.firstChild.childNodes.length;
-      collapsibleBody.appendChild(buildCodexDetails(current));
-      const creator = node("section", "codex-creator-details");
-      for (const [key, label] of details) {
-        appendCodexField(creator, label, valueSource[key]);
-      }
-      if (creator.childNodes.length) {
-        creator.prepend(node("h3", "resource-label", "创作者资料"));
-        collapsibleBody.appendChild(creator);
-      }
-      if (metaRows.length) {
-        const metadata = node("div", "codex-record-metadata");
-        for (const [label, value] of metaRows) appendCodexField(metadata, label, value);
-        collapsibleBody.appendChild(metadata);
-      }
-      if (!quoteBox.firstChild.childNodes.length && !collapsibleBody.firstChild.childNodes.length && !creator.childNodes.length && !metaRows.length) {
-        collapsibleBody.appendChild(node("p", "codex-empty", "暂无更多公开资料。"));
-      }
-      return;
-    }
-
-    const deadline = metaRows.find(([label]) => label === "期限")?.[1];
-    if (statusText || deadline) {
-      const status = node("div", "record-status-row");
-      if (statusText) status.appendChild(node("span", `codex-kind-tag${statusActive ? " is-active" : ""}`, statusText));
-      if (deadline) status.appendChild(node("span", "record-deadline", `期限 · ${deadline}`));
-      quoteBox.appendChild(status);
-      quoteBox.hidden = false;
-    }
-    if (quote) {
-      const summary = node("section", "codex-summary");
-      const quoteText = typeof quote === "object" ? quote.text : String(quote);
-      const quoteSub = typeof quote === "object" ? quote.subLabel : null;
-      const turnIndex = typeof quote === "object" ? quote.turnIndex : null;
-
-      if (quoteSub || turnIndex != null) {
-        const subLabelEl = node("div", "codex-summary-head");
-        if (quoteSub) {
-          subLabelEl.appendChild(node("span", "resource-label", quoteSub));
-        }
-        if (turnIndex != null) {
-          const turnBtn = node("button", "codex-turn-jump-btn", `第 ${turnIndex} 回合`);
-          turnBtn.type = "button";
-          turnBtn.title = `点击跳转至第 ${turnIndex} 回合`;
-          turnBtn.onclick = (e) => {
-            e.stopPropagation();
-            jumpFromCodex(turnIndex);
-          };
-          subLabelEl.appendChild(turnBtn);
-        }
-        summary.appendChild(subLabelEl);
-      }
-      if (quoteText) summary.appendChild(node("p", "codex-summary-text", quoteText));
-      if (summary.childNodes.length) {
-        quoteBox.appendChild(summary);
-        quoteBox.hidden = false;
-      }
-    }
-
-    const hasStructuredLayout = (metaRows && metaRows.length > 0) || (pills && pills.length > 0) || (details && details.length > 0);
-
-    if (hasStructuredLayout) {
-      // 2. 属性网格
-      if (metaRows && metaRows.length > 0) {
-        const metaGrid = node("div", "codex-meta-grid");
-        metaRows.forEach(([k, v]) => {
-          if (v == null || v === "" || k === "期限") return;
-          const row = node("div", "codex-meta-row");
-          row.append(
-            node("span", "meta-key", k),
-            node("span", "meta-val", String(v)),
-          );
-          metaGrid.appendChild(row);
-        });
-        if (metaGrid.childNodes.length > 0) {
-          collapsibleBody.appendChild(metaGrid);
-        }
-      }
-
-      // 3. 标签胶囊区
-      if (pills && pills.length > 0) {
-        const pillsWrap = node("div", "codex-pills");
-        pills.forEach((p) => {
-          const text = typeof p === "string" ? p : p?.text;
-          const kind = typeof p === "object" ? (p?.kind || "alias") : "alias";
-          if (text) {
-            pillsWrap.appendChild(node("span", `codex-pill pill-${kind}`, text));
-          }
-        });
-        if (pillsWrap.childNodes.length > 0) {
-          collapsibleBody.appendChild(pillsWrap);
-        }
-      }
-
-      // 4. 深度详查面板
-      if (details && details.length > 0) {
-        const detailsPanel = node("div", "codex-details-panel");
-        details.forEach(([key, label, isList, rawVal]) => {
-          if (rawVal == null || rawVal === "" || (Array.isArray(rawVal) && !rawVal.length)) return;
-          const row = node("section", "codex-detail-section");
-          row.appendChild(node("h3", "", label));
-
-          if (isList === "hooks" && Array.isArray(rawVal)) {
-            const list = node("div", "event-hooks-list");
-            rawVal.forEach((hook) => {
-              const kindLabel = EVENT_HOOK_KIND_LABELS[hook.kind] || hook.kind;
-              const hookEl = node("div", `event-hook${hook.consumed ? " is-consumed" : ""}`);
-              hookEl.textContent = `[${kindLabel}] ${hook.content}${hook.consumed ? "（已触发）" : ""}`;
-              list.appendChild(hookEl);
-            });
-            row.appendChild(list);
-          } else if (isList && Array.isArray(rawVal)) {
-            const factList = node("ul", "codex-fact-list");
-            rawVal.forEach((item) => factList.appendChild(node("li", "", String(item))));
-            row.appendChild(factList);
-          } else if (key === "known_abilities_detail" && Array.isArray(rawVal)) {
-            const abilityList = node("div", "codex-ability-list");
-            rawVal.forEach((a) => {
-              const item = node("div", "codex-ability-item");
-              const name = typeof a === "object" ? a.name : a;
-              const desc = typeof a === "object" ? a.description : "";
-              if (name) item.appendChild(node("span", "codex-pill pill-ability", name));
-              if (desc) item.appendChild(node("span", "codex-ability-desc", desc));
-              abilityList.appendChild(item);
-            });
-            row.appendChild(abilityList);
-          } else {
-            row.appendChild(node("p", "", String(rawVal)));
-          }
-          detailsPanel.appendChild(row);
-        });
-        if (detailsPanel.childNodes.length > 0) {
-          collapsibleBody.appendChild(detailsPanel);
-        }
-      }
-    } else {
-      // 兼容旧版 fields
-      for (const field of fields) {
-        appendViewField(field);
-      }
-    }
-  };
-
-  const appendEditable = ([key, label, isList]) => {
-    const row = node("div", "record-field");
-    row.appendChild(node("span", "resource-label", label));
-    if (isList && RECORD_FACT_KEYS.has(key)) {
-      const editor = node("div", "record-fact-editor");
-      editor.dataset.originalValue = JSON.stringify(valueSource[key] || []);
-      const factRow = (fact) => {
-        const rowEl = node("div", "record-fact-row");
-        const input = document.createElement("textarea");
-        input.className = "record-fact-input";
-        input.rows = "1";
-        input.value = fact || "";
-        input.addEventListener("input", () => { recordsDirty = recomputeRecordsDirty(); });
-        const removeBtn = node("button", "ability-remove-btn", "×");
-        removeBtn.type = "button";
-        removeBtn.title = "删除该条";
-        removeBtn.setAttribute("aria-label", "删除该条事实");
-        removeBtn.onclick = () => { rowEl.remove(); recordsDirty = recomputeRecordsDirty(); };
-        rowEl.append(input, removeBtn);
-        return rowEl;
-      };
-      const render = () => {
-        editor.replaceChildren();
-        (Array.isArray(valueSource[key]) ? valueSource[key] : [])
-          .forEach((fact) => editor.appendChild(factRow(fact)));
-        const addBtn = node("button", "text-button", "＋ 添加一条");
-        addBtn.type = "button";
-        addBtn.onclick = () => {
-          const newRow = factRow("");
-          editor.insertBefore(newRow, addBtn);
-          const first = newRow.querySelector("textarea");
-          if (first) first.focus();
-          recordsDirty = recomputeRecordsDirty();
-        };
-        editor.appendChild(addBtn);
-      };
-      render();
-      controls[key] = editor;
-      factRenderers[key] = render;
-      row.appendChild(editor);
-      editContainer.appendChild(row);
-      return;
-    }
-    if (key === "known_abilities") {
-      const editor = node("div", "record-ability-editor");
-      const abilityRow = (ability) => {
-        const rowEl = node("div", "record-ability-row");
-        const nameInput = document.createElement("input");
-        nameInput.type = "text";
-        nameInput.className = "record-ability-name";
-        nameInput.placeholder = "名称";
-        nameInput.maxLength = 20;
-        nameInput.value = ability?.name || "";
-        const descInput = document.createElement("textarea");
-        descInput.className = "record-ability-desc";
-        descInput.rows = "1";
-        descInput.placeholder = "描述（可留空）";
-        descInput.maxLength = 120;
-        descInput.value = ability?.description || "";
-        const markInput = () => { recordsDirty = recomputeRecordsDirty(); };
-        nameInput.addEventListener("input", markInput);
-        descInput.addEventListener("input", markInput);
-        const removeBtn = node("button", "ability-remove-btn", "×");
-        removeBtn.type = "button";
-        removeBtn.title = "删除该能力";
-        removeBtn.setAttribute("aria-label", "删除该能力");
-        removeBtn.onclick = () => { rowEl.remove(); recordsDirty = recomputeRecordsDirty(); };
-        rowEl.append(nameInput, descInput, removeBtn);
-        return rowEl;
-      };
-      const render = () => {
-        editor.replaceChildren();
-        (Array.isArray(valueSource[key]) ? valueSource[key] : [])
-          .forEach((ability) => editor.appendChild(abilityRow(ability)));
-        const addBtn = node("button", "text-button", "＋ 添加能力");
-        addBtn.type = "button";
-        addBtn.onclick = () => {
-          const newRow = abilityRow({ name: "", description: "" });
-          editor.insertBefore(newRow, addBtn);
-          newRow.querySelector(".record-ability-name")?.focus();
-          recordsDirty = recomputeRecordsDirty();
-        };
-        editor.appendChild(addBtn);
-      };
-      render();
-      controls[key] = editor;
-      factRenderers[key] = render;
-      editor.dataset.originalValue = snapshotAbilityValues(editor);
-      row.appendChild(editor);
-      editContainer.appendChild(row);
-      return;
-    }
-    const control = document.createElement("textarea");
-    control.rows = "1";
-    control.value = isList ? _formatEditListValue(valueSource[key]) : (valueSource[key] ?? "");
-    control.dataset.originalValue = control.value;
-    if (isList) control.dataset.isList = "1";
-    control.addEventListener("input", () => { recordsDirty = recomputeRecordsDirty(); });
-    row.appendChild(control);
-    editContainer.appendChild(row);
-    controls[key] = control;
-  };
-
-  const applySourceToControls = () => {
-    for (const [key, , isList] of editableFields) {
-      if (factRenderers[key]) {
-        factRenderers[key]();
-        if (key === "known_abilities") {
-          controls[key].dataset.originalValue = snapshotAbilityValues(controls[key]);
-        } else {
-          controls[key].dataset.originalValue = JSON.stringify(valueSource[key] || []);
-        }
-        continue;
-      }
-      const control = controls[key];
-      control.value = isList ? _formatEditListValue(valueSource[key]) : (valueSource[key] ?? "");
-      control.dataset.originalValue = control.value;
-    }
-  };
-
-  const renderEdit = () => {
-    editContainer.replaceChildren();
-    editableFields.forEach((field) => appendEditable(field));
-    if (!onSave) return;
-
-    const actions = node("div", "record-edit-actions");
-    const cancelBtn = node("button", "text-button", "取消");
-    const saveBtn = node("button", "text-button is-primary", "保存");
-    const message = node("span", "record-edit-message");
-    cancelBtn.type = "button";
-    saveBtn.type = "button";
-
-    cancelBtn.onclick = () => {
-      if (recordsSaveBusy) return;
-      applySourceToControls();
-      message.textContent = "";
-      message.className = "record-edit-message";
-      recordsDirty = recomputeRecordsDirty();
-      switchToView();
-      refreshRecords();
-    };
-
-    saveBtn.onclick = async () => {
-      if (!canChangePlayerState(playerActionContext()) || recordsCloseInFlight) return;
-      setRecordsSaveBusy(true);
-      message.textContent = "保存中…";
-      message.className = "record-edit-message";
-      try {
-        const values = {};
-        for (const [key, , isList] of editableFields) {
-          const control = controls[key];
-          const original = valueSource[key];
-          if (factRenderers[key]) {
-            const current = key === "known_abilities" ? collectAbilityValues(control) : collectFactValues(control);
-            const originalList = Array.isArray(original) ? original : [];
-            if (JSON.stringify(current) !== JSON.stringify(originalList)) {
-              values[key] = current;
-            }
-          } else if (isList) {
-            const current = _splitListValue(control.value);
-            const originalList = Array.isArray(original) ? original : [];
-            if (JSON.stringify(current) !== JSON.stringify(originalList)) {
-              values[key] = current;
-            }
-          } else if (control.value !== (original ?? "")) {
-            values[key] = control.value;
-          }
-        }
-        if (!Object.keys(values).length) {
-          message.textContent = "";
-          message.className = "record-edit-message";
-          recordsDirty = recomputeRecordsDirty();
-          renderView();
-          switchToView();
-          showToast("没有需要保存的改动");
-          return;
-        }
-        await onSave(values);
-        Object.assign(valueSource, values);
-        applySourceToControls();
-        renderView();
-        switchToView();
-        recordsDirty = recomputeRecordsDirty();
-        refreshRecords();
-      } catch (error) {
-        message.textContent = error?.message || "保存失败";
-        message.className = "record-edit-message is-error";
-      } finally {
-        setRecordsSaveBusy(false);
-      }
-    };
-
-    actions.append(cancelBtn, saveBtn, message);
-    editContainer.appendChild(actions);
-  };
-
-  const switchToEdit = () => {
-    editing = true;
-    collapsed = false;
-    if (id != null) recordsExpandedIds.add(id);
-    card.classList.remove("is-collapsed");
-    titleEl.setAttribute("aria-expanded", "true");
-    titleEl.querySelector(".codex-disclosure-label").textContent = "收起";
-    quoteBox.hidden = true;
-    collapsibleBody.hidden = true;
-    editContainer.hidden = false;
-    editButton.hidden = true;
-    const firstControl = editContainer.querySelector("input, textarea");
-    if (firstControl) firstControl.focus();
-    window.requestAnimationFrame(() => {
-      editContainer.querySelectorAll("textarea").forEach(autoExpandTextarea);
-    });
-  };
-
-  const switchToView = () => {
-    editing = false;
-    editContainer.hidden = true;
-    quoteBox.hidden = !quoteBox.childNodes.length;
-    collapsibleBody.hidden = collapsed;
-    editButton.hidden = false;
-  };
-
-  editButton.onclick = () => {
-    if (!canChangePlayerState(playerActionContext())) return;
-    renderEdit();
-    switchToEdit();
-  };
-
-  const render = () => {
-    renderView();
-    if (onSave) {
-      renderEdit();
-    } else {
-      editButton.hidden = true;
-      editContainer.hidden = true;
-    }
-    syncCollapse();
-  };
-
-  return { card, populate, render };
-}
-
-function renderRecords(records) {
-  renderContinuityRecords(records.continuity || []);
-  renderNpcRecords(records.npc_profiles || []);
-  renderSettingRecords(records.world_settings || []);
-  if (state.experienceMode === "creator") renderEventRecords(state.events, state.eventsError);
-  renderRecordsRail();
-}
-
-function emptyState(message, detail) {
-  const empty = node("section", "records-empty");
-  empty.appendChild(node("p", "records-empty-title", message));
-  if (detail) empty.appendChild(node("p", "records-empty-detail", detail));
-  return empty;
-}
-
-function renderContinuityRecords(items) {
-  els.recordsContinuityList.replaceChildren();
-  if (!items.length) {
-    els.recordsContinuityList.appendChild(emptyState("暂无未决事项", "已确认剧情中的承诺、线索与悬念会记录在这里。"));
-    return;
-  }
-
-  const activeItems = items.filter((i) => i.status === "active");
-  const inactiveItems = items.filter((i) => i.status !== "active");
-
-  const renderItem = (item, container) => {
-    const active = item.status === "active";
-    const kindLabel = item.kind === "commitment" ? "承诺" : "悬念";
-    const statusLabel = item.status === "active" ? "进行中" : item.status === "resolved" ? "已解决" : "已取消";
-
-    // 1. 属性网格
-    const metaRows = [];
-    if (item.location) metaRows.push(["地点", item.location]);
-    if (item.deadline) metaRows.push(["期限", item.deadline]);
-    if (item.created_turn != null) metaRows.push(["始于", `第 ${item.created_turn} 回合`]);
-
-    // 2. 核心引语区 (优先展示当前进展，若无则回退至原始事项)
-    let quote = null;
-    if (item.current_state_text) {
-      quote = { text: item.current_state_text, subLabel: "当前进展" };
-    } else if (item.premise) {
-      quote = { text: item.premise, subLabel: "原始事项" };
-    }
-
-    // 3. 标签胶囊区 (关联实体)
-    const pills = [];
-    if (item.entities?.length) {
-      item.entities.forEach((entity) => {
-        if (entity) pills.push({ text: entity, kind: "alias" });
-      });
-    }
-
-    // 4. 深度详查区 (原始事项)
-    const details = [];
-    if (item.premise && item.current_state_text) {
-      details.push(["premise", "原始事项", false, item.premise]);
-    }
-
-    const builder = buildRecordCard({
-      id: item.id,
-      title: item.subject || "（无主题）",
-      statusText: `${kindLabel} · ${statusLabel}`,
-      statusActive: active,
-      metaRows,
-      quote,
-      pills,
-      details,
-      fields: CONTINUITY_VIEW_FIELDS,
-      editableFields: CONTINUITY_EDITABLE_FIELDS,
-      onSave: active ? async (values) => {
-        await updateRecord("continuity", item.id, values, state.records.view);
-        showToast("未决事项已更新");
-      } : null,
-    });
-    builder.populate(item);
-    builder.render();
-    container.appendChild(builder.card);
-  };
-
-  if (!activeItems.length) {
-    els.recordsContinuityList.appendChild(emptyState("暂无进行中的事项", "已完结的记录见下方。"));
-  }
-  for (const item of activeItems) {
-    renderItem(item, els.recordsContinuityList);
-  }
-
-  // 2. 渲染非活跃项的分组（已解决/已取消，默认折叠）
-  if (inactiveItems.length > 0) {
-    const { group, body } = buildRecordsGroup({
-      id: "continuity_inactive",
-      title: "已完结",
-      count: inactiveItems.length,
-    });
-    for (const item of inactiveItems) {
-      renderItem(item, body);
-    }
-    els.recordsContinuityList.appendChild(group);
-  }
-}
-
-function _fieldMetaByKey(lists) {
-  const meta = new Map();
-  for (const fields of lists) {
-    for (const entry of fields) meta.set(entry[0], entry);
-  }
-  return meta;
-}
-
-// 可编辑字段 meta 只覆盖 NPC_EDITABLE_FIELDS；last-scene pair 走
-// NPC_VIEW_FIELDS 只读展示，绝不进入编辑表单。
-const NPC_FIELD_META = _fieldMetaByKey([NPC_EDITABLE_FIELDS]);
-const SETTING_FIELD_META = _fieldMetaByKey([SETTING_FIELDS]);
-
-const NPC_HIDDEN_FIELD_KEYS = new Set(["aliases"]);
-const RECORD_FACT_KEYS = new Set(["public_facts", "hidden_facts"]);
-
-function _editableFieldsFor(data, meta) {
-  return Object.keys(data)
-    .map((key) => meta.get(key))
-    .filter(Boolean);
-}
-
-function renderNpcRecords(profiles) {
-  els.recordsNpcList.replaceChildren();
-  if (!profiles.length) {
-    els.recordsNpcList.appendChild(emptyState("暂无人物档案", "人物资料会在这里汇总，可查看身份、最近出场和已知能力。"));
-    return;
-  }
-  for (const profile of profiles) {
-    const pub = profile.public || {};
-    const dir = profile.director_only || {};
-    const data = { ...pub, ...dir };
-
-    const details = NPC_ADVANCED_DIRECTOR_FIELDS.filter(([key]) => dir[key]);
-
-    const editableFields = _editableFieldsFor(data, NPC_FIELD_META)
-      .filter(([key]) => !NPC_HIDDEN_FIELD_KEYS.has(key));
-
-    const builder = buildRecordCard({
-      id: profile.id,
-      title: pub.name || "（未命名）",
-      profile: { ...pub, kind: "npc" },
-      details,
-      fields: [...editableFields, ...NPC_VIEW_FIELDS],
-      editableFields,
-      viewFormatters: NPC_VIEW_FORMATTERS,
-      onSave: async (values) => {
-        await updateRecord("npc", profile.id, values, state.records.view);
-        showToast("人物档案已更新");
-      },
-    });
-    builder.populate(data);
-    builder.render();
-    els.recordsNpcList.appendChild(builder.card);
-  }
-}
-
-function renderSettingRecords(settings) {
-  els.recordsSettingList.replaceChildren();
-  if (!settings.length) {
-    els.recordsSettingList.appendChild(emptyState("暂无世界设定", "世界中的地点、势力、物品与知识会在这里汇总。"));
-    return;
-  }
-  for (const setting of settings) {
-    const data = setting.fields || {};
-    // 1. 属性网格
-    const metaRows = [];
-    if (setting.hit_count != null && setting.hit_count > 0) {
-      metaRows.push(["登场", `${setting.hit_count} 次`]);
-    }
-    if (setting.created_turn != null) {
-      metaRows.push(["创建", `第 ${setting.created_turn} 回合`]);
-    }
-
-    const details = data.hidden_facts?.length ? [["hidden_facts", "导演事实"]] : [];
-
-    const builder = buildRecordCard({
-      id: setting.id,
-      title: data.name || "（未命名）",
-      profile: { ...data, kind: "setting" },
-      metaRows,
-      details,
-      fields: _editableFieldsFor(data, SETTING_FIELD_META),
-      editableFields: _editableFieldsFor(data, SETTING_FIELD_META),
-      onSave: async (values) => {
-        await updateRecord("setting", setting.id, values, state.records.view);
-        showToast("世界设定已更新");
-      },
-    });
-    builder.populate(data);
-    builder.render();
-    els.recordsSettingList.appendChild(builder.card);
-  }
-}
-
-const EVENT_STAGE_LABELS = { hidden: "隐藏", engaged: "进行中", resolved: "已解决" };
-const EVENT_HOOK_KIND_LABELS = {
-  auditory: "听觉", visual: "视觉", rumor: "传闻", item: "物品", environment: "环境",
-};
-
-function _formatEventClock(clock) {
-  if (!clock) return "";
-  return `第${clock.day}日${clock.phase || ""}`;
-}
-
-function renderEventRecords(events, error = null) {
-  if (!els.recordsEventList) return;
-  els.recordsEventList.replaceChildren();
-  if (events == null) {
-    const notice = emptyState(error ? "导演事件读取失败" : "正在读取导演事件", error ? "事件列表读取失败，请稍后重试。" : "请稍候，正在读取当前存档的事件记录。");
-    if (error) {
-      notice.appendChild(node("p", "records-load-error", error.message));
-      const retry = node("button", "text-button", "重试读取");
-      retry.type = "button";
-      retry.onclick = async () => {
-        retry.disabled = true;
-        try { await refreshRecords(); } finally { retry.disabled = false; }
-      };
-      notice.appendChild(retry);
-    }
-    els.recordsEventList.appendChild(notice);
-    return;
-  }
-  if (!events.length) {
-    els.recordsEventList.appendChild(emptyState("暂无导演事件", "剧情推进中形成的导演事件会在这里汇总，可查看阶段、伏笔与世界影响。"));
-    return;
-  }
-
-  const activeEvents = events.filter((e) => e.stage !== "resolved");
-  const resolvedEvents = events.filter((e) => e.stage === "resolved");
-
-  const renderEvent = (event, container) => {
-    const stageLabel = EVENT_STAGE_LABELS[event.stage] || event.stage;
-    const statusActive = event.stage !== "resolved";
-
-    // 1. 属性网格
-    const metaRows = [];
-    if (event.deadline_clock) metaRows.push(["期限", _formatEventClock(event.deadline_clock)]);
-    if (event.created_turn != null) metaRows.push(["出现", `第 ${event.created_turn} 回合`]);
-
-    // 2. 核心引语区
-    const quoteText = event.macro_intent || event.intent || event.subject;
-    const quote = quoteText ? { text: quoteText, subLabel: event.macro_intent ? "宏观意图" : "事件意图" } : null;
-
-    // 3. 标签胶囊区 (参演角色)
-    const pills = [];
-    if (event.actors?.length) {
-      event.actors.forEach((actor) => {
-        const name = typeof actor === "object" ? actor.name : actor;
-        if (name) pills.push({ text: `参演 · ${name}`, kind: "trait" });
-      });
-    }
-
-    // 4. 深度详查区 (钩子池、世界影响、解决原因等)
-    const details = [];
-    if (event.subject && quoteText !== event.subject) details.push(["subject", "主题", false, event.subject]);
-    if (event.intent && quoteText !== event.intent) details.push(["intent", "意图", false, event.intent]);
-    if (event.plan) details.push(["plan", "行动计划", false, event.plan]);
-    if (event.current_situation?.length) details.push(["current_situation", "当前局势", false, event.current_situation.filter(fact => fact.active).map(fact => fact.fact).join("\n")]);
-    if (event.hook_pool?.length) {
-      details.push(["hook_pool", "伏笔钩子", "hooks", event.hook_pool]);
-    }
-    if (event.world_impact?.description) details.push(["world_impact", "世界影响", false, event.world_impact.description]);
-    if (event.final_world_impact?.description) details.push(["final_world_impact", "最终影响", false, event.final_world_impact.description]);
-    if (event.resolved_reason) details.push(["resolved_reason", "解决原因", false, event.resolved_reason]);
-
-    const builder = buildRecordCard({
-      id: event.id || event.event_id || event.title,
-      title: event.title || event.subject || "（未命名事件）",
-      statusText: stageLabel,
-      statusActive,
-      metaRows,
-      quote,
-      pills,
-      details,
-      fields: [],
-      editableFields: [],
-      onSave: null,
-    });
-    builder.populate(event);
-    builder.render();
-    container.appendChild(builder.card);
-  };
-
-  if (!activeEvents.length) {
-    els.recordsEventList.appendChild(emptyState("暂无进行中的事件", "已完结事件见下方。"));
-  }
-  for (const event of activeEvents) {
-    renderEvent(event, els.recordsEventList);
-  }
-
-  // 2. 渲染已完结事件分组（默认折叠）
-  if (resolvedEvents.length > 0) {
-    const { group, body } = buildRecordsGroup({
-      id: "events_resolved",
-      title: "已完结事件",
-      count: resolvedEvents.length,
-    });
-    for (const event of resolvedEvents) {
-      renderEvent(event, body);
-    }
-    els.recordsEventList.appendChild(group);
-  }
-}
-
-
 function openDrawer() { systemWorkspace.show(); }
+
 function closeDrawer() { return systemWorkspace.close(); }
 
-function scrollToBottom(mode = "smooth", onSettled = null) {
-  const visit = appNavigation.revision;
-  const canScroll = () => appNavigation.isReading() && visit === appNavigation.revision;
-  const behavior = mode === "smooth" ? "smooth" : "auto";
-  const move = () => {
-    if (!canScroll()) return;
-    window.scrollTo({ top: document.documentElement.scrollHeight, behavior });
-  };
-  window.requestAnimationFrame(() => {
-    move();
-    if (mode === "instant") {
-      window.requestAnimationFrame(() => { move(); onSettled?.(); });
-    } else {
-      window.setTimeout(() => onSettled?.(), 450);
-    }
-  });
-}
-function autoSizeInput() { els.playerInput.style.height = "auto"; els.playerInput.style.height = `${Math.min(210, els.playerInput.scrollHeight)}px`; }
-
-els.playerInput.addEventListener("input", () => {
-  autoSizeInput();
-  renderControls({ updateNavigation: false });
-});
-els.story.addEventListener("mousedown", handleHighlightPointerDown);
-els.story.addEventListener("mousemove", handleHighlightPointerMove);
-els.story.addEventListener("click", handleHighlightClick);
-els.story.addEventListener("keydown", handleHighlightKeydown);
-els.playerInput.addEventListener("focus", autoSizeInput);
-els.playerInput.addEventListener("keydown", (event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); generateTurn(); } });
-els.generateBtn.onclick = generateTurn;
-els.stopGenerationBtn.onclick = stopActiveGeneration;
 els.dismissErrorBtn.onclick = clearError;
+
 const openJourneyLibrary = async event => {
   event.preventDefault();
   event.stopPropagation();
@@ -4152,46 +721,51 @@ const openJourneyLibrary = async event => {
     if (await journeyLibrary.home()) $("journeyLibraryTitle").focus({ preventScroll: true });
   }
 };
+
 $("journeyLibraryBrand").onclick = openJourneyLibrary;
+
 $("libraryNavBtn").onclick = openJourneyLibrary;
+
 if ($("presetsNavBtn")) $("presetsNavBtn").onclick = () => openPresetHub();
+
 $("currentJourneyNavBtn").onclick = () => {
   if (!appNavigation.isReading() && !appNavigation.isCreation() && !$("currentJourneyNavBtn").disabled) journeyLibrary.continueCurrent();
 };
-$("libraryModelsBtn").onclick = () => openModelSettings();
-els.openDrawerBtn.onclick = openDrawer; els.closeDrawerBtn.onclick = closeDrawer;
-if (els.closeLeftDrawerBtn) els.closeLeftDrawerBtn.onclick = closeLeftDrawer;
-if (els.openLeftDrawerRailBtn) els.openLeftDrawerRailBtn.onclick = () => { if (els.leftDrawer.classList.contains("open")) closeLeftDrawer(); else openLeftDrawer(); };
 
-if (els.experienceModePlayerBtn) els.experienceModePlayerBtn.onclick = () => switchExperienceMode("player");
-if (els.experienceModeCreatorBtn) els.experienceModeCreatorBtn.onclick = () => switchExperienceMode("creator");
-if (els.recordsTabContinuity) els.recordsTabContinuity.onclick = () => openRecordsTab("continuity");
-if (els.recordsTabNpc) els.recordsTabNpc.onclick = () => openRecordsTab("npc");
-if (els.recordsTabSetting) els.recordsTabSetting.onclick = () => openRecordsTab("setting");
-if (els.recordsTabEvent) els.recordsTabEvent.onclick = () => openRecordsTab("event");
+$("libraryModelsBtn").onclick = () => openModelSettings();
+
+els.openDrawerBtn.onclick = openDrawer;
+
+els.closeDrawerBtn.onclick = closeDrawer;
+
 if (els.openCoreMemoryBtn) els.openCoreMemoryBtn.onclick = () => {
   if (state.mode === "switching" || saveManagerBusy) return;
   $("coreMemorySaveName").textContent = state.saves.find(save => save.save_id === state.activeSave)?.name || "当前存档";
   coreMemoryEditor.open();
 };
+
 els.drawerBackdrop.onclick = async () => {
   if (els.drawer.classList.contains("open") && !await closeDrawer()) return;
-  closeLeftDrawer();
-  closeRecordsDrawer();
+  records.closeLeftDrawer();
+  records.closeRecordsDrawer();
 };
+
 function backWorkspace() { return systemWorkspace.back(); }
+
 $("workspaceBackBtn").onclick = backWorkspace;
+
 $("modelBackBtn").onclick = () => appNavigation.backModels();
+
 function stateRefreshBlockReason() {
   if (stateRefreshBusy) return "正在刷新状态，请稍候";
-  if (playerActionContext().busy || difficultySaveBusy || state.historyLoading
+  if (playerActionContext().busy || settings.isSavingDifficulty() || state.historyLoading
     || !["idle", "pending", "needs_init", "needs_model", "error"].includes(state.mode)) return "当前操作尚未完成，请稍候";
   if (state.uncertainConfirmation?.saveId === state.activeSave) return "请先核实上一次确认的结果";
-  if (pendingEditor) return "请先保存或取消正文编辑";
+  if (pendingScene.isEditing()) return "请先保存或取消正文编辑";
   if (journeyLibrary.hasUnsavedChanges()) return "请先完成或取消当前填写";
   if ((appNavigation.isModelEditor() && modelSettings.hasUnsavedChanges())
     || (systemWorkspace.isOpen("coreMemoryDialog") && coreMemoryEditor.hasUnsavedChanges())
-    || recordsDirty || els.recordsDrawer.querySelector(".record-edit:not([hidden])")) return "请先保存或取消未保存的修改";
+    || records.hasOpenEditor()) return "请先保存或取消未保存的修改";
   return "";
 }
 
@@ -4226,12 +800,12 @@ async function refreshGameView() {
   } finally {
     stateRefreshBusy = false;
     renderControls();
-    refreshRecords();
+    records.refreshRecords();
   }
 }
+
 els.refreshStateBtn.onclick = refreshGameView;
 
-// Global hotkeys (Escape, F5, Ctrl+R)
 document.addEventListener("keydown", (event) => {
   if (
     event.key === "F5"
@@ -4258,8 +832,8 @@ document.addEventListener("keydown", (event) => {
       return;
     }
     let closed = false;
-    if (els.leftDrawer?.classList.contains("open")) { closeLeftDrawer(); closed = true; }
-    if (els.recordsDrawer?.classList.contains("open")) { closeRecordsDrawer(); closed = true; }
+    if (els.leftDrawer?.classList.contains("open")) { records.closeLeftDrawer(); closed = true; }
+    if (els.recordsDrawer?.classList.contains("open")) { records.closeRecordsDrawer(); closed = true; }
     if (closed && document.activeElement && document.activeElement.blur) {
       document.activeElement.blur();
     }
@@ -4273,137 +847,14 @@ document.addEventListener("click", (event) => {
   if (els.recordsDrawer?.classList.contains("open") && event.target.closest("#recordsDrawer")) return;
   if (event.target.closest(".codex-button")) return; // Prevent interference with other popovers
 
-  if (els.leftDrawer?.classList.contains("open")) closeLeftDrawer();
-  if (els.recordsDrawer?.classList.contains("open")) closeRecordsDrawer();
+  if (els.leftDrawer?.classList.contains("open")) records.closeLeftDrawer();
+  if (els.recordsDrawer?.classList.contains("open")) records.closeRecordsDrawer();
 });
-els.tokenUsageDialog.addEventListener("click", (e) => {
-  if (e.target === els.tokenUsageDialog) {
-    if (els.tokenUsageDialog.hidePopover) els.tokenUsageDialog.hidePopover();
-    else els.tokenUsageDialog.removeAttribute("open");
-  }
-});
-bindPopoverFallbackDismiss(els.tokenUsageDialog, () => {
-  if (els.tokenUsageDialog.hidePopover) els.tokenUsageDialog.hidePopover();
-  else els.tokenUsageDialog.removeAttribute("open");
-});
-const settingInfo = bindSettingInfoButtons({
-  dialog: els.settingInfoDialog,
-  titleEl: els.settingInfoTitle,
-  contentEl: els.settingInfoContent,
-  buttons: {
-    canonInfoBtn: els.canonInfoBtn,
-    tokenUsageInfoBtn: els.tokenUsageInfoBtn,
-    oneClickInfoBtn: els.oneClickInfoBtn,
-  },
-  specs: {
-    canonInfoBtn: {
-      title: "事实一致性校验",
-      body: "检查新正文是否与已发生事实冲突。关闭后可节省 Token 和等待时间，但偶发前后矛盾的风险会略微增加。",
-    },
-    tokenUsageInfoBtn: {
-      title: "Token 用量显示",
-      body: "在界面上展示模型 Token 消耗，关闭后不影响生成质量或实际费用。",
-    },
-    oneClickInfoBtn: {
-      title: "一键确认",
-      body: "正文生成后自动保存本回合；若模型输出波动需要重试，可能会增加少量 Token 消耗。",
-    },
-  },
-});
-bindSettingInfoDismiss(els.settingInfoDialog, () => settingInfo.hide());
-els.feedbackRewriteCancelBtn.onclick = () => els.feedbackRewriteDialog.close();
-els.feedbackRewriteForm.addEventListener("submit", (event) => {
-  event.preventDefault();
-  rewriteFromFeedback();
-});
-els.closeCodexBtn.onclick = closeCodexProfile;
-$("closeRecordsBrowseBtn").onclick = async () => {
-  if (await closeRecordsDrawer()) {
-    const tab = { continuity: els.recordsTabContinuity, npc: els.recordsTabNpc, setting: els.recordsTabSetting, event: els.recordsTabEvent }[recordsActiveTab];
-    tab.focus({ preventScroll: true });
-  }
-};
-$("difficultyOptions").onclick = (event) => {
-  const button = event.target.closest("button[data-difficulty]");
-  if (!button || button.disabled) return;
-  els.difficultySelect.value = button.dataset.difficulty;
-  els.difficultySelect.dispatchEvent(new Event("change"));
-};
-els.difficultySelect.onchange = async () => {
-  if (activePending()) {
-    els.difficultySelect.value = state.playerState.difficulty || "困难";
-    return;
-  }
-  const previous = state.playerState.difficulty || "困难";
-  const difficulty = els.difficultySelect.value;
-  difficultySaveBusy = true;
-  renderControls();
-  try {
-    await request("/api/player/difficulty", { method: "POST", body: JSON.stringify({ difficulty }) });
-    state.playerState.difficulty = difficulty;
-    showToast("难度已更新");
-  } catch (error) {
-    els.difficultySelect.value = previous;
-    showError(error);
-  } finally {
-    difficultySaveBusy = false;
-    renderControls();
-  }
-};
-els.diceDisplaySelect.onchange = async () => {
-  const previous = state.playerState.dice_display || "outcome";
-  try {
-    const result = await request("/api/player/dice-display", {
-      method: "POST",
-      body: JSON.stringify({ dice_display: els.diceDisplaySelect.value }),
-    });
-    state.playerState.dice_display = result.dice_display;
-    els.diceDisplaySelect.value = result.dice_display;
-    syncCustomSelect(els.diceDisplaySelect);
-    refreshPlayerResolutions();
-    showToast("判定显示方式已更新");
-  } catch (error) {
-    els.diceDisplaySelect.value = previous;
-    syncCustomSelect(els.diceDisplaySelect);
-    showError(error);
-  }
-};
-els.canonValidationBtn.onchange = async () => {
-  if (activePending()) { renderCanonValidation(); return; }
-  const enabled = els.canonValidationBtn.checked;
-  const previous = !enabled;
-  els.canonValidationBtn.disabled = true;
-  try {
-    const result = await request("/api/player/canon-validation", {
-      method: "POST",
-      body: JSON.stringify({ enabled }),
-    });
-    state.playerState.canon_validation_enabled = result.canon_validation_enabled;
-    renderCanonValidation();
-    showToast(`事实一致性校验已${result.canon_validation_enabled ? "开启" : "关闭"}`);
-  } catch (error) {
-    state.playerState.canon_validation_enabled = previous;
-    renderCanonValidation();
-    showError(error);
-  } finally {
-    renderControls();
-  }
-};
-els.fontSizeSelect.onchange = readerPreferences.save;
-els.fontFamilySelect.onchange = readerPreferences.save;
-els.themeSelect.onchange = readerPreferences.save;
-els.tokenUsageSelect.onchange = () => readerPreferences.save({ silent: true });
-els.oneClickConfirm.onchange = () => readerPreferences.save({ silent: true });
-els.undoBtn.onclick = () => changeHistory("undo"); els.redoBtn.onclick = () => changeHistory("redo");
-els.turnNavigatorLatest.onclick = jumpToLatestTurn;
-window.addEventListener("scroll", () => {
-  if (window.scrollY <= 220) loadEarlierHistory();
-}, { passive: true });
-window.addEventListener("resize", () => {
-  refreshNavigationObserver({ force: true });
-}, { passive: true });
 
-// Prevent wheel scroll chaining to background window from modals and drawers
+els.undoBtn.onclick = () => changeHistory("undo");
+
+els.redoBtn.onclick = () => changeHistory("redo");
+
 function _findScrollableContainer(target, boundaryElement) {
   let el = target;
   while (el && el !== boundaryElement && el !== document.body && el !== document.documentElement) {
@@ -4445,69 +896,6 @@ document.addEventListener("wheel", (event) => {
     event.preventDefault();
   }
 }, { passive: false });
-
-// Draggable codex modal handle
-let isDraggingCodex = false;
-let codexDragStartX = 0;
-let codexDragStartY = 0;
-let codexDragInitialLeft = 0;
-let codexDragInitialTop = 0;
-
-function initCodexDrag() {
-  const header = $("codexHeader") || els.codexDialog?.querySelector(".codex-modal-header");
-  if (!header || !els.codexDialog) return;
-
-  header.addEventListener("pointerdown", (e) => {
-    if (e.target.closest("button, a, input, select, textarea")) return;
-    if (e.button !== 0 || window.innerWidth < 640) return;
-
-    isDraggingCodex = true;
-    codexDragStartX = e.clientX;
-    codexDragStartY = e.clientY;
-
-    const rect = els.codexDialog.getBoundingClientRect();
-    codexDragInitialLeft = rect.left;
-    codexDragInitialTop = rect.top;
-
-    header.setPointerCapture(e.pointerId);
-    els.codexDialog.classList.add("is-dragging");
-  });
-
-  header.addEventListener("pointermove", (e) => {
-    if (!isDraggingCodex) return;
-
-    const deltaX = e.clientX - codexDragStartX;
-    const deltaY = e.clientY - codexDragStartY;
-
-    const dialogWidth = els.codexDialog.offsetWidth || 500;
-    const dialogHeight = els.codexDialog.offsetHeight || 300;
-
-    const rawLeft = codexDragInitialLeft + deltaX;
-    const rawTop = codexDragInitialTop + deltaY;
-
-    const clampedLeft = Math.max(8, Math.min(rawLeft, window.innerWidth - dialogWidth - 8));
-    const clampedTop = Math.max(8, Math.min(rawTop, window.innerHeight - dialogHeight - 8));
-
-    els.codexDialog.style.position = "fixed";
-    els.codexDialog.style.left = `${clampedLeft}px`;
-    els.codexDialog.style.top = `${clampedTop}px`;
-    els.codexDialog.style.margin = "0";
-  });
-
-  const stopDrag = (e) => {
-    if (!isDraggingCodex) return;
-    isDraggingCodex = false;
-    els.codexDialog.classList.remove("is-dragging");
-    try {
-      if (header.hasPointerCapture(e.pointerId)) {
-        header.releasePointerCapture(e.pointerId);
-      }
-    } catch {}
-  };
-
-  header.addEventListener("pointerup", stopDrag);
-  header.addEventListener("pointercancel", stopDrag);
-}
 
 function initDrawerResizers() {
   try {
@@ -4597,6 +985,11 @@ function initDrawerResizers() {
   bindResizer(els.drawer, "left");
 }
 
-initCodexDrag();
+records.bind();
+codex.bind();
+reading.bind();
+turns.bind();
+settings.bind();
 initDrawerResizers();
+
 bootstrap().catch(showError);

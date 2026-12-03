@@ -217,6 +217,39 @@ def test_frozen_bundle_collects_all_opening_preset_resources():
         assert (PRESETS_DIR / filename).is_file()
 
 
+def test_frozen_bundle_collects_player_entry_module_dependencies():
+    spec = (ROOT / "packaging" / "loreloop.spec").read_text(encoding="utf-8")
+    assert 'collect_data_tree(player_static_root, "app/player_static")' in spec
+
+    tree = ast.parse(spec)
+    collection = next(node for node in tree.body
+                      if isinstance(node, ast.FunctionDef) and node.name == "collect_data_tree")
+    namespace = {"Path": Path}
+    exec(compile(ast.Module(body=[collection], type_ignores=[]), "loreloop.spec", "exec"), namespace)
+    static = ROOT / "app" / "player_static"
+    bundled = {Path(path).resolve() for path, _ in
+               namespace["collect_data_tree"](static, "app/player_static")}
+
+    html = (static / "index.html").read_text(encoding="utf-8")
+    entries = re.findall(r'<script type="module" src="/assets/([^"]+)"', html)
+    assert entries == ["app.js"]
+    visited = set()
+
+    def visit(path, ancestors=()):
+        assert path not in ancestors, "circular player imports: " + " → ".join(
+            module.name for module in (*ancestors, path)
+        )
+        if path in visited:
+            return
+        assert path in bundled, f"{path.name} is missing from the frozen player assets"
+        source = path.read_text(encoding="utf-8")
+        for dependency in re.findall(r'\bfrom\s+["\'](\./[^"\']+\.js)["\']', source):
+            visit((path.parent / dependency).resolve(), (*ancestors, path))
+        visited.add(path)
+
+    visit((static / entries[0]).resolve())
+
+
 def test_windows_build_lock_requires_hashes():
     build_lock = (
         ROOT / "requirements-build-windows.lock"
