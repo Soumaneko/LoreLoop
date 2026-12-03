@@ -4,7 +4,7 @@ import sqlite3
 
 from app.core.time import utc_now
 from app.runtime.sqlite import (
-    ensure_exact_schema_version,
+    ensure_schema_version,
     transaction,
 )
 
@@ -23,10 +23,11 @@ class RecentDirectorLogStore:
     with confirmation commit.
     """
 
-    def __init__(self, conn: sqlite3.Connection, *, owns_connection: bool = False):
+    def __init__(self, conn: sqlite3.Connection, *, owns_connection: bool = False, initialize: bool = True):
         self._conn = conn
         self._owns_connection = owns_connection
-        self._init_tables()
+        if initialize:
+            self._init_tables()
 
     def _init_tables(self) -> None:
         self._conn.execute(
@@ -41,7 +42,7 @@ class RecentDirectorLogStore:
             )
             """
         )
-        ensure_exact_schema_version(self._conn, "director_log", SCHEMA_VERSION)
+        ensure_schema_version(self._conn, "director_log", SCHEMA_VERSION)
         self._conn.commit()
 
     def save_entries(

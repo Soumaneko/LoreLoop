@@ -91,7 +91,8 @@ def test_undo_and_redo_restore_confirmed_turn_snapshot(tmp_path):
     data_dir.mkdir()
     game_db = data_dir / "campaign.db"
     _write_value(game_db, "before")
-    # Restore accepts snapshots predating Event decks and dormant templates.
+    history = CampaignHistory(data_dir)
+    # Capture an old-format snapshot after opening prepared the active database.
     with closing(sqlite3.connect(game_db)) as conn, conn:
         conn.execute("DROP TABLE event_creative_decks")
         conn.execute("DELETE FROM schema_versions WHERE component='event_creative_decks'")
@@ -102,7 +103,6 @@ def test_undo_and_redo_restore_confirmed_turn_snapshot(tmp_path):
     core.write_text('{"items":[]}', encoding="utf-8")
     notes = data_dir / "notes.db"
     notes.write_bytes(b"owner data")
-    history = CampaignHistory(data_dir)
     history.save_pending(
         turn_id="turn-1",
         kind="turn",

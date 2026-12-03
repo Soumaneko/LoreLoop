@@ -5,7 +5,7 @@ import sqlite3
 
 from app.core.text import normalize_compact_key
 from app.runtime.sqlite import (
-    ensure_exact_schema_version,
+    ensure_schema_version,
     transaction,
 )
 
@@ -13,10 +13,11 @@ from .schemas import WorldSetting, utc_now
 
 
 class WorldSettingStore:
-    def __init__(self, conn: sqlite3.Connection, *, owns_connection: bool = False):
+    def __init__(self, conn: sqlite3.Connection, *, owns_connection: bool = False, initialize: bool = True):
         self._conn = conn
         self._owns_connection = owns_connection
-        self._init_tables()
+        if initialize:
+            self._init_tables()
 
     def _init_tables(self) -> None:
         self._conn.execute(
@@ -67,7 +68,7 @@ class WorldSettingStore:
             ON world_settings(kind, created_turn, setting_id)
             """
         )
-        ensure_exact_schema_version(self._conn, "world_setting", 12)
+        ensure_schema_version(self._conn, "world_setting", 12)
         self._conn.commit()
 
     def save(self, setting: WorldSetting) -> str:

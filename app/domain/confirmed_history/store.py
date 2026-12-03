@@ -13,10 +13,11 @@ from .schemas import HistoryDocument
 class ConfirmedHistoryStore:
     """Persistent FTS5 index over raw confirmed player inputs and scene prose."""
 
-    def __init__(self, conn: sqlite3.Connection, *, owns_connection: bool = False):
+    def __init__(self, conn: sqlite3.Connection, *, owns_connection: bool = False, initialize: bool = True):
         self._conn = conn
         self._owns_connection = owns_connection
-        self._init_schema()
+        if initialize:
+            self._init_schema()
 
     def _init_schema(self) -> None:
         self._conn.executescript(
@@ -44,7 +45,7 @@ class ConfirmedHistoryStore:
             USING fts5(document_id UNINDEXED, text, tokenize='trigram');
             """
         )
-        ensure_schema_version(self._conn, "confirmed_history", 1)
+        ensure_schema_version(self._conn, "confirmed_history", 1, exact=False)
         self._conn.commit()
 
     def upsert_turn(

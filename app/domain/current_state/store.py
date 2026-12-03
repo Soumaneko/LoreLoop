@@ -8,7 +8,7 @@ from app.domain.current_state.schemas import (
     SceneState,
     WorldClock,
 )
-from app.runtime.sqlite import ensure_exact_schema_version, transaction
+from app.runtime.sqlite import ensure_schema_version, transaction
 
 
 def make_default_state(scene_id: str = "scene_001") -> CurrentState:
@@ -33,10 +33,11 @@ def make_default_state(scene_id: str = "scene_001") -> CurrentState:
 
 
 class CurrentStateStore:
-    def __init__(self, conn: sqlite3.Connection, *, owns_connection: bool = False):
+    def __init__(self, conn: sqlite3.Connection, *, owns_connection: bool = False, initialize: bool = True):
         self._conn = conn
         self._owns_connection = owns_connection
-        self._init_table()
+        if initialize:
+            self._init_table()
 
     def _init_table(self) -> None:
         self._conn.execute(
@@ -48,7 +49,7 @@ class CurrentStateStore:
             )
             """
         )
-        ensure_exact_schema_version(self._conn, "current_state", 4)
+        ensure_schema_version(self._conn, "current_state", 4)
         self._conn.commit()
 
     def save(self, state: CurrentState) -> None:

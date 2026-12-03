@@ -46,8 +46,11 @@ def test_transaction_rolls_back_on_exception(tmp_path):
         with CampaignUnitOfWork(paths, write=True) as uow:
             with uow.transaction():
                 uow._get_conn().execute("INSERT INTO t VALUES (1)")
+                uow.current_state.save(uow.current_state.load_or_default())
+                assert uow.world_setting.count() == 0
                 raise RuntimeError("boom")
     with CampaignUnitOfWork(paths) as uow:
+        assert uow.current_state.load() is None
         rows = uow._get_conn().execute("SELECT x FROM t").fetchall()
     assert rows == []
 

@@ -6,10 +6,11 @@ from app.domain.scene_summary.schemas import SceneSummary
 
 
 class SceneSummaryStore:
-    def __init__(self, conn: sqlite3.Connection, *, owns_connection: bool = False):
+    def __init__(self, conn: sqlite3.Connection, *, owns_connection: bool = False, initialize: bool = True):
         self._conn = conn
         self._owns_connection = owns_connection
-        self._init_table()
+        if initialize:
+            self._init_table()
 
     def _init_table(self) -> None:
         self._conn.execute(
@@ -42,7 +43,7 @@ class SceneSummaryStore:
             )
             """
         )
-        ensure_schema_version(self._conn, "scene_summary", 1)
+        ensure_schema_version(self._conn, "scene_summary", 1, exact=False)
         self._conn.commit()
 
     def save_one(self, summary: SceneSummary) -> str:

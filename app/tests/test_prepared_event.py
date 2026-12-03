@@ -165,6 +165,24 @@ def test_old_database_and_snapshot_without_prepared_table_are_optional(tmp_path)
         validate_campaign_database(paths.campaign_db)
 
 
+@pytest.mark.parametrize("damage", ["invalid_json", "wrong_id"])
+def test_prepared_event_is_validated_when_read(tmp_path, damage):
+    paths = CampaignPaths.from_data_dir(tmp_path / "save")
+    with CampaignUnitOfWork(paths) as stores:
+        template = seed_template(stores)
+    template_id = template.template_id
+    with closing(sqlite3.connect(paths.campaign_db)) as conn, conn:
+        if damage == "invalid_json":
+            conn.execute("UPDATE prepared_events SET template_json='{}'")
+        else:
+            template_id = "wrong-id"
+            conn.execute("UPDATE prepared_events SET template_id=?", (template_id,))
+    ensure_campaign_database(paths)
+    with CampaignUnitOfWork(paths) as stores:
+        with pytest.raises((ValueError, RuntimeError)):
+            stores.prepared_event.get_by_id(template_id)
+
+
 @pytest.mark.parametrize("turn_index", [0, 1])
 def test_prepared_pool_only_registers_activate_from_turn_one(tmp_path, turn_index):
     stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))

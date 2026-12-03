@@ -17,7 +17,7 @@ from app.domain.current_state import CurrentState
 from app.runtime.initialization import InitializationRecord
 
 from .save_manifest import SaveManifest
-from .snapshots import SNAPSHOT_ARCHIVE_FILES, normalize_snapshot
+from .snapshots import SNAPSHOT_ARCHIVE_FILES
 from .campaign_migration import validate_campaign_database
 from .turn_history import _validate_control_database
 
@@ -52,10 +52,7 @@ class InvalidSaveArchive(SaveArchiveError, ClientValidationError):
 
 @dataclass(frozen=True)
 class ArchiveLimits:
-    max_files: int = 10_000
     max_file_size: int = 512 * 1024 * 1024
-    max_total_size: int = 2 * 1024 * 1024 * 1024
-    max_compression_ratio: int = 200
 
 
 @dataclass(frozen=True)
@@ -237,10 +234,7 @@ def _backup_database(source: Path, destination: Path) -> None:
 
 def _safe_members(bundle: zipfile.ZipFile, limits: ArchiveLimits) -> list[zipfile.ZipInfo]:
     infos = bundle.infolist()
-    if len(infos) > limits.max_files:
-        raise InvalidSaveArchive("Archive contains too many files")
     names: set[str] = set()
-    total = 0
     for info in infos:
         raw_name = getattr(info, "orig_filename", info.filename)
         name = info.filename
@@ -261,14 +255,6 @@ def _safe_members(bundle: zipfile.ZipFile, limits: ArchiveLimits) -> list[zipfil
             raise InvalidSaveArchive(f"Non-regular archive member: {name}")
         if info.file_size > limits.max_file_size:
             raise InvalidSaveArchive(f"Archive member is too large: {name}")
-        total += info.file_size
-        if total > limits.max_total_size:
-            raise InvalidSaveArchive("Archive expands beyond the size limit")
-        if (info.file_size > 0 and info.compress_size == 0) or (
-            info.compress_size > 0
-            and info.file_size / info.compress_size > limits.max_compression_ratio
-        ):
-            raise InvalidSaveArchive(f"Suspicious compression ratio: {name}")
         if not (
             name == f"{ARCHIVE_SAVE_ROOT}/"
             or (name.startswith(f"{ARCHIVE_SAVE_ROOT}/") and (
@@ -327,10 +313,8 @@ def validate_save_directory(data_dir: Path) -> None:
     for snapshot in sorted((data_dir / ".snapshots").glob("*")):
         if not snapshot.is_dir():
             continue
-        files = normalize_snapshot(snapshot)
-        if any(not (snapshot / name).is_file() for name in files):
+        if not all((snapshot / name).is_file() for name in ("manifest.json", "campaign.db")):
             raise InvalidSaveArchive("Snapshot file is missing")
-        _validate_campaign_payload(snapshot)
 
 
 def _inspection(infos: list[zipfile.ZipInfo]) -> ArchiveInspection:

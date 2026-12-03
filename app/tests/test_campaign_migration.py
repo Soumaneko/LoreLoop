@@ -16,6 +16,8 @@ def test_created_empty_save_has_all_schemas(tmp_path):
     assert ensure_campaign_database(paths) == "created"
     assert paths.campaign_db.is_file()
     with CampaignUnitOfWork(paths) as uow:
+        statements = []
+        uow._get_conn().set_trace_callback(statements.append)
         assert uow.current_state.load() is None
         assert uow.continuity.list_active() == []
         assert uow.confirmed_history.turn_count() == 0
@@ -23,6 +25,10 @@ def test_created_empty_save_has_all_schemas(tmp_path):
         assert uow.world_setting.list_all() == []
         assert uow.director_event.list_all() == []
         assert uow.director_npc.list_all() == []
+        assert not any(
+            sql.lstrip().upper().startswith(("CREATE", "ALTER", "INSERT", "UPDATE", "DELETE"))
+            for sql in statements
+        )
     with CampaignUnitOfWork(paths, write=True) as uow:
         uow.current_state.save(CurrentState(
             scene=SceneState(scene_id="fresh", location="新房"),

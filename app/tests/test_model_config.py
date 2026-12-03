@@ -82,10 +82,14 @@ class _Runtime:
         self.factory = factory
 
 
-def test_v3_load_round_trips_protected_keys_per_service(tmp_path):
+def test_v3_load_round_trips_protected_keys_per_service(tmp_path, monkeypatch):
     path = tmp_path / "model_config.json"
-    store = ModelConfigStore(path, secret_protector=_ReversibleProtector())
-    store.save_set(ModelConfigSet((
+    protector = _ReversibleProtector()
+    store = ModelConfigStore(path, secret_protector=protector)
+    def unavailable(_value):
+        raise SecretProtectionError("protection unavailable")
+
+    services = ModelConfigSet((
         store.resolve_draft(_service_payload(name="A"), _empty_set()),
         store.resolve_draft(
             _service_payload(
@@ -96,7 +100,18 @@ def test_v3_load_round_trips_protected_keys_per_service(tmp_path):
             ),
             _empty_set(),
         ),
-    ), ""))
+    ), "")
+    with monkeypatch.context() as patch:
+        patch.setattr(protector, "unprotect", unavailable)
+        store.save_set(services)
+        with pytest.raises(SecretProtectionError, match="unavailable"):
+            store.load_set()
+    previous = path.read_bytes()
+    with monkeypatch.context() as patch:
+        patch.setattr(protector, "protect", unavailable)
+        with pytest.raises(SecretProtectionError, match="unavailable"):
+            store.save_set(services)
+        assert path.read_bytes() == previous
 
     persisted = json.loads(path.read_text(encoding="utf-8"))
     assert persisted["api_key_protection"] == "test-current-user"

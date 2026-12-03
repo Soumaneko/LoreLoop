@@ -23,12 +23,12 @@ def test_open_campaign_resources_recovers_before_uow_and_closes_on_failure(
 ):
     events = []
 
-    class History:
-        def __init__(self, data_dir):
-            events.append(("history", data_dir))
+    recover = campaign_open_module.CampaignHistory.recover_interrupted
 
-        def recover_interrupted(self):
-            events.append(("recover", None))
+    def record_recovery(history):
+        result = recover(history)
+        events.append(("recover", None))
+        return result
 
     class Stores:
         def __init__(self, paths):
@@ -44,12 +44,7 @@ def test_open_campaign_resources_recovers_before_uow_and_closes_on_failure(
         raise RuntimeError("init failed")
 
     paths = CampaignPaths.from_data_dir(tmp_path / "campaign")
-    monkeypatch.setattr(
-        campaign_open_module,
-        "ensure_campaign_database",
-        lambda actual: events.append(("ensure", actual)),
-    )
-    monkeypatch.setattr(campaign_open_module, "CampaignHistory", History)
+    monkeypatch.setattr(campaign_open_module.CampaignHistory, "recover_interrupted", record_recovery)
     monkeypatch.setattr(campaign_open_module, "CampaignUnitOfWork", Stores)
     monkeypatch.setattr(
         campaign_open_module,
@@ -61,8 +56,6 @@ def test_open_campaign_resources_recovers_before_uow_and_closes_on_failure(
         open_campaign_resources(paths)
 
     assert events == [
-        ("ensure", paths),
-        ("history", paths.data_dir),
         ("recover", None),
         ("stores", paths),
         ("initialization", None),

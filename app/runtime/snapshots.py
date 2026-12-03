@@ -9,7 +9,7 @@ from pathlib import Path
 
 from app.core.time import utc_now
 
-from .campaign_migration import validate_campaign_database
+from .campaign_migration import prepare_existing_database
 
 
 SNAPSHOT_DATA_FILES = frozenset({
@@ -109,7 +109,7 @@ def install_snapshot(
             staged.append((destination, temporary))
             shutil.copy2(snapshot_file, temporary)
             if snapshot_file.suffix == ".db":
-                validate_campaign_database(temporary)
+                prepare_existing_database(temporary)
             else:
                 try:
                     json.loads(temporary.read_text(encoding="utf-8"))

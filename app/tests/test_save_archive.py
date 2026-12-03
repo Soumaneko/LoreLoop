@@ -8,6 +8,7 @@ import pytest
 from app.runtime.save_archive import ArchiveLimits, SaveArchiveError, ClientValidationError, create_consistent_snapshot, export_save, extract_archive, InvalidSaveArchive
 from app.runtime.save_manifest import SaveManifestRepository
 from app.runtime.campaign_migration import ensure_campaign_database
+from app.runtime.snapshots import SnapshotError, install_snapshot
 from app.runtime.paths import CampaignPaths
 from app.runtime.turn_history import _ensure_control_schema
 
@@ -92,6 +93,8 @@ def test_export_and_extract_round_trip_allowed_save_files(tmp_path):
     (source / "ignored.txt").write_text("not portable", encoding="utf-8")
     (source / ".snapshots" / "undo-one" / "settings.json").write_text("{}")
 
+    # Valid, highly compressible settings from an optional feature.
+    (source / "settings.json").write_text(json.dumps({"notes": "A" * 65536}))
     archive = tmp_path / "save.zip"
     exported = export_save(source, archive)
     assert "ignored.txt" not in exported.files
@@ -99,12 +102,15 @@ def test_export_and_extract_round_trip_allowed_save_files(tmp_path):
     with zipfile.ZipFile(archive) as bundle:
         assert "save/campaign.db" in bundle.namelist()
         assert "save/ignored.txt" not in bundle.namelist()
+        member = bundle.getinfo("save/settings.json")
+        assert member.file_size > 200 * member.compress_size
 
     destination = tmp_path / "imported#%20name"
     extracted = extract_archive(archive, destination)
     assert extracted == exported
     with CampaignUnitOfWork(CampaignPaths.from_data_dir(destination)) as stores:
         assert stores.event_creative_decks.load() == remaining
+        assert stores._get_conn().execute("SELECT value FROM values_for_test").fetchone()[0] == "saved"
     assert SaveManifestRepository(destination).load().display_name == "Alpha"
     with closing(sqlite3.connect(destination / ".snapshots" / "undo-one" / "campaign.db")) as db, db:
         assert db.execute("SELECT value FROM values_for_test").fetchone()[0] == "old"
@@ -267,7 +273,7 @@ def test_export_rejects_incomplete_current_layout(tmp_path):
 
 
 @pytest.mark.parametrize("damage", ["manifest", "missing_file", "database"])
-def test_import_rejects_damaged_snapshot(tmp_path, damage):
+def test_damaged_snapshot_is_checked_before_use(tmp_path, damage):
     source = tmp_path / "source"
     source.mkdir()
     SaveManifestRepository(source).create("坏快照")
@@ -284,9 +290,16 @@ def test_import_rejects_damaged_snapshot(tmp_path, damage):
     archive = tmp_path / "bad-snap.zip"
     _write_external_archive(source, archive)
     destination = tmp_path / "destination"
-    with pytest.raises(InvalidSaveArchive):
+    if damage == "missing_file":
+        with pytest.raises(InvalidSaveArchive):
+            extract_archive(archive, destination)
+        assert list(destination.iterdir()) == []
+    else:
         extract_archive(archive, destination)
-    assert list(destination.iterdir()) == []
+        with pytest.raises((SnapshotError, RuntimeError)):
+            install_snapshot(destination, destination / ".snapshots" / "undo-one")
+        with closing(sqlite3.connect(destination / "campaign.db")) as conn:
+            assert conn.execute("SELECT value FROM values_for_test").fetchone()[0] == "saved"
 
 
 def test_import_rejects_oversized_member_without_extracting(tmp_path):

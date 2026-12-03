@@ -6,7 +6,7 @@ from app.core.time import utc_now
 from app.domain.action_preview.schemas import ActionPreviewResult
 from app.domain.action_judgment.schemas import PlayerTurnResolution
 from app.runtime.sqlite import (
-    ensure_exact_schema_version,
+    ensure_schema_version,
     transaction,
 )
 
@@ -34,6 +34,7 @@ class ShortTermMemoryStore:
         conn: sqlite3.Connection,
         *,
         owns_connection: bool = False,
+        initialize: bool = True,
         max_items: int = 5,
     ):
         if max_items < 1:
@@ -41,7 +42,8 @@ class ShortTermMemoryStore:
         self.max_items = max_items
         self._conn = conn
         self._owns_connection = owns_connection
-        self._init_table()
+        if initialize:
+            self._init_table()
 
     def _init_table(self) -> None:
         self._conn.execute(
@@ -60,7 +62,7 @@ class ShortTermMemoryStore:
             )
             """
         )
-        ensure_exact_schema_version(self._conn, "short_term_memory", 5)
+        ensure_schema_version(self._conn, "short_term_memory", 5)
         self._conn.commit()
 
     def add_turn(

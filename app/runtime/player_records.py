@@ -5,11 +5,8 @@ from pydantic import ValidationError
 from typing import Any
 
 from app.core.client_error import ClientValidationError
-from app.domain.npc_profile.schemas import (
-    NPCProfile,
-    NPCProfileUpdateInput,
-    profile_from_update,
-)
+from app.core.time import utc_now
+from app.domain.npc_profile.schemas import NPCProfile
 from app.domain.world_setting.schemas import WorldSetting
 from app.runtime.serialization import model_data
 from app.runtime.session import CampaignRuntime, get_campaign_runtime
@@ -39,18 +36,6 @@ _NPC_NULLABLE_FIELDS = {
     "attitude_to_player",
 }
 _NPC_LIST_FIELDS = {"known_abilities"}
-_NPC_DIRECTOR_FIELDS = {
-    "core_motivation",
-    "hidden_secret",
-    "conflict_style",
-    "social_style",
-    "director_notes",
-    "source_director_npc_id",
-    "source_setting_ids",
-    "created_turn",
-    "introduced_turn",
-    "disclosure_level",
-}
 _NPC_ADVANCED_DIRECTOR_FIELDS = {
     "core_motivation",
     "hidden_secret",
@@ -379,45 +364,17 @@ def _update_npc_profile(
             nullable=nullable,
             list_fields=list_fields,
         )
-        update = current.update_view()
-        data = update.model_dump()
-        for field in _NPC_PUBLIC_FIELDS:
-            if field in payload:
-                data[field] = payload[field]
-        name = data.get("name")
-        if name is not None:
-            name = str(name).strip()
-            if not name:
+        if "name" in payload and payload["name"] is not None:
+            payload["name"] = str(payload["name"]).strip()
+            if not payload["name"]:
                 raise ClientValidationError("名称不能为空：请补充名称后再保存。")
-            data["name"] = name
-        data["aliases"] = [
-            alias.strip()
-            for alias in data.get("aliases", [])
-            if alias and alias.strip()
-        ]
         try:
-            validated = NPCProfileUpdateInput.model_validate(data)
+            merged = NPCProfile.model_validate({
+                **current.model_dump(), **payload, "updated_at": utc_now(),
+            })
         except ValidationError as exc:
             raise ClientValidationError("人物档案字段格式不合法，请检查名称、列表和字段长度。") from exc
-        _validate_npc_name_conflicts(store, npc_id, validated)
-        merged = profile_from_update(
-            validated,
-            npc_id=current.npc_id,
-            source_scene_ids=list(current.source_scene_ids),
-            updated_at=None,
-            active=current.active,
-            name_hit_count=current.name_hit_count,
-            alias_hit_counts=dict(current.alias_hit_counts),
-        )
-        _preserve_npc_director_fields(merged, current)
-        # ``last_scene_*`` 是程序 + evidence 驱动写入的派生态，普通字段编辑
-        # 不得清空它们；UpdateInput 刻意不含这两个字段，因此这里显式保留。
-        merged.last_scene_summary = current.last_scene_summary
-        merged.last_scene_turn = current.last_scene_turn
-        if view == "advanced":
-            for field in _NPC_ADVANCED_DIRECTOR_FIELDS:
-                if field in payload:
-                    setattr(merged, field, payload[field])
+        _validate_npc_name_conflicts(store, npc_id, merged)
         store.upsert(merged)
         saved = store.get_by_id(npc_id)
         if saved is None:
@@ -427,12 +384,7 @@ def _update_npc_profile(
     return _npc_profile_record(saved, view=view)
 
 
-def _preserve_npc_director_fields(profile: NPCProfile, current: NPCProfile) -> None:
-    for field in _NPC_DIRECTOR_FIELDS:
-        setattr(profile, field, getattr(current, field))
-
-
-def _validate_npc_name_conflicts(store, npc_id: str, update: NPCProfileUpdateInput) -> None:
+def _validate_npc_name_conflicts(store, npc_id: str, update: NPCProfile) -> None:
     keys = {
         update.name.strip().casefold(),
         *[alias.strip().casefold() for alias in update.aliases],

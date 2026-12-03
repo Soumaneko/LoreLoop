@@ -19,20 +19,14 @@ from app.domain.short_term_memory.schemas import ShortTermMemoryStore
 from app.domain.world_setting.store import WorldSettingStore
 from app.runtime.sqlite import connect_sqlite
 from .paths import CampaignPaths
-from .confirmation_store import ensure_confirmation_schema
+from .campaign_migration import ensure_campaign_database
 
 
 class CampaignUnitOfWork:
     """Owns one SQLite connection shared by every canonical domain store.
 
-    Phase 2 consolidates the ten canonical databases into a single
-    ``campaign.db``. A unit opens one connection, boots all ten stores against
-    it, and hands every store the same connection so a confirmation runs as one
-    ``BEGIN IMMEDIATE ... COMMIT`` transaction.
-
-    Store instances are cached inside the unit so schema bootstrap runs once.
-    Bootstrap always finishes before the first business write transaction, so a
-    store's ``_init_*`` commit can never close an outer transaction.
+    Campaign opening prepares the schema. Store access binds the shared
+    connection without running DDL or committing the caller's transaction.
     """
 
     def __init__(
@@ -47,44 +41,21 @@ class CampaignUnitOfWork:
         self._runtime_ref: object | None = runtime_ref
         self._conn: sqlite3.Connection | None = None
         self._stores: dict[str, object] = {}
-        self._bootstrapped = False
         self._closed = False
 
     def _get_conn(self) -> sqlite3.Connection:
         if self._closed:
             raise RuntimeError("UoW is closed")
         if self._conn is None:
-            self.paths.data_dir.mkdir(parents=True, exist_ok=True)
+            if not self.paths.campaign_db.exists():
+                ensure_campaign_database(self.paths)
             self._conn = connect_sqlite(self.paths.campaign_db)
         return self._conn
 
     def _store(self, name: str, factory) -> object:
         if name not in self._stores:
-            self._stores[name] = factory(self._get_conn())
+            self._stores[name] = factory(self._get_conn(), initialize=False)
         return self._stores[name]
-
-    def _ensure_bootstrapped(self) -> None:
-        """Instantiate every store so all schema bootstrap runs up front."""
-        if self._bootstrapped:
-            return
-        for name in (
-            "current_state",
-            "continuity",
-            "short_term",
-            "scene_summary",
-            "confirmed_history",
-            "npc_profile",
-            "director_event",
-            "prepared_event",
-            "event_creative_decks",
-            "director_npc",
-            "director_log",
-            "world_setting",
-        ):
-            getattr(self, name)
-        ensure_confirmation_schema(self._get_conn())
-        self._get_conn().commit()
-        self._bootstrapped = True
 
     @property
     def current_state(self) -> CurrentStateStore:
@@ -96,10 +67,7 @@ class CampaignUnitOfWork:
 
     @property
     def short_term(self) -> ShortTermMemoryStore:
-        def factory(conn: sqlite3.Connection) -> ShortTermMemoryStore:
-            return ShortTermMemoryStore(conn, max_items=5)
-
-        return self._store("short_term", factory)  # type: ignore[arg-type]
+        return self._store("short_term", ShortTermMemoryStore)
 
     @property
     def scene_summary(self) -> SceneSummaryStore:
@@ -150,7 +118,6 @@ class CampaignUnitOfWork:
         no new top-level transaction is started; nested store writes degrade to
         SAVEPOINTs through the shared ``transaction()`` helper.
         """
-        self._ensure_bootstrapped()
         conn = self._get_conn()
         if not immediate or conn.in_transaction:
             yield conn

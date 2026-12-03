@@ -12,12 +12,12 @@ from app.domain.npc_profile.field_history import (
     PreparedNPCFieldBatch,
     prepare_accepted_field_changes,
 )
+from app.core.time import utc_now
 from app.domain.npc_profile.schemas import (
     NPCProfile,
-    utc_now,
 )
 from app.runtime.sqlite import (
-    ensure_exact_schema_version,
+    ensure_schema_version,
     transaction,
 )
 
@@ -26,10 +26,11 @@ SCHEMA_VERSION = 9
 
 
 class NPCProfileStore:
-    def __init__(self, conn: sqlite3.Connection, *, owns_connection: bool = False):
+    def __init__(self, conn: sqlite3.Connection, *, owns_connection: bool = False, initialize: bool = True):
         self._db = conn
         self._owns_connection = owns_connection
-        self._create_tables()
+        if initialize:
+            self._create_tables()
 
     def _create_tables(self) -> None:
         persisted_version = self._current_schema_version()
@@ -83,7 +84,7 @@ class NPCProfileStore:
         if persisted_version is None:
             self._create_field_history_tables()
         self._validate_field_history_schema()
-        ensure_exact_schema_version(
+        ensure_schema_version(
             self._db,
             "npc_profile",
             SCHEMA_VERSION,

@@ -2,11 +2,11 @@
 
 import sqlite3
 
-from .sqlite import ensure_exact_schema_version
+from .sqlite import ensure_schema_version
 
 
 def ensure_confirmation_schema(connection: sqlite3.Connection) -> None:
-    ensure_exact_schema_version(connection, "confirmation", 1)
+    ensure_schema_version(connection, "confirmation", 1)
     connection.execute(
         """
         CREATE TABLE IF NOT EXISTS turn_confirmations (

@@ -4,7 +4,7 @@ import json
 import sqlite3
 from collections.abc import Iterable
 
-from app.runtime.sqlite import ensure_exact_schema_version, transaction
+from app.runtime.sqlite import ensure_schema_version, transaction
 
 from .schemas import (
     ContinuityItem,
@@ -19,13 +19,14 @@ SCHEMA_VERSION = 3
 
 
 class ContinuityStore:
-    def __init__(self, conn: sqlite3.Connection, *, owns_connection: bool = False):
+    def __init__(self, conn: sqlite3.Connection, *, owns_connection: bool = False, initialize: bool = True):
         self._conn = conn
         self._owns_connection = owns_connection
-        self._init_schema()
+        if initialize:
+            self._init_schema()
 
     def _init_schema(self) -> None:
-        ensure_exact_schema_version(self._conn, "continuity", SCHEMA_VERSION)
+        ensure_schema_version(self._conn, "continuity", SCHEMA_VERSION)
         self._create_schema_v3()
         self._conn.commit()
 

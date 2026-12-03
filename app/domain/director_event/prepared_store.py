@@ -1,8 +1,7 @@
-import json
 import sqlite3
 
 from app.core.time import utc_now
-from app.runtime.sqlite import ensure_exact_schema_version, transaction
+from app.runtime.sqlite import ensure_schema_version, transaction
 
 from .prepared import PreparedEvent
 
@@ -17,10 +16,11 @@ class PreparedEventStore:
     ``selector.event_eligible_setting_ids``.
     """
 
-    def __init__(self, conn: sqlite3.Connection, *, owns_connection: bool = False):
+    def __init__(self, conn: sqlite3.Connection, *, owns_connection: bool = False, initialize: bool = True):
         self._conn = conn
         self._owns_connection = owns_connection
-        self._init_table()
+        if initialize:
+            self._init_table()
 
     def _init_table(self) -> None:
         self._conn.execute(
@@ -35,7 +35,7 @@ class PreparedEventStore:
             )
             """
         )
-        ensure_exact_schema_version(self._conn, "prepared_event", SCHEMA_VERSION)
+        ensure_schema_version(self._conn, "prepared_event", SCHEMA_VERSION)
         self._conn.commit()
 
     def save(self, template: PreparedEvent) -> str:
@@ -45,21 +45,21 @@ class PreparedEventStore:
 
     def get_by_id(self, template_id: str) -> PreparedEvent | None:
         row = self._conn.execute(
-            "SELECT template_json FROM prepared_events WHERE template_id = ?",
+            "SELECT * FROM prepared_events WHERE template_id = ?",
             (template_id,),
         ).fetchone()
         return self._from_row(row) if row else None
 
     def list_all(self) -> list[PreparedEvent]:
         rows = self._conn.execute(
-            "SELECT template_json FROM prepared_events "
+            "SELECT * FROM prepared_events "
             "ORDER BY created_at ASC, template_id ASC"
         ).fetchall()
         return [self._from_row(row) for row in rows]
 
     def list_available(self) -> list[PreparedEvent]:
         rows = self._conn.execute(
-            "SELECT template_json FROM prepared_events WHERE used_turn IS NULL "
+            "SELECT * FROM prepared_events WHERE used_turn IS NULL "
             "ORDER BY created_at ASC, template_id ASC"
         ).fetchall()
         return [self._from_row(row) for row in rows]
@@ -86,7 +86,12 @@ class PreparedEventStore:
 
     @staticmethod
     def _from_row(row) -> PreparedEvent:
-        return PreparedEvent.model_validate(json.loads(row["template_json"]))
+        template = PreparedEvent.model_validate_json(row["template_json"])
+        if (template.template_id, template.used_turn, template.used_event_id) != (
+            row["template_id"], row["used_turn"], row["used_event_id"],
+        ):
+            raise RuntimeError("prepared_event record disagrees with its index")
+        return template
 
     def close(self) -> None:
         if self._owns_connection:

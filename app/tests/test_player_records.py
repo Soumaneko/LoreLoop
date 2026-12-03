@@ -43,6 +43,7 @@ def _seed_records():
             core_motivation="找回被窃的木偶。",
             hidden_secret="曾目睹一桩旧案。",
             last_scene_summary="他在灰烬图书馆当众修好了被窃的木偶。",
+            transient_aliases={"戴面具的旅人": 3},
             last_scene_turn=3,
             name_hit_count=2,
         ))
@@ -186,6 +187,7 @@ def test_update_npc_public_fields_preserves_last_scene_record(campaign_runtime):
         saved = store.get_by_id(npc_id)
         assert saved is not None
         assert saved.role == "巡回木偶师"
+        assert saved.transient_aliases == {"戴面具的旅人": 3}
         assert saved.last_scene_summary == "他在灰烬图书馆当众修好了被窃的木偶。"
         assert saved.last_scene_turn == 3
 
@@ -235,8 +237,12 @@ def test_update_npc_preserves_disclosure_level(campaign_runtime):
         {"role": "巡回木偶师"},
     )
     assert result["public"]["role"] == "巡回木偶师"
+    update_player_record("npc", npc_id, {"hidden_secret": ""}, view="advanced")
     with runtime.stores.npc_profile as store:
-        assert store.get_by_id(npc_id).disclosure_level == "intimate"
+        saved = store.get_by_id(npc_id)
+        assert saved.disclosure_level == "intimate"
+        assert saved.hidden_secret is None
+        assert saved.core_motivation == "找回被窃的木偶。"
 
 
 def test_record_validation_is_actionable_without_revealing_hidden_conflict(campaign_runtime):

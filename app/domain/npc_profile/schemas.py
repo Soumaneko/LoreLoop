@@ -9,7 +9,6 @@ from pydantic import (
 )
 
 from app.core.ids import new_hex_id
-from app.core.time import utc_now
 
 
 NPCDisclosureLevel = Literal["remote", "face_to_face", "intimate"]
@@ -272,32 +271,3 @@ class NPCProfile(BaseModel):
             }
         data.pop("disclosure_level", None)
         return NPCProfileDirectorView.model_validate(data)
-
-
-def profile_from_update(
-    profile: NPCProfileUpdateInput,
-    *,
-    npc_id: str | None = None,
-    source_scene_ids: list[str] | None = None,
-    updated_at: str | None = None,
-    active: bool = True,
-    name_hit_count: int = 0,
-    alias_hit_counts: dict[str, int] | None = None,
-) -> NPCProfile:
-    return NPCProfile(
-        npc_id=npc_id or new_hex_id(),
-        name=profile.name,
-        aliases=list(profile.aliases),
-        role=profile.role,
-        appearance=profile.appearance,
-        personality_trait=profile.personality_trait,
-        known_abilities=list(profile.known_abilities),
-        faction=profile.faction,
-        last_known_location=profile.last_known_location,
-        attitude_to_player=profile.attitude_to_player,
-        source_scene_ids=source_scene_ids or [],
-        updated_at=updated_at or utc_now(),
-        active=active,
-        name_hit_count=name_hit_count,
-        alias_hit_counts=dict(alias_hit_counts or {}),
-    )

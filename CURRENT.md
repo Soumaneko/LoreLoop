@@ -80,6 +80,13 @@ saving never runs the submit contract - completeness is checked only at
 `.runtime/control.db` stores pending scenes, runtime notices, the bounded
 Undo/Redo snapshot list (`.snapshots/`).
 
+Opening a campaign prepares the schema. Each unit of work binds stores on demand
+to its own connection. Optional gameplay data belongs in separate tables in
+`campaign.db` and participates in the same confirmation transaction. SQLite
+backups carry extra tables and their contents through copy, import and Undo/Redo.
+Opening checks registered versions and SQLite integrity. Import and snapshot
+installation also check foreign keys. Prepared event payloads are decoded when read.
+
 Keeping domain writes and the saved confirmation fact in one database lets
 SQLite provide turn-level atomicity. The separate control store retains drafts
 and undo positions while story progress is restored. Application preferences
@@ -159,10 +166,12 @@ stay in application configuration.
 
 ZIP export packages these files under `save/`. ZIP sizes and CRC provide archive
 integrity checks. Import checks supported paths, duplicate and special entries,
-and resource limits, then extracts once into an isolated staging directory.
+and a 512 MiB per-member size limit, then extracts once into an isolated staging directory.
 Before installation it checks current database formats through the opening
-validators, JSON contracts, snapshot contents, and all relative history references
-including an unfinished restore target. Existing saves and export destinations
+validators, JSON contracts, the presence of each snapshot manifest and database,
+and all relative history references
+including an unfinished restore target. Restoring a snapshot validates its
+manifest and staged contents before installation. Existing saves and export destinations
 remain intact on failure. Local copies use the known file set directly, keeping
 external input validation at the import boundary. Unrelated source files remain
 in their original locations.
@@ -1462,7 +1471,7 @@ Saved decks store stable card IDs. On load, original Chinese labels are mapped
 to those IDs and retired cards are skipped, preserving the surviving order.
 The next successful Event creation saves the updated decks in ID form.
 Removing the last card leaves that deck empty. Older saves without this optional
-table or its state start with empty decks; operation-level store bootstrap adds
+table or its state start with empty decks; opening the campaign adds
 the table without requiring a save-format migration.
 
 The executor draws on an in-memory copy before the Director decides. Only a

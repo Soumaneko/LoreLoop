@@ -18,15 +18,11 @@ SUPPORTED_SCHEMA_VERSIONS = {
     "director_npc": 5,
     "npc_profile": 9,
     "prepared_event": 1,
+    "event_creative_decks": 1,
     "scene_summary": 1,
     "short_term_memory": 5,
     "world_setting": 12,
 }
-
-#: Components introduced after older saves were shipped. Their schema row and
-#: table may be absent in an old database; the owning store initializes them on
-#: first open. When present they are still validated against the current version.
-OPTIONAL_SCHEMA_COMPONENTS = frozenset({"prepared_event"})
 
 _savepoint_counter = 0
 _savepoint_lock = threading.Lock()
@@ -87,6 +83,8 @@ def ensure_schema_version(
     connection: sqlite3.Connection,
     component: str,
     version: int,
+    *,
+    exact: bool = True,
 ) -> None:
     """Record the schema owned by a store in its database file."""
     if version < 1:
@@ -115,6 +113,14 @@ def ensure_schema_version(
             f"Database schema for {component!r} is newer than this application "
             f"({current['version']} > {version})"
         )
+    if current is not None:
+        existing = int(current["version"])
+        if existing == version:
+            return
+        if exact:
+            raise RuntimeError(
+                f"Unsupported {component} database schema: expected {version}, got {existing}"
+            )
     connection.execute(
         """
         INSERT INTO schema_versions(component, version)
@@ -125,29 +131,6 @@ def ensure_schema_version(
         """,
         (component, version),
     )
-
-
-def ensure_exact_schema_version(
-    connection: sqlite3.Connection,
-    component: str,
-    version: int,
-) -> None:
-    """Initialize a fresh store or reject any different persisted contract."""
-    versions_table_exists = connection.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
-        ("schema_versions",),
-    ).fetchone()
-    if versions_table_exists is not None:
-        current = connection.execute(
-            "SELECT version FROM schema_versions WHERE component = ?",
-            (component,),
-        ).fetchone()
-        if current is not None and int(current["version"]) != version:
-            raise RuntimeError(
-                f"Unsupported {component} database schema: "
-                f"expected {version}, got {current['version']}"
-            )
-    ensure_schema_version(connection, component, version)
 
 
 def ensure_column(

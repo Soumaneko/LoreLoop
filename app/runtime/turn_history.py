@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from app.core.time import utc_now
+from .campaign_migration import ensure_campaign_database
+from .paths import CampaignPaths
 from .snapshots import SnapshotError, capture_snapshot, install_snapshot
 from .sqlite import connect_sqlite
 
@@ -112,16 +114,13 @@ class CampaignHistory:
         self.data_dir = Path(data_dir).resolve()
         self.runtime_dir = self.data_dir / ".runtime"
         self.snapshots_dir = self.data_dir / ".snapshots"
+        ensure_campaign_database(CampaignPaths.from_data_dir(self.data_dir))
         self.snapshots_dir.mkdir(parents=True, exist_ok=True)
         ensure_control_database_by_dir(self.data_dir)
         self.db_path = self.runtime_dir / "control.db"
         self.campaign_db = self.data_dir / "campaign.db"
         self.max_undo = max_undo
         self._lock = threading.RLock()
-        from .campaign_migration import ensure_campaign_database
-        from .paths import CampaignPaths
-
-        ensure_campaign_database(CampaignPaths.from_data_dir(self.data_dir))
 
     @contextmanager
     def _campaign_connect(self) -> Iterator[sqlite3.Connection]:

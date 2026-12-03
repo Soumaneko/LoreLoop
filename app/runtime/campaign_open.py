@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .campaign_migration import ensure_campaign_database
 from .initialization import InitializationStore
 from .paths import CampaignPaths
 from .turn_history import CampaignHistory
@@ -18,7 +17,6 @@ class OpenedCampaignResources:
 
 def open_campaign_resources(paths: CampaignPaths) -> OpenedCampaignResources:
     """Open one validated campaign after completing interrupted recovery."""
-    ensure_campaign_database(paths)
     history = CampaignHistory(paths.data_dir)
     history.recover_interrupted()
     stores = CampaignUnitOfWork(paths)

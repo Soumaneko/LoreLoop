@@ -360,10 +360,7 @@ class ModelConfigStore:
         protector = self._secret_protector
         if protector is None:
             raise SecretProtectionError("API Key protection is unavailable")
-        protected = protector.protect(secret)
-        if protector.unprotect(protected) != secret:
-            raise SecretProtectionError("API Key protection verification failed")
-        return protected
+        return protector.protect(secret)
 
     def _decrypt(self, protected: str) -> str:
         protector = self._secret_protector
@@ -628,6 +625,8 @@ def _payload_text(value: object, *, fallback: str) -> str:
 
 
 def _best_effort_chmod(path: Path, mode: int) -> None:
+    if os.name == "nt":
+        return
     try:
         path.chmod(mode)
     except OSError:

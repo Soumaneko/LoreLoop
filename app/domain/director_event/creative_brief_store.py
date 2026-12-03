@@ -1,7 +1,7 @@
 import json
 import sqlite3
 
-from app.runtime.sqlite import ensure_exact_schema_version, transaction
+from app.runtime.sqlite import ensure_schema_version, transaction
 
 from .creative_brief import EVENT_CREATIVE_POOLS, EventCreativeDecks
 
@@ -32,13 +32,15 @@ _LEGACY_CARD_IDS = {
 
 
 class EventCreativeDeckStore:
-    def __init__(self, conn: sqlite3.Connection):
+    def __init__(self, conn: sqlite3.Connection, *, initialize: bool = True):
         self._conn = conn
+        if not initialize:
+            return
         conn.execute(
             "CREATE TABLE IF NOT EXISTS event_creative_decks "
             "(id INTEGER PRIMARY KEY CHECK (id = 1), decks_json TEXT NOT NULL)"
         )
-        ensure_exact_schema_version(conn, "event_creative_decks", 1)
+        ensure_schema_version(conn, "event_creative_decks", 1)
         conn.commit()
 
     def load(self) -> EventCreativeDecks:
