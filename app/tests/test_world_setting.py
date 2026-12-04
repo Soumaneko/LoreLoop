@@ -65,18 +65,21 @@ def test_static_setting_store_round_trip_and_rejects_duplicate_name():
     store.close()
 
 
-def test_setting_store_save_many_rolls_back_entire_batch_on_collision():
+@pytest.mark.parametrize(("second_name", "related_ids", "error"), [
+    (" 北港 ", [], "already exists"),
+    ("南港", ["setting_missing"], "unknown related setting IDs: setting_missing"),
+], ids=["name_collision", "missing_related_setting"])
+def test_setting_store_save_many_rolls_back_entire_batch(second_name, related_ids, error):
     store = open_world_setting_store()
-    store.save(_setting())
+    existing = _setting()
+    store.save(existing)
     first = _setting(name="北港", kind="location")
-    second = _setting(name=" 北港 ", kind="lore")
+    second = _setting(name=second_name, kind="lore", related_setting_ids=related_ids)
 
-    with pytest.raises(ValueError, match="already exists"):
+    with pytest.raises(ValueError, match=error):
         store.save_many([first, second])
 
-    assert store.get_by_id(first.setting_id) is None
-    assert store.get_by_id(second.setting_id) is None
-    assert len(store.list_all()) == 1
+    assert store.list_all() == [existing]
     store.close()
 
 

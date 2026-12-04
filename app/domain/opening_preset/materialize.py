@@ -114,8 +114,8 @@ class OpeningAssets:
         )
 
     def install_settings_and_npcs(self, uow, *, scene_id: str):
-        for item in self.preset.settings:
-            uow.world_setting.save(WorldSetting(
+        uow.world_setting.save_many([
+            WorldSetting(
                 setting_id=self.setting_ids[item.key],
                 kind=item.kind,
                 name=item.name,
@@ -124,7 +124,9 @@ class OpeningAssets:
                 hidden_facts=[fact.text for fact in item.hidden_facts],
                 related_setting_ids=[self.setting_ids[key] for key in item.related_setting_keys],
                 created_turn=0,
-            ))
+            )
+            for item in self.preset.settings
+        ])
         for item in self.preset.npcs:
             if item.status == "active":
                 uow.npc_profile.upsert(self.active_profile(item, scene_id=scene_id))

@@ -330,6 +330,12 @@ def test_saves_create_route_starts_user_preset_by_id(campaign_runtime, repositor
     manager = saves.SaveManager(tmp_path / "saves", runtime=campaign_runtime)
     monkeypatch.setattr(saves, "_get_save_manager", lambda: manager)
     payload = _compiled_preset_payload()
+    payload["settings"][0]["related_setting_keys"] = ["watch"]
+    payload["settings"].append({
+        "key": "watch", "kind": "faction", "name": "守夜队", "summary": "负责城门夜间巡逻。",
+        "public_facts": [{"key": "patrol", "text": "守夜队每晚经过东门。"}],
+        "related_setting_keys": ["gate"],
+    })
     active_ability = {"name": "听声辨位", "description": "通过脚步声判断方位。"}
     prepared_ability = {"name": "辨认足迹", "description": "能识别夜路上的新脚印。"}
     payload["npcs"][0]["known_abilities"] = [active_ability]
@@ -339,10 +345,15 @@ def test_saves_create_route_starts_user_preset_by_id(campaign_runtime, repositor
     conflict = _request("POST", path, {"preset_id": "fantasy", "user_preset_id": created["id"]})
     assert conflict.recorded_status == 400 and not manager.list()
 
-    started = _body(_request("POST", path, {"user_preset_id": created["id"]}))["data"]
+    response = _body(_request("POST", path, {"user_preset_id": created["id"]}))
+    assert response["ok"], response
+    started = response["data"]
     assert started["save"]["save_id"] == started["active"]
     assert started["save"]["initialized"] is True
     with campaign_runtime.uow() as uow:
+        settings = {setting.name: setting for setting in uow.world_setting.list_all()}
+        assert settings["东门"].related_setting_ids == [settings["守夜队"].setting_id]
+        assert settings["守夜队"].related_setting_ids == [settings["东门"].setting_id]
         profile, = uow.npc_profile.list_all()
         prepared, = uow.director_npc.list_prepared()
         assert [ability.model_dump() for ability in profile.known_abilities] == [active_ability]
