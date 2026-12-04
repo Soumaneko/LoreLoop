@@ -162,7 +162,6 @@ export function createPresetEditor({
   let presetId = null;
   let published = null;
   let hasDraft = false;
-  let imported = null;
   let compileAbort = null;
   let compileStatus = "";
   let publishing = false;
@@ -262,7 +261,6 @@ export function createPresetEditor({
   async function open({ presetId: id = null, tab = "basic", focusCompile = false } = {}) {
     published = null;
     hasDraft = false;
-    imported = null;
     compileStatus = "";
     activeTab = id && tab === "import" ? "basic" : tab || "basic";
     editorError = "";
@@ -304,7 +302,6 @@ export function createPresetEditor({
     presetId = data.id;
     published = data.published;
     hasDraft = data.has_draft;
-    imported = null;
     draft = normalizeLoadedPreset(data.preset);
     markBaseline();
   }
@@ -316,10 +313,6 @@ export function createPresetEditor({
       return JSON.stringify(rest);
     };
     return content(left) === content(serializePresetForSave(normalizeLoadedPreset(right)));
-  }
-
-  function canSaveImportedPreset(payload) {
-    return !presetId && sameContent(payload, imported);
   }
 
   async function savePreset({ startAfter = false, compile = false } = {}) {
@@ -345,9 +338,8 @@ export function createPresetEditor({
       confirmText: "开始解析",
     })) return;
     if (busy || !canManage()) return;
-    const importAsPublished = !compile && canSaveImportedPreset(payload);
-    if (importAsPublished || (!compile && !hasDraft && sameContent(payload, published))) {
-      payload = { ...(importAsPublished ? imported : published), name: payload.name, description: payload.description };
+    if (!compile && !hasDraft && sameContent(payload, published)) {
+      payload = { ...published, name: payload.name, description: payload.description };
     }
     setBusy(true);
     let savedId = null;
@@ -383,7 +375,7 @@ export function createPresetEditor({
       } else {
         const saved = presetId
           ? await updateUserOpeningPreset(presetId, payload)
-          : importAsPublished ? await importUserOpeningPreset(payload) : await createUserOpeningPreset(payload);
+          : await createUserOpeningPreset(payload);
         adoptSaved(saved);
         savedId = saved.has_published && !saved.has_draft ? saved.id : null;
         showToast(saved.has_draft ? "草稿已保存" : "预设已保存");
@@ -503,18 +495,50 @@ export function createPresetEditor({
     }
   }
 
-  function applyImportPreview() {
-    if (busy || !importPreview) return;
-    imported = importPreview;
-    draft = normalizeLoadedPreset(importPreview);
+  function isPublishedImport(preset) {
+    return preset.opening.mode !== "authored" || Boolean(preset.compiled_opening);
+  }
+
+  async function applyImportPreview() {
+    if (busy || !importPreview || !canManage()) return;
+    const payload = importPreview;
+    importError = "";
+    setBusy(true);
+    render();
+    let saved;
+    try {
+      saved = await (isPublishedImport(payload)
+        ? importUserOpeningPreset(payload)
+        : createUserOpeningPreset(payload));
+    } catch (cause) {
+      importError = cause?.message || "无法保存导入的预设，请重试。";
+    } finally {
+      setBusy(false);
+    }
+    if (!saved) {
+      render();
+      return;
+    }
+    adoptSaved(saved);
+    onSaved?.(saved.id);
+    importPreview = null;
+    importFile = null;
     selectedSettingIdx = 0;
     selectedNpcIdx = 0;
     selectedEventIdx = 0;
-    importPreview = null;
-    importFile = null;
-    importError = "";
-    showToast("预设已导入，请保存");
+    if (!saved.has_published) {
+      goToStep("opening");
+      showToast("预设已导入为草稿");
+      return;
+    }
     goToStep("basic");
+    showToast("预设已导入");
+    try {
+      await onBack?.();
+    } catch (cause) {
+      editorError = cause?.message || "预设已保存，暂时无法打开预览。";
+      render();
+    }
   }
 
   function renderBasicTab() {
@@ -1212,13 +1236,13 @@ export function createPresetEditor({
     if (importPreview) {
       const okBox = node("div", "wide journey-notice preset-notice-ok");
       const counts = presetSummaryCounts(importPreview);
-      const importHint = importPreview.opening?.mode === "authored"
-        ? (importPreview.compiled_opening
-          ? "含已解析序章数据，确认后可直接保存为正式版。"
-          : "确认后将载入草稿，完成解析后可用于创建新存档。")
-        : "确认后将载入表单，保存后即可写入我的预设。";
+      const importHint = isPublishedImport(importPreview)
+        ? "确认后将保存为正式版，并在我的预设中打开预览。"
+        : "确认后将保存为草稿，可在编辑页继续解析发布。";
       const msg = `“${importPreview.name}”（设定 ${counts.settings} · 人物 ${counts.npcs} · 事件 ${counts.events}）。${importHint}`;
-      okBox.append(node("span", "", msg), button("确认导入", "primary-action", applyImportPreview));
+      const confirm = button(busy ? "正在导入…" : "确认导入", "primary-action", applyImportPreview);
+      confirm.disabled = busy;
+      okBox.append(node("span", "", msg), confirm);
       fields.append(okBox);
     }
 
@@ -1230,12 +1254,10 @@ export function createPresetEditor({
   function refreshSaveActions() {
     const save = footer?.querySelector("[data-authored-preset-save]");
     if (!save) return;
-    const payload = published || imported?.compiled_opening ? serializePresetForSave(draft) : null;
-    const metadataOnly = !hasDraft && published && sameContent(payload, published);
-    const importedCompiled = imported?.compiled_opening && canSaveImportedPreset(payload);
-    save.textContent = metadataOnly || importedCompiled ? "保存预设" : "保存草稿";
+    const metadataOnly = !hasDraft && published && sameContent(serializePresetForSave(draft), published);
+    save.textContent = metadataOnly ? "保存预设" : "保存草稿";
     const compile = footer.querySelector("#compilePresetBtn");
-    if (compile) compile.disabled = save.disabled || Boolean(metadataOnly || importedCompiled);
+    if (compile) compile.disabled = save.disabled || Boolean(metadataOnly);
   }
 
   function renderFooter() {

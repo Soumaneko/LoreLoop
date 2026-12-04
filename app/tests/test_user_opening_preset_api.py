@@ -67,6 +67,25 @@ def test_user_preset_crud_and_export_import_round_trip(repository):
     assert _request("GET", item).recorded_status == 400
 
 
+@pytest.mark.parametrize("kind", ["auto", "compiled", "draft"])
+def test_confirmed_preset_import_persists_the_requested_version(repository, kind):
+    payload = (
+        _compiled_preset_payload() if kind == "compiled"
+        else _preset_payload("authored" if kind == "draft" else "auto")
+    )
+    validated = _body(_request("POST", f"{BASE}/import", payload))["data"]["preset"]
+    assert not list(repository.glob("*.json"))
+
+    path = BASE if kind == "draft" else f"{BASE}/import/save"
+    saved = _body(_request("POST", path, validated))["data"]
+    assert saved["has_published"] is (kind != "draft")
+    assert saved["has_draft"] is (kind == "draft")
+    suffix = ".draft.json" if kind == "draft" else ".json"
+    assert [file.name for file in repository.glob("*.json")] == [saved["id"] + suffix]
+    assert _body(_request("GET", f"{BASE}/{saved['id']}"))["data"] == saved
+    assert saved["preset"] == validated
+
+
 def test_import_accepts_one_complete_preset_and_only_validates(repository):
     preset = _preset_payload("auto")
     path = f"{BASE}/import"

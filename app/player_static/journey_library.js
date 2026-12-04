@@ -9,7 +9,7 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
   let activeId = null, loaded = false, busy = false, error = "", task = null;
   let menuSave = null, renameSave = null, entryRetry = null, listRetry = false;
   let entryPreset = null;
-  let openingPresets = null, presetsPromise = null, presetsError = "", welcomeAnimated = false;
+  let welcomeAnimated = false;
   let initialSplashDone = false;
   let splashPlayed = false;
   const LOOP_PATH = "M12 12c-2-2.67-4-4-6-4a4 4 0 1 0 0 8c2 0 4-1.33 6-4Zm0 0c2 2.67 4 4 6 4a4 4 0 1 0 0-8c-2 0-4 1.33-6 4Z";
@@ -130,13 +130,13 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
   function render() {
     if (task) return;
     const isEmpty = loaded && !state.saves.length;
-    if (isEmpty && $("welcomePresetPanel") && !error && !listRetry && !entryRetry && $("journeyLibraryError")?.hidden) {
+    if (isEmpty && $("welcomeStartPresetBtn") && !error && !listRetry && !entryRetry && $("journeyLibraryError")?.hidden) {
       refreshControls();
       return;
     }
     closeMenu(); content.replaceChildren();
     const actions = node("div", "journey-heading-actions");
-    for (const [label, action] of [[isEmpty ? "自行创建世界" : "新建存档", () => openTask("new")], ["导入存档", () => $("importSaveInput").click()]]) {
+    for (const [label, action] of [[isEmpty ? "新建空白存档" : "新建存档", () => openTask("new")], ["导入存档", () => $("importSaveInput").click()]]) {
       const el = button(label, label === "导入存档" ? "journey-quiet" : "journey-secondary", action);
       el.dataset.libraryWrite = ""; el.id = label === "导入存档" ? "importSaveBtn" : "newJourneyBtn"; actions.append(el);
       el.prepend(icon(label === "导入存档" ? "M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5" : "M12 5v14M5 12h14"));
@@ -170,18 +170,13 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
       const noModel = node("section", `journey-notice${animate ? " welcome-animate" : ""}`); noModel.id = "journeyModelNotice";
       noModel.append(node("p", "", "尚未配置模型服务。你仍可先试读预设开场，开始游玩前请先完成配置。"), button("配置模型服务", "journey-quiet", () => onModels()));
       content.append(noModel);
-      const panelSection = node("section", `welcome-panel${animate ? " welcome-animate" : ""}`); panelSection.setAttribute("aria-label", "从预设世界开始");
-      const panelHead = node("div", "welcome-panel-head");
-      panelHead.append(node("h2", "", "从预设开始"), node("small", "", "选一个准备好的故事开局"));
-      const presetHost = node("div"); presetHost.id = "welcomePresetPanel";
-      panelSection.append(panelHead, presetHost); content.append(panelSection);
-      if (openingPresets) renderPresets(presetHost, openingPresets[0], { isWelcome: true });
-      else if (presetsPromise) presetHost.append(node("p", "journey-help", "正在读取故事开局……"));
-      else if (presetsError) renderPresetError(presetHost, { isWelcome: true });
-      else loadPresets({ isWelcome: true });
+      const panel = node("section", `welcome-panel${animate ? " welcome-animate" : ""}`);
+      const start = button("从预设开始", "primary-action", () => onPresets());
+      start.id = "welcomeStartPresetBtn";
+      panel.append(node("p", "", "浏览内置和自定义预设，选一个故事开局。"), start);
       const altBar = node("div", `welcome-alt-bar${animate ? " welcome-animate" : ""}`);
-      altBar.append(node("span", "", "或者从空白世界起笔，导入已有存档"), actions);
-      content.append(altBar);
+      altBar.append(actions);
+      content.append(panel, altBar);
     } else {
       welcomeAnimated = false;
       const noModel = node("section", "journey-notice"); noModel.id = "journeyModelNotice";
@@ -230,7 +225,7 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
       status.hidden = !status.textContent;
     }
     if (dialog.open) for (const el of dialog.querySelectorAll("input,button")) el.disabled = busy;
-    if (task && entryRetry) for (const el of content.querySelectorAll("input, [data-journey-create], #journeyPresetToggle, .journey-preset-option")) el.disabled = true;
+    if (task && entryRetry) for (const el of content.querySelectorAll("input, [data-journey-create]")) el.disabled = true;
     const modelMark = $("libraryModelMark");
     modelMark.textContent = state.modelConfig?.configured ? "已配置" : "未配置";
     modelMark.dataset.configured = String(Boolean(state.modelConfig?.configured));
@@ -275,88 +270,6 @@ export function createJourneyLibrary({ state, canManage, canContinue, onBusyChan
       mutate(() => kind === "new" ? post("create", { name, activate: true }) : importSaveArchive(file, name), kind === "new" ? "存档已创建" : "存档已导入", true);
     };
     input.focus(); refreshControls();
-  }
-  function activePresetTarget() {
-    if (!task && loaded && !state.saves.length) {
-      const panel = $("welcomePresetPanel");
-      return panel ? { panel, isWelcome: true } : null;
-    }
-    return null;
-  }
-  function syncPresetPanel(target = activePresetTarget()) {
-    if (!target?.panel) return;
-    if (openingPresets) renderPresets(target.panel, openingPresets[0], { isWelcome: target.isWelcome });
-    else if (presetsPromise) target.panel.replaceChildren(node("p", "journey-help", "正在读取故事开局……"));
-    else if (presetsError) renderPresetError(target.panel, { isWelcome: target.isWelcome });
-  }
-  function renderPresetError(panel, { isWelcome = false } = {}) {
-    const message = node("p", "journey-form-error", presetsError || "暂时无法读取故事开局，请重试。");
-    message.setAttribute("role", "alert");
-    panel.replaceChildren(message, button("重新读取", "journey-secondary", () => loadPresets({ isWelcome })));
-  }
-  async function loadPresets({ isWelcome = false } = {}) {
-    if (!isWelcome && (busy || !task)) return;
-    if (openingPresets) { syncPresetPanel(); return; }
-    if (!presetsPromise) {
-      presetsError = "";
-      presetsPromise = request("/api/player/opening-presets")
-        .then(payload => { openingPresets = payload.presets; })
-        .catch(cause => {
-          presetsError = cause.message || "暂时无法读取故事开局，请重试。";
-        })
-        .finally(() => {
-          presetsPromise = null;
-          syncPresetPanel();
-        });
-    }
-    syncPresetPanel();
-    if (!isWelcome) {
-      setBusy(true);
-      try { await presetsPromise; }
-      finally { setBusy(false); }
-    } else {
-      await presetsPromise;
-    }
-  }
-  function updatePresetName() {
-    const note = $("journeyPresetName");
-    const input = $("journeyTaskName");
-    if (!note || !input) return;
-    const name = input.value.trim();
-    note.textContent = name ? `将以“${name}”创建存档，进入后即可开始游玩。`
-      : `留空名称将使用“${note.dataset.defaultName}”。开始后可阅读并确认开场。`;
-  }
-  function renderPresets(panel, selected, { isWelcome = false } = {}) {
-    panel.replaceChildren();
-    if (!selected) { panel.append(node("p", "journey-help", "目前没有可用的故事开局，你仍可自行创建。")); return; }
-    const layout = node("div", "journey-preset-layout"), list = node("div", "journey-preset-list");
-    list.setAttribute("role", "group"); list.setAttribute("aria-label", "选择故事开局");
-    for (const preset of openingPresets) {
-      const option = button("", "journey-preset-option", () => {
-        renderPresets(panel, preset, { isWelcome }); panel.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
-      });
-      option.setAttribute("aria-pressed", String(preset.id === selected.id));
-      option.append(node("span", "", preset.genre), node("strong", "", preset.name)); list.append(option);
-    }
-    const detail = node("article", "journey-preset-detail");
-    detail.append(node("h2", "", selected.name), node("p", "", selected.world));
-    const character = node("dl", "journey-preset-character"); character.append(node("dt", "", "你的角色"), node("dd", "", selected.character));
-    detail.append(character, node("p", "journey-preset-experience", selected.experience));
-    const opening = node("details", "journey-preset-opening"); opening.append(node("summary", "", "开场试读"));
-    for (const paragraph of selected.opening.split(/\n\s*\n/)) opening.append(node("p", "", paragraph));
-    detail.append(opening);
-    const footer = node("div", "journey-preset-footer"), note = node("p"); note.id = "journeyPresetName"; note.dataset.defaultName = selected.name;
-    if (isWelcome) note.textContent = "开始后可直接阅读首章并继续行动，名称之后也可以修改。";
-    const start = button("开始游玩", "primary-action", () => {
-      if (entryRetry) return;
-      const customName = isWelcome ? "" : ($("journeyTaskName")?.value.trim() || "");
-      mutate(() => post("create", { name: customName, preset_id: selected.id }), "存档已创建", true);
-    });
-    start.id = "journeyPresetStart"; start.dataset.journeyCreate = "";
-    if (isWelcome) start.dataset.libraryWrite = "";
-    footer.append(note, start); detail.append(footer); layout.append(list, detail); panel.append(layout);
-    if (!isWelcome) updatePresetName();
-    refreshControls();
   }
   async function enterJourney(save) {
     if (busy) return;

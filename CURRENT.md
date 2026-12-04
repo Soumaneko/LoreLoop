@@ -283,7 +283,11 @@ current. `DELETE /<uuid>/draft` discards a draft when a published version exists
 and returns a generated `campaign_setup` proposal using the effective model
 configuration. It operates independently of active save state, including error
 handling. The editor fills the proposal into the draft for manual review.
-Import and export are reached from My Presets. The editor has four authoring
+Import and export are reached from My Presets. Import preview validates a
+single complete JSON document. Confirming an auto or compiled authored preset
+saves it as published and selects it in My Presets. Confirming an uncompiled
+authored preset saves a draft and opens the opening tab for editing or compilation. A failed
+write leaves the preview available for retry. The editor has four authoring
 steps and writes day 1 with the selected opening phase when saving.
 `POST /api/player/saves/create` accepts `user_preset_id` and returns the new
 `save_id` through the normal save response. The first save enters the empty
@@ -2028,11 +2032,11 @@ writes preserve input; successful creation/import followed by a read failure
 retries reading and entry without repeating the completed write. List failures
 remain distinct from an empty library. Unconfigured users can manage saves;
 explicit configure-and-continue resumes the selected journey after configuration.
-The new-journey naming task defaults to custom creation and offers a collapsed
-story-start selector. Expanding it loads `/api/player/opening-presets`; the same
-name input is retained while browsing genres and opening excerpts. A separate
-Start Journey action allows a blank name (using an available preset title),
-while custom creation still requires a name. `/api/player/saves/create` accepts
+The empty library links to the Presets page for both bundled and user presets.
+It also offers blank-save creation and ZIP import and shows model setup when
+needed. The library loads its own save list; the Presets page loads the
+catalog. The blank-save naming form links to the same Presets page.
+`/api/player/saves/create` accepts
 an optional fixed `preset_id`: it imports a complete independent copy with a new
 save ID. With an existing active save, the copy starts inactive. The normal
 entry flow opens reading at its unconfirmed opening. An explicit duplicate name is rejected;
