@@ -187,6 +187,11 @@ export function createPresetEditor({
     renderFooter();
   }
 
+  function clearEditorError() {
+    editorError = "";
+    container.querySelector("#presetEditorError")?.remove();
+  }
+
   function snapshot() {
     return JSON.stringify(draft);
   }
@@ -251,7 +256,7 @@ export function createPresetEditor({
     return wrap;
   }
 
-  function focusInvalidField(path) {
+  function focusField(path) {
     const target = container?.querySelector(`[data-error-path="${CSS.escape(path)}"]`);
     if (!target) return;
     target.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -317,17 +322,17 @@ export function createPresetEditor({
 
   async function savePreset({ startAfter = false, compile = false } = {}) {
     if (busy || !canManage()) return;
-    editorError = "";
     let payload = serializePresetForSave(draft);
     const check = validatePresetDraft(payload, draft);
     if (!check.valid) {
+      editorError = "";
       fieldErrors = check.errors;
       activeTab = check.first.step;
       if (check.first.step === "settings" && check.first.index !== null) selectedSettingIdx = check.first.index;
       if (check.first.step === "npcs" && check.first.index !== null) selectedNpcIdx = check.first.index;
       if (check.first.step === "events" && check.first.index !== null) selectedEventIdx = check.first.index;
       render();
-      focusInvalidField(check.first.path);
+      focusField(check.first.path);
       showToast("请补充标红的必填项");
       return;
     }
@@ -341,6 +346,7 @@ export function createPresetEditor({
     if (!compile && !hasDraft && sameContent(payload, published)) {
       payload = { ...published, name: payload.name, description: payload.description };
     }
+    clearEditorError();
     setBusy(true);
     let savedId = null;
     try {
@@ -414,6 +420,7 @@ export function createPresetEditor({
       confirmText: "放弃草稿", isDanger: true,
     })) return;
     if (busy || !canManage()) return;
+    clearEditorError();
     setBusy(true);
     try {
       adoptSaved(await discardUserOpeningPresetDraft(presetId));
@@ -777,6 +784,7 @@ export function createPresetEditor({
           const allFacts = [...(current.public_facts || []), ...(current.hidden_facts || [])];
           current[listKey].push(createEmptyFact(allFacts));
           render();
+          document.getElementById(`preset-fact-${listKey}-${current[listKey].length - 1}`)?.focus();
         }));
       }
       wrap.append(bar);
@@ -792,6 +800,7 @@ export function createPresetEditor({
             wrap.querySelector(".preset-field-error")?.remove();
           }
         }, { placeholder: "填写一条具体事实" });
+        input.id = `preset-fact-${listKey}-${fIdx}`;
         if (factsErr && fIdx === 0) {
           input.setAttribute("aria-invalid", "true");
           input.dataset.errorPath = `${sp}.facts`;
@@ -938,6 +947,57 @@ export function createPresetEditor({
       boundField("所属势力", textInput(current.faction || "", (v) => { current.faction = v; })),
       boundField("别名", textInput((current.aliases || []).join("，"), (v) => { current.aliases = v.split(/[，,]/); }, { placeholder: "多个别名用逗号分隔" })),
     );
+
+    const abilitiesPath = `${np}.known_abilities`;
+    const abilities = current.known_abilities || [];
+    const abilitySection = node("div", "wide");
+    const abilityHeading = node("div", "preset-sub-head");
+    const addAbility = button("＋ 添加能力", "text-button", () => {
+      current.known_abilities = abilities;
+      abilities.push({ name: "", description: "" });
+      render();
+      focusField(`${abilitiesPath}.${abilities.length - 1}.name`);
+    });
+    addAbility.id = "addPresetNpcAbility";
+    addAbility.disabled = abilities.length >= 5;
+    abilityHeading.append(node("span", "", "已知能力（最多 5 项）"), addAbility);
+    abilitySection.append(abilityHeading);
+    if (fieldErrors[abilitiesPath]) {
+      const error = node("p", "preset-field-error", fieldErrors[abilitiesPath]);
+      error.dataset.errorPath = abilitiesPath;
+      error.tabIndex = -1;
+      error.setAttribute("role", "alert");
+      abilitySection.append(error);
+    }
+    const abilityList = node("div", "sub-list");
+    abilities.forEach((ability, index) => {
+      const path = `${abilitiesPath}.${index}`;
+      const row = node("div", "sub-row");
+      const inputs = node("div", "creation-fields");
+      inputs.append(
+        boundField("能力名称", textInput(ability.name, (v) => { ability.name = v; }),
+          { required: true, note: "最多 25 字", errorPath: `${path}.name` }),
+        boundField("能力描述", textareaInput(ability.description, (v) => { ability.description = v; }),
+          { required: true, note: "最多 180 字", errorPath: `${path}.description` }),
+      );
+      const removeAbility = button("删除", "journey-quiet journey-danger", () => {
+        abilities.splice(index, 1);
+        for (const key of Object.keys(fieldErrors)) {
+          if (key === abilitiesPath || key.startsWith(`${abilitiesPath}.`)) delete fieldErrors[key];
+        }
+        render();
+        if (abilities.length) {
+          focusField(`${abilitiesPath}.${Math.min(index, abilities.length - 1)}.name`);
+        } else {
+          container.querySelector("#addPresetNpcAbility")?.focus();
+        }
+      });
+      removeAbility.setAttribute("aria-label", `删除第 ${index + 1} 项能力`);
+      row.append(inputs, removeAbility);
+      abilityList.append(row);
+    });
+    abilitySection.append(abilityList);
+    fields.append(abilitySection);
 
     if (draft.settings.length) {
       const setWrap = node("div", "wide");
@@ -1122,6 +1182,7 @@ export function createPresetEditor({
       button("＋ 添加线索", "text-button", () => {
         current.hook_pool.push(createEmptyHook(current.hook_pool));
         render();
+        focusField(`${ep}.hook_pool.${current.hook_pool.length - 1}.content`);
       }),
     );
     hookWrap.append(hookBar);

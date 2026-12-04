@@ -661,6 +661,20 @@ export function validatePresetDraft(payload, rawDraft = null) {
     if (!n.hidden_secret) fail("npcs", `npcs.${i}.hidden_secret`, "请填写隐藏秘密", i);
     if (!n.conflict_style) fail("npcs", `npcs.${i}.conflict_style`, "请填写冲突风格", i);
     if (!n.social_style) fail("npcs", `npcs.${i}.social_style`, "请填写社交风格", i);
+    const path = `npcs.${i}.known_abilities`;
+    if (n.known_abilities?.length > 5) fail("npcs", path, "已知能力最多填写 5 项", i);
+    const rows = rawDraft?.npcs?.[i]?.known_abilities ?? n.known_abilities ?? [];
+    rows.forEach((ability, index) => {
+      const name = String(ability?.name || "").trim();
+      const description = String(ability?.description || "").trim();
+      if (!name && !description) return;
+      if (!name || [...name].length > 25) {
+        fail("npcs", `${path}.${index}.name`, "能力名称须为 1–25 字", i);
+      }
+      if (!description || [...description].length > 180) {
+        fail("npcs", `${path}.${index}.description`, "能力描述须为 1–180 字", i);
+      }
+    });
   });
 
   (payload.events || []).forEach((e, i) => {

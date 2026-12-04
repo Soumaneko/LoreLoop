@@ -248,18 +248,24 @@ def test_compile_interruption_preserves_published_and_draft(repository, monkeypa
 
 def test_compile_stream_publishes_and_preserves_authored_preview(repository, monkeypatch):
     payload = _preset_payload("authored")
+    abilities = [{"name": "听声辨位", "description": "通过脚步声判断方位。"}]
+    payload["npcs"][0]["known_abilities"] = abilities
     payload["opening"]["action_preview"] = {"previews": [{
         "level": "普通", "label": "询问去处", "good_result": "知道去哪", "risk": "引来盘问",
     }]}
     key = user_opening_presets.create_user_opening_preset(payload)["id"]
+    path = f"{BASE}/{key}"
+    assert _body(_request("GET", path))["data"]["draft"]["npcs"][0]["known_abilities"] == abilities
+    assert _body(_request("GET", f"{path}/export"))["npcs"][0]["known_abilities"] == abilities
     calls, _ = _mock_compiler_gateway(monkeypatch)
-    response = _request("POST", f"{BASE}/{key}/compile", payload, handler_class=debug_server.DebugHandler)
+    response = _request("POST", f"{path}/compile", payload, handler_class=debug_server.DebugHandler)
     frames = [json.loads(line[6:]) for line in response.wfile.getvalue().decode().splitlines()
               if line.startswith("data: ")]
     assert [event["step"] for event in frames][-2:] == ["preset_compiled", "done"]
     assert "action_preview" not in calls
     result = frames[-2]["data"]
     assert result["has_published"] and not result["has_draft"]
+    assert result["published"]["npcs"][0]["known_abilities"] == abilities
     assert result["published"]["opening"]["action_preview"] == payload["opening"]["action_preview"]
     assert result["published"]["compiled_opening"]["action_preview"] is None
 
@@ -323,7 +329,12 @@ def test_import_rejects_invalid_compiled_references(repository, invalid):
 def test_saves_create_route_starts_user_preset_by_id(campaign_runtime, repository, tmp_path, monkeypatch):
     manager = saves.SaveManager(tmp_path / "saves", runtime=campaign_runtime)
     monkeypatch.setattr(saves, "_get_save_manager", lambda: manager)
-    created = user_opening_presets.import_user_opening_preset(_compiled_preset_payload())
+    payload = _compiled_preset_payload()
+    active_ability = {"name": "听声辨位", "description": "通过脚步声判断方位。"}
+    prepared_ability = {"name": "辨认足迹", "description": "能识别夜路上的新脚印。"}
+    payload["npcs"][0]["known_abilities"] = [active_ability]
+    payload["npcs"][1]["known_abilities"] = [prepared_ability]
+    created = user_opening_presets.import_user_opening_preset(payload)
     path = "/api/player/saves/create"
     conflict = _request("POST", path, {"preset_id": "fantasy", "user_preset_id": created["id"]})
     assert conflict.recorded_status == 400 and not manager.list()
@@ -332,6 +343,10 @@ def test_saves_create_route_starts_user_preset_by_id(campaign_runtime, repositor
     assert started["save"]["save_id"] == started["active"]
     assert started["save"]["initialized"] is True
     with campaign_runtime.uow() as uow:
+        profile, = uow.npc_profile.list_all()
+        prepared, = uow.director_npc.list_prepared()
+        assert [ability.model_dump() for ability in profile.known_abilities] == [active_ability]
+        assert [ability.model_dump() for ability in prepared.known_abilities] == [prepared_ability]
         assert uow.continuity.turn_processed(0)
         assert not uow.npc_profile.list_field_change_logs(turn_index=0)
         with closing(sqlite3.connect(uow.paths.campaign_db)) as conn:

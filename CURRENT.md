@@ -289,6 +289,8 @@ saves it as published and selects it in My Presets. Confirming an uncompiled
 authored preset saves a draft and opens the opening tab for editing or compilation. A failed
 write leaves the preview available for retry. The editor has four authoring
 steps and writes day 1 with the selected opening phase when saving.
+The NPC step lets authors edit up to five known abilities per character,
+each with a name and description.
 `POST /api/player/saves/create` accepts `user_preset_id` and returns the new
 `save_id` through the normal save response. The first save enters the empty
 session. For subsequent saves, the caller switches to the returned ID.

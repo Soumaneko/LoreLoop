@@ -610,11 +610,30 @@ def test_preset_editor_round_trip_matches_backend_contract():
 
     payload = _preset_payload("authored")
     payload["config"]["world_style"] = "雾港的机械与民俗"
+    payload["npcs"][0]["known_abilities"] = [{"name": "听声辨位", "description": "通过脚步声判断方位。"}]
     script = '''
+import assert from "node:assert/strict";
 const m = await import(process.argv[1]);
 const draft = m.normalizeLoadedPreset(JSON.parse(process.argv[2]));
+draft.npcs[0].known_abilities.unshift({name: "  ", description: ""});
 const serialized = m.serializePresetForSave(draft);
 const validCheck = m.validatePresetDraft(serialized, draft);
+const abilities = draft.npcs[0].known_abilities;
+abilities.push({name: "巡夜", description: " "});
+const checkAbilities = () => m.validatePresetDraft(m.serializePresetForSave(draft), draft);
+assert.equal(checkAbilities().first.path, "npcs.0.known_abilities.2.description");
+abilities[2] = {name: "𠮷".repeat(25), description: "文".repeat(180)};
+while (abilities.length < 6) abilities.push({name: "巡夜", description: "听声"});
+assert.equal(checkAbilities().valid, true);
+abilities.push({name: "额外能力", description: "听声"});
+assert.equal(checkAbilities().first.path, "npcs.0.known_abilities");
+abilities.pop();
+abilities[2].name += "字";
+abilities[2].description += "字";
+assert.deepEqual(Object.keys(checkAbilities().errors), [
+  "npcs.0.known_abilities.2.name", "npcs.0.known_abilities.2.description",
+]);
+abilities.splice(0, abilities.length, ...serialized.npcs[0].known_abilities);
 const broken = m.clonePreset(draft);
 broken.settings[0].name = "";
 broken.settings[0].summary = "";
