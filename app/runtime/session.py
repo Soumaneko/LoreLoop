@@ -54,6 +54,7 @@ class GenerationPrefixSnapshot:
     touched_event_candidates: list
     modifier_batch: Any | None = None
     has_fallback: bool = False
+    verbatim_turn_indices: tuple[int, ...] | None = None
 
 
 class GenerationPrefixCache:
@@ -676,6 +677,11 @@ class CampaignRuntime:
                                 else None
                             ),
                             has_fallback=bool(data["prefix_snapshot"].get("has_fallback", False)),
+                            verbatim_turn_indices=(
+                                tuple(data["prefix_snapshot"]["verbatim_turn_indices"])
+                                if data["prefix_snapshot"].get("verbatim_turn_indices") is not None
+                                else None
+                            ),
                         )
                         if data.get("prefix_snapshot") and data["prefix_snapshot"].get("action_parse_result") and data["prefix_snapshot"].get("context_facts")
                         else None

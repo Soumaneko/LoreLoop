@@ -550,7 +550,7 @@ deterministic ContextSearchPlan
 -> targeted ContinuityRetriever
 -> update-bound Continuity input projection
 -> deterministic SettingRetriever (at most 4 public World Setting views)
--> one ContextExtractor LLM call
+-> one ContextExtractor LLM call when incremental context is available
 -> at most 12 compact facts
 ```
 
@@ -560,6 +560,16 @@ avoid spending fact slots on content already explicit in Core Memory,
 CurrentState, or the current player input, while retaining the freedom to cite
 those sources when needed to express a historical relation, knowledge boundary,
 or contextual conflict.
+
+Generation selects one verbatim recent scene by default, bounded by short-term
+memory capacity. The same ordered window goes to Composer and determines
+which exact turn indices are excluded from Context Facts. A zero-width window
+leaves history eligible for retrieval. Excluded turns cannot enter through
+direct hits, relation links, adjacent prose, or supporting evidence. Extractor
+inputs also omit summaries overlapping the window, recent NPC scene summaries,
+and update-bound Continuity prose covered by it. Older source summaries
+remain eligible when a compacted summary overlaps the window. Continuity item
+metadata and public Setting matches still contribute to extraction.
 
 The `continuity_json` input is not the accumulated `current_state` snapshot.
 `ContextFactsService` keeps `ContinuityRetriever`'s item selection unchanged,

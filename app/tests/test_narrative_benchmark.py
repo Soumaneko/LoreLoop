@@ -64,8 +64,10 @@ def test_ab_frozen_versions_failure_pairing_and_blind_report(tmp_path, monkeypat
     config = GatewayConfig(api_key="unit-test-secret", model="mock")
     plan = ab.read(ab.ASSETS / 'plan.json')
     if added_field == 'director_usages':
+        director_plan = ab.read(ab.BENCH / 'experiments/director-usages/plan.json')
         plan.update(added_field=added_field, experiment=added_field,
-                    baseline_revision=plan.pop('candidate_revision'))
+                    baseline_revision=director_plan['baseline_revision'],
+                    candidate_revision=director_plan['candidate_revision'])
     metadata = ab.prepare(run_dir, config, plan=plan)
     assert len(metadata["plan"]["case_ids"]) == 10
     assert len(metadata["jobs"]) == 60

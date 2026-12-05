@@ -38,12 +38,12 @@
 {engaged_events_json}
 ```
 
-## Previous Confirmed Scene
+## Recent Confirmed Scenes
 
-这是上一回合最终确认的正文，用于承接当前对话、站位、物品和未结束动作。没有时为 `null`。
+这是近期回合最终确认的正文，按时间从早到晚排列，用于承接当前对话、站位、物品和未结束动作。没有时为 `[]`。
 
 ```json
-{recent_scene_json}
+{recent_scenes_json}
 ```
 
 ## Player Input

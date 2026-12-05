@@ -121,8 +121,8 @@ Player Input 决定玩家行动语义；Action Judgments 决定成败档位；Cu
 {director_stage_json}
 ```
 
-## Previous Confirmed Scene
+## Recent Confirmed Scenes
 
 ```json
-{recent_scene_json}
+{recent_scenes_json}
 ```

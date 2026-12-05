@@ -19,11 +19,11 @@ class RewriteStrategySelector:
         context: NarrativeComposerContext,
         source_scene_text: str,
         user_feedback: str,
-        recent_scene: ShortTermScene | None = None,
+        recent_scenes: tuple[ShortTermScene, ...] = (),
         turn_index: int = 1,
         trace_id: str | None = None,
     ) -> RewriteStrategyDecision:
-        input_data = composer_context_input(context, recent_scene, turn_index)
+        input_data = composer_context_input(context, recent_scenes, turn_index)
         input_data.update({
             "source_scene_text": source_scene_text,
             "user_feedback": user_feedback,

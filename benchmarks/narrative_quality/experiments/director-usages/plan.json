@@ -4,7 +4,7 @@
   "seed": 42,
   "repetitions": 3,
   "baseline_revision": "51766d5b9dbe5e926f692bde5e1b45f7d8ff56c8",
-  "candidate_revision": null,
+  "candidate_revision": "ad6d1a394af9ea8a1f83aaf3ed659850f1af046c",
   "case_ids": [
     "case_01_tavern_inquiry",
     "case_02_rogue_recruitment",

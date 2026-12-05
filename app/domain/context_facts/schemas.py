@@ -396,6 +396,7 @@ class ContextFactsInput(BaseModel):
     retrieval_topics: list[ActionRetrievalTopic] = Field(default_factory=list)
     npc_profiles: list[NPCProfileDirectorView] = Field(default_factory=list)
     current_turn_index: int = Field(ge=0)
+    exclude_turn_indices: frozenset[int] = frozenset()
 
 
 class ContextFactsResult(BaseModel):

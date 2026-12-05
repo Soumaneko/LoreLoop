@@ -21,7 +21,7 @@ class NarrativeRecomposer:
         context: NarrativeComposerContext,
         request: RecomposeRequest,
         *,
-        recent_scene: ShortTermScene | None = None,
+        recent_scenes: tuple[ShortTermScene, ...] = (),
         turn_index: int = 1,
         trace_id: str | None = None,
         on_scene_text_delta: Callable[[str], None] | None = None,
@@ -31,7 +31,7 @@ class NarrativeRecomposer:
             self.llm,
             task="narrative_recompose",
             context=context,
-            recent_scene=recent_scene,
+            recent_scenes=recent_scenes,
             turn_index=turn_index,
             extra_input={
                 "rewrite_requirements_json": json.dumps(

@@ -21,15 +21,16 @@ from app.domain.views import (
 from .schemas import NarrativeComposerContext, NarrativeComposerResult, PlannedEvent
 
 
-def _project_recent_scene(scene: ShortTermScene | None) -> str:
-    if scene is None:
-        return "null"
+def _project_recent_scenes(scenes: tuple[ShortTermScene, ...]) -> str:
     return json.dumps(
-        {
-            "scene_id": scene.scene_id,
-            "turn_index": scene.turn_index,
-            "scene_text": scene.scene_text,
-        },
+        [
+            {
+                "scene_id": scene.scene_id,
+                "turn_index": scene.turn_index,
+                "scene_text": scene.scene_text,
+            }
+            for scene in scenes
+        ],
         ensure_ascii=False,
         indent=2,
     )
@@ -99,15 +100,15 @@ class ComposerWarning:
 
 def composer_context_input(
     context: NarrativeComposerContext,
-    recent_scene: ShortTermScene | None,
+    recent_scenes: tuple[ShortTermScene, ...],
     turn_index: int,
 ) -> dict[str, Any]:
-    return _base_input(context, recent_scene, turn_index)
+    return _base_input(context, recent_scenes, turn_index)
 
 
 def _base_input(
     context: NarrativeComposerContext,
-    recent_scene: ShortTermScene | None,
+    recent_scenes: tuple[ShortTermScene, ...],
     turn_index: int,
 ) -> dict[str, Any]:
     judgments_data = [
@@ -135,7 +136,7 @@ def _base_input(
             context.engaged_events,
             effective_stage="engaged",
         ),
-        "recent_scene_json": _project_recent_scene(recent_scene),
+        "recent_scenes_json": _project_recent_scenes(recent_scenes),
     }
 
 
@@ -222,6 +223,7 @@ def run_narrative_composition(
     *,
     task: str = "narrative_compose",
     context: NarrativeComposerContext,
+    recent_scenes: tuple[ShortTermScene, ...] = (),
     recent_scene: ShortTermScene | None = None,
     turn_index: int = 1,
     extra_input: dict[str, Any] | None = None,
@@ -319,7 +321,9 @@ def run_narrative_composition(
         if retry_errors:
             raise ValueError("; ".join(retry_errors))
 
-    input_data = _base_input(context, recent_scene, turn_index)
+    if recent_scene is not None and not recent_scenes:
+        recent_scenes = (recent_scene,)
+    input_data = _base_input(context, recent_scenes, turn_index)
     input_data.update(extra_input or {})
     input_data["output_schema_json"] = schema_json(_HardComposerResult)
 
@@ -353,7 +357,7 @@ class NarrativeComposerAgent:
         self,
         context: NarrativeComposerContext,
         *,
-        recent_scene: ShortTermScene | None = None,
+        recent_scenes: tuple[ShortTermScene, ...] = (),
         turn_index: int = 1,
         extra_input: dict[str, Any] | None = None,
         trace_id: str | None = None,
@@ -364,7 +368,7 @@ class NarrativeComposerAgent:
         return run_narrative_composition(
             self.llm,
             context=context,
-            recent_scene=recent_scene,
+            recent_scenes=recent_scenes,
             turn_index=turn_index,
             extra_input=extra_input,
             trace_id=trace_id,

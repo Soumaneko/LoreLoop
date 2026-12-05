@@ -93,6 +93,7 @@ class ContextHistoryRetriever:
         search_plan: ContextSearchPlan,
         *,
         current_turn_index: int,
+        exclude_turn_indices: frozenset[int] = frozenset(),
         continuity_links: list[ContinuityHistoryLink] | None = None,
         npc_field_links: Sequence[NPCFieldHistoryLink] | None = None,
         matched_active_continuities: int = 0,
@@ -100,6 +101,15 @@ class ContextHistoryRetriever:
         matched_npc_profiles: int = 0,
     ) -> ContextHistoryEvidenceSet:
         documents = self.store.list_documents()
+        excluded_document_ids = {
+            document.document_id for document in documents
+            if document.turn_index in exclude_turn_indices
+        }
+        if excluded_document_ids:
+            documents = [
+                document for document in documents
+                if document.document_id not in excluded_document_ids
+            ]
         by_turn: dict[int, list[HistoryDocument]] = defaultdict(list)
         for document in documents:
             by_turn[document.turn_index].append(document)
@@ -138,10 +148,14 @@ class ContextHistoryRetriever:
         }
 
         evidence_links = [
-            *(continuity_link_to_evidence(link) for link in (continuity_links or [])),
+            *(
+                continuity_link_to_evidence(link) for link in (continuity_links or [])
+                if link.evidence_id not in excluded_document_ids
+            ),
             *(
                 npc_field_link_to_evidence(link)
                 for link in (npc_field_links or [])
+                if link.evidence_id not in excluded_document_ids
             ),
         ]
         admissions, diagnostics = judge_relation_links(

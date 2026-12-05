@@ -3,6 +3,7 @@ from app.tests.factories.stores import open_confirmed_history_store
 from app.tests.factories.stores import open_npc_profile_store
 from app.tests.factories.stores import open_world_setting_store
 import hashlib
+import pytest
 
 from app.domain.action.schemas import Anchor
 from app.domain.context_facts import (
@@ -19,6 +20,7 @@ from app.domain.current_state import CurrentState, PlayerState, SceneState
 from app.domain.context_facts.views import project_context_history_payload
 from app.domain.continuity import ContinuityHistoryLink, ContinuityItem
 from app.domain.context_facts.continuity_bridge import ContinuityHistoryBridge
+from app.domain.npc_profile.history_bridge import NPCFieldHistoryLink
 
 
 def _item(
@@ -113,7 +115,8 @@ def test_bridge_selects_create_and_latest_update_for_active_item():
     assert "exact_entity_match" in result.links[0].match_reasons
 
 
-def test_relation_hit_competes_with_direct_without_claiming_direct_match():
+@pytest.mark.parametrize("excluded", [frozenset(), frozenset({2}), frozenset({1, 2})])
+def test_relation_hit_competes_with_direct_without_claiming_direct_match(excluded):
     relation_text = "那女人提醒他，姓周的看人不像是在看行情。"
     direct_text = "苏念薇决定继续调查山路。"
     with open_confirmed_history_store() as history_store:
@@ -148,7 +151,29 @@ def test_relation_hit_competes_with_direct_without_claiming_direct_match():
             _explicit_entity_plan(),
             current_turn_index=3,
             continuity_links=[link],
+            npc_field_links=[NPCFieldHistoryLink(
+                npc_id="npc-test",
+                field_name="role",
+                log_id=1,
+                turn_index=2,
+                evidence_id="turn_2_p001",
+                evidence_hash=_hash(direct_text),
+                evidence_position=0,
+                triggering_intent_ids=["explicit_npc"],
+                match_reasons=["npc_name_match"],
+                evidence_basis_primary=direct_text,
+            )],
+            exclude_turn_indices=excluded,
         )
+
+    assert result.stale_relation_links == 0
+    if excluded:
+        assert [hit.evidence_id for hit in result.hits] == (
+            [] if 1 in excluded else ["turn_1_p001"]
+        )
+        assert result.npc_valid_links == 0
+        assert all(not hit.supporting_evidence for hit in result.hits)
+        return
 
     assert [hit.evidence_id for hit in result.hits] == [
         "turn_2_p001",
@@ -156,7 +181,7 @@ def test_relation_hit_competes_with_direct_without_claiming_direct_match():
     ]
     direct, relation = result.hits
     assert direct.matched_intent_ids == ["explicit_npc"]
-    assert direct.relation_intent_ids == []
+    assert direct.relation_intent_ids == ["explicit_npc"]
     assert relation.matched_intent_ids == []
     assert relation.relation_intent_ids == ["explicit_npc"]
     assert relation.linked_continuity_ids == ["thread"]

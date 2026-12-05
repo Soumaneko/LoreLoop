@@ -12,6 +12,7 @@ from app.domain.director.schemas import DirectorStageResult
 from app.domain.npc_profile.schemas import NPCProfileDirectorView
 from app.domain.npc_profile.selection import select_context_profiles
 from app.domain.narrative_composer.schemas import NarrativeComposerContext
+from app.domain.short_term_memory import ShortTermMemory, ShortTermScene
 from app.runtime.settings import CampaignRules
 from app.domain.action_judgment import build_player_turn_resolution
 from app.domain.action_judgment.schemas import ActionJudgment
@@ -24,6 +25,18 @@ from app.runtime.session import (
     PendingTurn,
     get_campaign_runtime,
 )
+
+RECENT_VERBATIM_TURNS = 1
+
+
+def recent_verbatim_scenes(
+    memory: ShortTermMemory,
+    turns: int | None = None,
+) -> tuple[ShortTermScene, ...]:
+    turns = RECENT_VERBATIM_TURNS if turns is None else turns
+    if not 0 <= turns <= memory.max_items:
+        raise ValueError("recent_verbatim_turns must be within the short-term memory limit")
+    return tuple(memory.recent_scenes[-turns:]) if turns else ()
 
 
 def extract_generation_prefix(state: GenerationState) -> GenerationPrefixSnapshot:
@@ -71,6 +84,7 @@ def extract_generation_prefix(state: GenerationState) -> GenerationPrefixSnapsho
         touched_event_candidates=touched_event_candidates,
         modifier_batch=modifier_batch,
         has_fallback=has_action_context_fallback,
+        verbatim_turn_indices=tuple(scene.turn_index for scene in state.get("recent_scenes", ())),
     )
 
 
@@ -148,9 +162,10 @@ def prepare_generation_state(
     rules: CampaignRules,
     *,
     runtime: CampaignRuntime | None = None,
+    trace_id: str | None = None,
 ) -> GenerationState:
     runtime = runtime or get_campaign_runtime()
-    trace_id = str(uuid.uuid4())
+    trace_id = trace_id or str(uuid.uuid4())
     uow = runtime.uow()
     stores = uow
     try:
@@ -186,6 +201,7 @@ def prepare_generation_state(
             "core_memory": core_memory,
             "current_state": current_state,
             "short_term_memory": short_term_memory,
+            "recent_scenes": recent_verbatim_scenes(short_term_memory),
             "turn_index": turn_index,
             "next_turn_index": turn_index,
             "scene_summaries": scene_summaries,

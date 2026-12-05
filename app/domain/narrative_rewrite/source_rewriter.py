@@ -21,7 +21,7 @@ class SourceNarrativeRewriter:
         context: NarrativeComposerContext,
         request: SourceRewriteRequest,
         *,
-        recent_scene: ShortTermScene | None = None,
+        recent_scenes: tuple[ShortTermScene, ...] = (),
         turn_index: int = 1,
         trace_id: str | None = None,
         on_scene_text_delta: Callable[[str], None] | None = None,
@@ -31,7 +31,7 @@ class SourceNarrativeRewriter:
             self.llm,
             task="narrative_rewrite_from_source",
             context=context,
-            recent_scene=recent_scene,
+            recent_scenes=recent_scenes,
             turn_index=turn_index,
             extra_input={
                 "source_scene_text": request.source_scene_text,

@@ -111,6 +111,28 @@ def extract_context_facts_node(state: GenerationState) -> GenerationState:
         }
 
     action_parse_result = state.get("action_parse_result")
+    excluded = frozenset(scene.turn_index for scene in state.get("recent_scenes", ()))
+    summaries = list(state["scene_summaries"])
+    # A compacted summary cannot be split safely. Recover its older L1 sources.
+    mixed = [
+        summary for summary in summaries
+        if summary.level > 1
+        and any(summary.turn_start <= turn <= summary.turn_end for turn in excluded)
+    ]
+    if mixed:
+        oldest = min(summary.turn_start for summary in mixed)
+        newest = max(summary.turn_end for summary in mixed)
+        with state["runtime_services"].stores.scene_summary as summary_store:
+            older_sources = summary_store.list_l1_since(oldest - 1, through_turn=newest)
+        summaries.extend(
+            summary for summary in older_sources
+            if not any(
+                existing.turn_start <= summary.turn_start <= existing.turn_end
+                and not any(existing.turn_start <= turn <= existing.turn_end for turn in excluded)
+                for existing in state["scene_summaries"]
+            )
+            and any(source.turn_start <= summary.turn_start <= source.turn_end for source in mixed)
+        )
     with (
         state["runtime_services"].stores.confirmed_history as history_store,
         state["runtime_services"].stores.continuity as continuity_store,
@@ -129,7 +151,7 @@ def extract_context_facts_node(state: GenerationState) -> GenerationState:
                 user_input=state["user_input"],
                 core_memory=state["core_memory"],
                 current_state=state["current_state"],
-                scene_summaries=state["scene_summaries"],
+                scene_summaries=summaries,
                 matched_anchors=state.get("matched_anchors", []),
                 retrieval_topics=(
                     action_parse_result.retrieval_topics
@@ -141,6 +163,7 @@ def extract_context_facts_node(state: GenerationState) -> GenerationState:
                     for profile in state.get("action_npc_profiles", [])
                 ],
                 current_turn_index=state["next_turn_index"],
+                exclude_turn_indices=excluded,
             ),
             trace_id=state["trace_id"],
         )
@@ -507,18 +530,15 @@ def _compose_with_context(
     context_event: str,
 ) -> GenerationState:
     stream_writer = get_stream_writer()
-    recent_scene = (
-        state["short_term_memory"].recent_scenes[-1]
-        if state["short_term_memory"].recent_scenes
-        else None
-    )
+    recent_scenes = state.get("recent_scenes", ())
+    recent_scene = recent_scenes[-1] if recent_scenes else None
     next_turn_index = state.get("next_turn_index") or (
         recent_scene.turn_index + 1 if recent_scene else 1
     )
     composer = NarrativeComposerAgent(gateway_for(state))
     composition = composer.compose(
         context,
-        recent_scene=recent_scene,
+        recent_scenes=recent_scenes,
         turn_index=next_turn_index,
         trace_id=state["trace_id"],
         on_stream_start=lambda attempt: stream_writer({
@@ -909,7 +929,7 @@ def _rewrite_runtime_kwargs(
         })
     revision = rewrite_mode == "revise_from_source"
     return {
-        "recent_scene": state.get("recent_scene"),
+        "recent_scenes": state.get("recent_scenes", ()),
         "turn_index": state["next_turn_index"],
         "trace_id": state["trace_id"],
         "on_stream_start": lambda attempt: stream_writer({

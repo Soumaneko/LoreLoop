@@ -5,6 +5,7 @@ from app.domain.director import DirectorStageResult
 from app.domain.narrative_composer.schemas import NarrativeComposerContext
 from app.domain.plot_outline.schemas import PlotOutlineResult
 from types import SimpleNamespace
+import json
 import pytest
 from app.core.llm.errors import LLMOutputValidationError
 from app.graph import generation_graph, generation_nodes
@@ -14,6 +15,83 @@ from app.runtime.session import get_campaign_runtime
 from app.runtime.settings import save_canon_validation, save_experience_mode
 
 
+@pytest.mark.parametrize("width, expected", [(0, []), (1, [2]), (2, [1, 2])])
+def test_generation_verbatim_window_drives_both_context_inputs(
+    campaign_runtime, monkeypatch, width, expected,
+):
+    from app.domain.narrative_composer.runner import composer_context_input
+    from app.domain.npc_profile.schemas import NPCProfile
+    from app.domain.scene_summary.schemas import SceneSummary
+    from app.graph import generation_helpers
+    from app.runtime.settings import current_rules
+
+    runtime = campaign_runtime
+    runtime.stores.core_memory.save(CoreMemory(items=[]))
+    current = make_default_state()
+    current.player.name = "萧云痕"
+    with runtime.stores.current_state as current_store:
+        current_store.save(current)
+    prose = ["顾晚棠在码头找到一把旧钥匙。", "顾晚棠去山腰查找封印。", "顾晚棠压低声音提到灯油。"]
+    with (
+        runtime.stores.short_term as short_term,
+        runtime.stores.confirmed_history as history,
+        runtime.stores.scene_summary as summaries,
+        runtime.stores.npc_profile as npcs,
+    ):
+        for turn, text in enumerate(prose):
+            scene_id = f"scene_{turn}"
+            short_term.add_turn(scene_id, turn, "", text)
+            history.upsert_turn(
+                scene_id=scene_id, turn_index=turn, user_input="", scene_text=text,
+            )
+            summaries.save_one(SceneSummary(
+                content=text, level=1, turn_start=turn, turn_end=turn, active=False,
+            ))
+        summaries.save_one(SceneSummary(
+            content="合并摘要", level=2, turn_start=0, turn_end=2,
+        ))
+        npcs.upsert(NPCProfile(
+            name="顾晚棠", role="万象阁阁主", last_scene_summary=prose[-1], last_scene_turn=2,
+        ))
+
+    captured = {}
+
+    class Gateway:
+        def run(self, **kwargs):
+            captured.update(kwargs["input_data"])
+            kwargs["on_attempt_start"](1)
+            result = kwargs["output_schema"].model_validate({"turn_focus": "追问顾晚棠", "facts": []})
+            kwargs["output_validator"](result)
+            return result
+
+    monkeypatch.setattr(generation_helpers, "RECENT_VERBATIM_TURNS", width)
+    monkeypatch.setattr(generation_nodes, "gateway_for", lambda state: Gateway())
+    state = generation_helpers.prepare_generation_state("追问顾晚棠", current_rules())
+    try:
+        result = generation_nodes.extract_context_facts_node(state)
+        context = NarrativeComposerContext(
+            user_input=state["user_input"], current_state=state["current_state"],
+            core_memory=state["core_memory"], action_judgments=[],
+        )
+        composer_input = composer_context_input(context, state["recent_scenes"], state["turn_index"])
+        scenes = json.loads(composer_input["recent_scenes_json"])
+        assert [scene["turn_index"] for scene in scenes] == expected
+        assert [scene["scene_text"] for scene in scenes] == [prose[i] for i in expected]
+        assert {hit.turn_index for hit in result["context_history_evidence"].hits} == set(range(3)) - set(expected)
+        projected_summaries = json.loads(captured["scene_summaries_json"])
+        assert [item["content"] for item in projected_summaries] == (
+            [text for turn, text in enumerate(prose) if turn not in expected]
+            if width else ["合并摘要"]
+        )
+        profile, = json.loads(captured["npc_profiles_json"])
+        assert profile["name"] == "顾晚棠"
+        assert profile.get("last_scene_turn") == (None if width else 2)
+        assert profile.get("last_scene_summary") == (None if width else prose[-1])
+        assert state["recent_summaries"][0].content == "合并摘要"
+    finally:
+        state["runtime_services"].stores.close()
+
+
 def test_generation_captures_experience_mode_snapshot_at_generation(campaign_runtime, monkeypatch):
     class _FakeGraph:
         def stream(self, _state, stream_mode):
@@ -21,7 +99,7 @@ def test_generation_captures_experience_mode_snapshot_at_generation(campaign_run
 
     captured = {}
 
-    def _prepare(user_input, rules):
+    def _prepare(user_input, rules, *, trace_id=None):
         return {
             "events": [],
             "user_input": user_input,

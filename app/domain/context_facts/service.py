@@ -50,6 +50,7 @@ class ContextFactsService:
         *,
         trace_id: str | None = None,
     ) -> ContextFactsResult:
+        excluded = input_data.exclude_turn_indices
         search_plan = build_context_search_plan(
             user_input=input_data.user_input,
             current_state=input_data.current_state,
@@ -68,6 +69,7 @@ class ContextFactsService:
         ).retrieve(
             search_plan,
             current_turn_index=input_data.current_turn_index,
+            exclude_turn_indices=excluded,
             continuity_links=continuity_history_links.links,
             npc_field_links=npc_history_links.links,
             matched_active_continuities=(
@@ -86,7 +88,7 @@ class ContextFactsService:
             anchors=input_data.matched_anchors,
         )
         continuity_input, continuity_warnings = self._project_continuity_input(
-            continuity
+            continuity, excluded
         )
         settings = SettingRetriever(
             self.setting_store
@@ -95,16 +97,25 @@ class ContextFactsService:
             current_state=input_data.current_state,
             search_plan=search_plan,
         )
+        summaries = [
+            summary for summary in input_data.scene_summaries
+            if not any(summary.turn_start <= turn <= summary.turn_end for turn in excluded)
+        ]
+        profiles = [
+            profile.model_copy(update={"last_scene_summary": None, "last_scene_turn": None})
+            if profile.last_scene_turn in excluded else profile
+            for profile in input_data.npc_profiles
+        ]
         context_facts = self.extractor.extract(
             ContextExtractorInput(
                 user_input=input_data.user_input,
                 core_memory=input_data.core_memory,
                 current_state=input_data.current_state,
-                scene_summaries=input_data.scene_summaries,
+                scene_summaries=summaries,
                 history_evidence=history_evidence,
                 continuity=continuity_input,
                 settings=settings,
-                npc_profiles=input_data.npc_profiles,
+                npc_profiles=profiles,
             ),
             trace_id=trace_id,
         )
@@ -120,6 +131,7 @@ class ContextFactsService:
     def _project_continuity_input(
         self,
         selection: ContinuitySelection,
+        exclude_turn_indices: frozenset[int] = frozenset(),
     ) -> tuple[ContinuityInput, list[ContinuityInputWarning]]:
         """Replace each item's ``current_state`` with its latest update prose.
 
@@ -144,6 +156,7 @@ class ContextFactsService:
             for log in self.continuity_store.latest_update_logs(
                 item.id for item in items
             )
+            if log.turn_index not in exclude_turn_indices
         }
 
         candidate_ids: list[str] = []
@@ -217,6 +230,8 @@ class ContextFactsService:
                             "text no longer matches the recorded "
                             "evidence hash",
                         )
+                        continue
+                    if document.turn_index in exclude_turn_indices:
                         continue
                     evidence_ids.append(evidence.evidence_id)
                     valid_documents.setdefault(evidence.evidence_id, document)

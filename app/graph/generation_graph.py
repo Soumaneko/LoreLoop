@@ -17,13 +17,14 @@ from app.domain.narrative_rewrite import RewriteStrategySelector
 from app.domain.narrative_rewrite.schemas import RewriteStrategyDecision
 from app.runtime.serialization import model_data
 from app.runtime.services import RuntimeServices
-from app.runtime.session import get_campaign_runtime
+from app.runtime.session import GenerationPrefixSnapshot, get_campaign_runtime
 
 from .generation_helpers import (
     finalize_pending_turn,
     gateway_for,
     hydrate_generation_prefix,
     prepare_generation_state,
+    recent_verbatim_scenes,
     reset_generation_suffix,
 )
 from .generation_events import GenerationEventPresenter
@@ -220,36 +221,14 @@ def reroll_turn_stream(turn_id: str):
                 "trace_id": trace_id,
             },
         }
-        prefix_snapshot = pending.prefix_snapshot
-        state: dict[str, Any] | None = None
-        try:
-            if prefix_snapshot is not None and not prefix_snapshot.has_fallback:
-                state = prepare_generation_state(
-                    pending.user_input,
-                    pending.rules,
-                )
-                state["trace_id"] = trace_id
-                hydrate_generation_prefix(state, prefix_snapshot)
-                reset_generation_suffix(state)
-                state.setdefault("events", []).extend(_prefix_replay_events(state))
-                yield from _stream_generation_graph(
-                    state,
-                    build_reroll_graph(
-                        canon_validation_is_enabled=pending.rules.canon_validation_enabled,
-                    ),
-                    group_id=pending.group_id,
-                    version_index=version_index,
-                )
-            else:
-                yield from _generate_turn_stream(
-                    pending.user_input,
-                    pending.rules,
-                    group_id=pending.group_id,
-                    version_index=version_index,
-                )
-        finally:
-            if state is not None:
-                state["runtime_services"].stores.close()
+        yield from _generate_turn_stream(
+            pending.user_input,
+            pending.rules,
+            group_id=pending.group_id,
+            version_index=version_index,
+            pending_prefix=pending.prefix_snapshot,
+            trace_id=trace_id,
+        )
 
 
 def rephrase_turn_stream(turn_id: str):
@@ -332,7 +311,7 @@ def feedback_rewrite_stream(
                     context=pending.context,
                     source_scene_text=source_scene_text,
                     user_feedback=user_feedback,
-                    recent_scene=state.get("recent_scene"),
+                    recent_scenes=state["recent_scenes"],
                     turn_index=pending.turn_index,
                     trace_id=trace_id,
                 )
@@ -391,10 +370,11 @@ def _pending_context_state(
     events: list[GenerationEvent],
 ) -> GenerationState:
     short_term_memory = pending.short_term_memory or ShortTermMemory()
-    recent_scene = (
-        short_term_memory.recent_scenes[-1]
-        if short_term_memory.recent_scenes
-        else None
+    indices = pending.prefix_snapshot.verbatim_turn_indices if pending.prefix_snapshot else None
+    recent_scenes = (
+        recent_verbatim_scenes(short_term_memory, turns=1)
+        if indices is None
+        else tuple(scene for scene in short_term_memory.recent_scenes if scene.turn_index in indices)
     )
     uow = runtime.uow()
     return {
@@ -417,7 +397,8 @@ def _pending_context_state(
         "player_resolution": pending.player_resolution,
         "director_stage": pending.director_stage,
         "director_log_entry": getattr(pending, "director_log_entry", None),
-        "recent_scene": recent_scene,
+        "recent_scenes": recent_scenes,
+        "recent_scene": recent_scenes[-1] if recent_scenes else None,
     }
 
 
@@ -451,6 +432,8 @@ def _generate_turn_stream(
     *,
     group_id: str | None = None,
     version_index: int = 1,
+    pending_prefix: GenerationPrefixSnapshot | None = None,
+    trace_id: str | None = None,
 ):
     runtime = get_campaign_runtime()
     cached_snapshot = runtime.generation_prefix_cache.get(
@@ -458,10 +441,17 @@ def _generate_turn_stream(
         user_input,
         rules,
     )
-    state = prepare_generation_state(user_input, rules)
+    state = prepare_generation_state(user_input, rules, trace_id=trace_id)
     try:
-        if cached_snapshot is not None and not cached_snapshot.has_fallback:
-            hydrate_generation_prefix(state, cached_snapshot)
+        window = tuple(scene.turn_index for scene in state.get("recent_scenes", ()))
+        snapshot = next((
+            candidate for candidate in (pending_prefix, cached_snapshot)
+            if candidate is not None
+            and not candidate.has_fallback
+            and candidate.verbatim_turn_indices == window
+        ), None)
+        if snapshot is not None:
+            hydrate_generation_prefix(state, snapshot)
             reset_generation_suffix(state)
             state.setdefault("events", []).extend(_prefix_replay_events(state))
             build_graph = build_reroll_graph

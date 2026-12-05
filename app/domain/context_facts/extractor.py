@@ -165,6 +165,11 @@ class ContextExtractor:
         self.last_warnings = []
         self.last_error = None
         self.last_salvaged = False
+        if not (
+            input_data.scene_summaries or input_data.history_evidence.hits
+            or input_data.continuity.items or input_data.settings.settings or input_data.npc_profiles
+        ):
+            return ContextFactSet(turn_focus=input_data.user_input.strip() or input_data.user_input)
         schema = schema_json(ContextFactDraftSet)
         known_evidence_ids = _known_evidence_ids(input_data)
         attempt_records: dict[int, _AttemptRecord] = {}

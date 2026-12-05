@@ -394,6 +394,7 @@ def _build_manuscript_context(
     continuity_store,
     setting_store,
     npc_store,
+    excluded=frozenset(),
 ):
     return ContextFactsService(
         gateway, history_store, continuity_store, setting_store, npc_store
@@ -405,10 +406,12 @@ def _build_manuscript_context(
         matched_anchors=[],
         npc_profiles=[],
         current_turn_index=11,
+        exclude_turn_indices=excluded,
     ))
 
 
-def test_context_facts_continuity_input_uses_update_prose_not_current_state():
+@pytest.mark.parametrize("excluded", [frozenset(), frozenset({10})])
+def test_context_facts_continuity_input_uses_update_prose_not_current_state(excluded):
     gateway = _CapturingGateway()
     with (
         open_confirmed_history_store() as store,
@@ -424,26 +427,63 @@ def test_context_facts_continuity_input_uses_update_prose_not_current_state():
         )
         item = _seed_continuity_update(continuity_store)
         result = _build_manuscript_context(
-            gateway, store, continuity_store, setting_store, npc_store
+            gateway, store, continuity_store, setting_store, npc_store, excluded
         )
 
     projected = gateway.calls[0]["input_data"]["continuity_json"]
     payload = json.loads(projected)
-    assert payload["source_evidence"] == [
+    assert payload["source_evidence"] == ([] if excluded else [
         {"evidence_id": "turn_10_p002", "text": "旧手稿只有怪圈符号。"}
-    ]
+    ])
     assert payload["items"] == [{
         "id": item.id,
         "kind": "open_thread",
         "subject": "旧手稿的怪圈符号",
         "premise": "导师手记与旧手稿符号一致。",
-        "source_evidence_ids": ["turn_10_p002"],
+        "source_evidence_ids": [] if excluded else ["turn_10_p002"],
         "entities": ["旧手稿"],
     }]
     assert "鹈鹕号" not in projected
     assert "current_state" not in projected
     assert result.continuity_warnings == []
     assert result.continuity.items[0].item.id == item.id
+
+
+@pytest.mark.parametrize("remaining_source", [None, "setting", "npc"])
+def test_first_turn_only_extracts_when_other_context_remains(remaining_source):
+    gateway = _CapturingGateway()
+    with (
+        open_confirmed_history_store() as history,
+        open_continuity_store() as continuity,
+        open_world_setting_store() as settings,
+        open_npc_profile_store(":memory:") as npcs,
+    ):
+        history.upsert_turn(
+            scene_id="opening", turn_index=0, user_input="", scene_text="顾晚棠悄悄提起盐帮。",
+        )
+        if remaining_source == "setting":
+            settings.save(WorldSetting(
+                kind="location", name="客栈上房", summary="客栈二层临街的上房。",
+                public_facts=["正对码头。"], created_turn=0,
+            ))
+        result = ContextFactsService(gateway, history, continuity, settings, npcs).build(
+            ContextFactsInput(
+                user_input="在客栈上房问顾晚棠。",
+                core_memory=_core_memory(), current_state=_state(),
+                current_turn_index=1, exclude_turn_indices=frozenset({0}),
+                npc_profiles=[_npc_view()] if remaining_source == "npc" else [],
+            ),
+        )
+
+    assert not result.history_evidence.hits
+    assert not result.context_facts.facts
+    if remaining_source is None:
+        assert not gateway.calls
+    else:
+        inputs = gateway.calls[0]["input_data"]
+        assert json.loads(inputs["confirmed_history_json"]) == []
+        key = "settings_json" if remaining_source == "setting" else "npc_profiles_json"
+        assert json.loads(inputs[key])
 
 
 def test_context_facts_continuity_input_reports_missing_update_evidence():

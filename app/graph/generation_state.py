@@ -108,6 +108,7 @@ class GenerationState(TypedDict, total=False):
     beat_entity_anchors: list[Anchor]
     composer_npc_public_views: list[NPCProfilePublicView]
     recent_scene: ShortTermScene | None
+    recent_scenes: tuple[ShortTermScene, ...]
 
     scene_result: SceneWriterResult
     pending_turn_status: str
