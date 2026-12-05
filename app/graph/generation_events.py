@@ -22,7 +22,7 @@ class GenerationEventPresenter:
         node_name: str,
         events: list[GenerationEvent],
     ) -> list[GenerationEvent]:
-        if node_name == "extract_context_facts":
+        if node_name == "retrieve_context":
             self.context_events.extend(events)
             return self._drain_context() if self.action_events_started else []
 

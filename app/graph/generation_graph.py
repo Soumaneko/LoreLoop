@@ -11,6 +11,7 @@ from app.core.llm.errors import (
     LLMOutputParseError,
     LLMOutputValidationError,
 )
+from app.domain.npc_profile.selection import select_context_profiles
 from app.domain.roll.schemas import Difficulty
 from app.domain.short_term_memory import ShortTermMemory
 from app.domain.narrative_rewrite import RewriteStrategySelector
@@ -35,7 +36,7 @@ from .generation_nodes import (
     compose_narrative_node,
     director_agent_stage_node,
     evaluate_roll_modifiers_node,
-    extract_context_facts_node,
+    retrieve_context_node,
     parse_action_node,
     rephrase_narrative_node,
     recompose_from_feedback_node,
@@ -61,15 +62,14 @@ def _prefix_replay_events(state: GenerationState) -> list[dict[str, Any]]:
                 "touched_event_ids": list(state["action_parse_result"].touched_event_ids),
             },
         })
-    if "context_facts" in state and state["context_facts"] is not None:
+    if "retrieved_context" in state and state["retrieved_context"] is not None:
         events.append({
             "step": "context_facts_done",
             "data": {
-                "context_facts": model_data(state["context_facts"]),
+                "retrieved_context": model_data(state["retrieved_context"]),
                 "context_search_plan": model_data(state.get("context_search_plan")),
                 "context_history_evidence": model_data(state.get("context_history_evidence")),
                 "continuity_selection": model_data(state.get("continuity_selection")),
-                "salvaged": False,
             },
         })
     return events
@@ -82,16 +82,16 @@ def build_generation_graph(
     canon_validation_is_enabled: bool,
 ):
     graph = StateGraph(GenerationState)
-    graph.add_node("extract_context_facts", extract_context_facts_node)
+    graph.add_node("retrieve_context", retrieve_context_node)
     graph.add_node("parse_action", parse_action_node)
     graph.add_node("evaluate_roll_modifiers", evaluate_roll_modifiers_node)
     graph.add_node("compose_narrative", compose_narrative_node)
 
     graph.add_edge(START, "parse_action")
-    graph.add_edge("parse_action", "extract_context_facts")
+    graph.add_edge("parse_action", "retrieve_context")
     graph.add_edge("parse_action", "evaluate_roll_modifiers")
     graph.add_node("director_agent_stage", director_agent_stage_node)
-    graph.add_edge("extract_context_facts", "director_agent_stage")
+    graph.add_edge("retrieve_context", "director_agent_stage")
     graph.add_edge(["director_agent_stage", "evaluate_roll_modifiers"], "compose_narrative")
 
     _add_canon_validation_tail(
@@ -251,6 +251,8 @@ def rephrase_turn_stream(turn_id: str):
             }],
         )
         try:
+            yield state["events"][0]
+            _restore_rewrite_retrieval(state, pending)
             yield from _stream_generation_graph(
                 state,
                 build_rephrase_graph(
@@ -258,6 +260,7 @@ def rephrase_turn_stream(turn_id: str):
                 ),
                 group_id=pending.group_id,
                 version_index=version_index,
+                emitted_event_count=1,
             )
         finally:
             state["runtime_services"].stores.close()
@@ -302,13 +305,14 @@ def feedback_rewrite_stream(
         )
         try:
             yield state["events"][0]
+            _restore_rewrite_retrieval(state, pending)
             state.update({
                 "rewrite_feedback": user_feedback,
                 "rewrite_source_scene_text": source_scene_text,
             })
             try:
                 decision = RewriteStrategySelector(gateway_for(state)).select(
-                    context=pending.context,
+                    context=state["context"],
                     source_scene_text=source_scene_text,
                     user_feedback=user_feedback,
                     recent_scenes=state["recent_scenes"],
@@ -377,7 +381,7 @@ def _pending_context_state(
         else tuple(scene for scene in short_term_memory.recent_scenes if scene.turn_index in indices)
     )
     uow = runtime.uow()
-    return {
+    state: GenerationState = {
         "events": events,
         "runtime_services": RuntimeServices(
             stores=uow,
@@ -400,6 +404,29 @@ def _pending_context_state(
         "recent_scenes": recent_scenes,
         "recent_scene": recent_scenes[-1] if recent_scenes else None,
     }
+    return state
+
+
+def _restore_rewrite_retrieval(state: GenerationState, pending) -> None:
+    snapshot = pending.prefix_snapshot
+    if snapshot is not None:
+        hydrate_generation_prefix(state, snapshot)
+        state["action_extract_fallback"] = snapshot.has_fallback
+    if pending.context.retrieved_context is not None:
+        return
+
+    if snapshot is None:
+        with state["runtime_services"].stores.npc_profile as npc_store:
+            profiles = select_context_profiles(
+                user_input=pending.user_input,
+                current_state=pending.state_before,
+                npc_store=npc_store,
+            )
+        state.update(matched_anchors=profiles.anchors, action_npc_profiles=profiles.npc_profiles)
+    retrieved = retrieve_context_node(state)
+    state["context"] = pending.context.model_copy(
+        update={"retrieved_context": retrieved["retrieved_context"]},
+    )
 
 
 def _retry_source(runtime, turn_id: str):
@@ -448,6 +475,7 @@ def _generate_turn_stream(
             candidate for candidate in (pending_prefix, cached_snapshot)
             if candidate is not None
             and not candidate.has_fallback
+            and candidate.retrieved_context is not None
             and candidate.verbatim_turn_indices == window
         ), None)
         if snapshot is not None:

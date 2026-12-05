@@ -7,7 +7,6 @@ NOTICE_MESSAGES = {
     "rewrite_strategy_fallback": "自动修文未完成，原文已保留。如有需要可【编辑正文】或重新尝试。",
     "confirmation_maintenance_schedule_failed": "回合已确认，但后台摘要整理未能安排；下次确认回合时会再次尝试安排。",
     "npc_update_partial": "部分人物档案更新失败。可在左侧【人物档案】手动补充。",
-    "context_extract_failed": "早期记忆提取未完成，正文质量可能受到影响。如有问题可【编辑正文】或重新尝试。",
     "action_extract_fallback": "行动解析未完成，正文质量可能受到影响。如有问题可【编辑正文】或重新尝试。",
     "roll_modifier_fallback": "骰点加值计算未完成，正文质量可能受到影响。如有问题可【编辑正文】或重新尝试。",
     "director_decision_fallback": "幕后局势推演未完成，本次未选出可用的幕后安排。",
@@ -27,8 +26,6 @@ NOTICE_MESSAGES = {
 def notices_from_event(step: str, data: dict) -> list[dict[str, str]]:
     codes = list(data.get("warning_codes") or [])
     codes.extend(item.get("code") for item in data.get("warnings", []) if isinstance(item, dict))
-    if step == "context_extract_failed":
-        codes.append("context_extract_failed")
     if step == "narrative_checked" and data.get("validation_skipped"):
         codes.append("narrative_consistency_fallback")
     if step == "feedback_rewrite_strategy_selected" and data.get("reason_code") == "strategy_unavailable":

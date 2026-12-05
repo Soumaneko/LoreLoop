@@ -11,10 +11,9 @@ from app.domain.confirmed_history import (
     history_document_text_hash,
 )
 from app.domain.continuity import ContinuityItem
-from app.domain.context_facts import ContextExtractor, ContextExtractorInput, ContextFactsInput, ContextFactsService, ContextHistoryEvidenceSet, ContextHistoryHit, ContextHistoryRetriever, HistoryDiversityPolicy, ContextSearchEntity, ContextSearchIntent, ContextSearchPlan, ContinuityInput, ContinuityInputItem, ContinuitySourceParagraph, SettingRetriever, SettingSelection
-from app.domain.context_facts.schemas import ContextFactSet
-from app.domain.context_facts.views import project_context_history, project_context_history_payload, project_continuity_input, project_continuity_input_payload, project_settings
-from app.domain.core_memory import CoreMemory, CoreMemoryItem
+from app.domain.context_facts import ContextFactsInput, ContextFactsService, ContextHistoryEvidenceSet, ContextHistoryHit, ContextHistoryRetriever, HistoryDiversityPolicy, ContextSearchEntity, ContextSearchIntent, ContextSearchPlan, ContinuityInput, ContinuityInputItem, ContinuitySourceParagraph, SettingRetriever, SettingSelection
+from app.domain.context_facts.schemas import AdjacentEvidence, SupportingEvidence
+from app.domain.context_facts.views import build_retrieved_context, project_context_history, project_context_history_payload, project_continuity_input, project_continuity_input_payload, project_settings
 from app.domain.current_state import (
     CurrentState,
     InventoryItem,
@@ -36,17 +35,6 @@ def _state() -> CurrentState:
         player=PlayerState(name="萧云痕"),
         resources=ResourcesState(inventory=[InventoryItem(name="麂皮褡裢")]),
     )
-
-def _core_memory() -> CoreMemory:
-    return CoreMemory(items=[
-        CoreMemoryItem(
-            id="core_world",
-            kind="world_invariant",
-            strength="hard_constraint",
-            source="player",
-            content="当前世界为武侠原创世界。",
-        )
-    ])
 
 def _npc_view():
     return NPCProfile(
@@ -177,32 +165,53 @@ def test_context_history_projection_defers_duplicate_text_to_continuity():
     ]
 
 
-def test_context_fact_set_assigns_fact_ids_and_keeps_internal_evidence():
-    result = ContextFactSet.from_drafts(
-        turn_focus="萧云痕询问顾晚棠如何应对盐帮。",
-        facts=[
-            {
-                "holder": "萧云痕",
-                "source": "顾晚棠告知",
-                "fact": "顾晚棠因账册摹本被盐帮追杀。",
-                "evidence_ids": ["turn_2_p003"],
-            },
-            {
-                "holder": "萧云痕、顾晚棠",
-                "source": "共同经历",
-                "fact": "萧云痕已承诺庇护顾晚棠三日。",
-                "evidence_ids": [],
-            },
-        ],
-        known_evidence_ids={"turn_2_p003"},
+def test_retrieved_context_keeps_full_duplicate_and_each_evidence_turn():
+    history = ContextHistoryEvidenceSet(hits=[ContextHistoryHit(
+        evidence_id="turn_10_p002",
+        source_type="scene_paragraph",
+        turn_index=10,
+        scene_id="scene_010",
+        text="截断主段",
+        text_truncated=True,
+        original_text_chars=20,
+        score=1.0,
+        matched_intent_ids=["i1"],
+        context_before=[AdjacentEvidence(evidence_id="turn_10_p001", turn_index=10, text="前文。")],
+        context_after=[AdjacentEvidence(evidence_id="turn_10_p003", turn_index=10, text="后文。")],
+        supporting_evidence_ids=["turn_2_p001"],
+        supporting_evidence=[SupportingEvidence(evidence_id="turn_2_p001", turn_index=2, text="旧证据。")],
+    ), ContextHistoryHit(
+        evidence_id="turn_12_p001",
+        source_type="scene_paragraph",
+        turn_index=12,
+        scene_id="scene_012",
+        text="尚有缺文",
+        text_truncated=True,
+        original_text_chars=15,
+        score=1.0,
+        matched_intent_ids=["i1"],
+    )])
+    continuity = ContinuityInput(
+        source_evidence=[ContinuitySourceParagraph(
+            evidence_id="turn_10_p002", turn_index=10, text="主段的原文有私下交谈。",
+        )],
+        items=[ContinuityInputItem(
+            id="thread", kind="open_thread", subject="委托", premise="等待送货。",
+            source_evidence_ids=["turn_10_p002"],
+        )],
     )
 
-    assert [fact.fact_id for fact in result.facts] == ["f1", "f2"]
-    assert result.facts[0].evidence_ids == ["turn_2_p003"]
-    assert [fact.fact for fact in result.facts] == [
-        "萧云痕已知(顾晚棠告知): 顾晚棠因账册摹本被盐帮追杀。",
-        "萧云痕、顾晚棠已知(共同经历): 萧云痕已承诺庇护顾晚棠三日。",
+    payload = build_retrieved_context(history, continuity, SettingSelection())
+    excerpts = payload.confirmed_history_excerpts
+    assert [item.evidence_id for item in excerpts] == [
+        "turn_2_p001", "turn_10_p001", "turn_10_p002", "turn_10_p003", "turn_12_p001",
     ]
+    assert excerpts[0].turn_index == 2
+    assert excerpts[2].text == continuity.source_evidence[0].text
+    assert excerpts[2].text_truncated is None
+    assert payload.active_continuity[0].source_evidence_ids == [excerpts[2].evidence_id]
+    assert excerpts[-1].text_truncated is True
+    assert excerpts[-1].original_text_chars == 15
 
 
 def test_history_retriever_caps_entity_owned_hits_independently_of_fact_limit():
@@ -275,24 +284,7 @@ def test_history_payload_budget_drops_optional_context_before_main_text():
     assert bounded.hits[0].supporting_evidence == []
 
 
-def test_context_facts_service_retrieves_persistent_history_and_calls_one_llm():
-    class SpyGateway:
-        def __init__(self):
-            self.calls = []
-
-        def run(self, **kwargs):
-            self.calls.append(kwargs)
-            if "on_attempt_start" in kwargs and kwargs["on_attempt_start"] is not None:
-                kwargs["on_attempt_start"](1)
-            result = kwargs["output_schema"].model_validate({
-                "turn_focus": "追问盐帮动向。",
-                "facts": [],
-            })
-            if "output_validator" in kwargs and kwargs["output_validator"] is not None:
-                kwargs["output_validator"](result)
-            return result
-
-    gateway = SpyGateway()
+def test_context_retrieval_transmits_confirmed_prose_and_public_settings():
     with (
         open_confirmed_history_store() as store,
         open_continuity_store() as continuity_store,
@@ -314,39 +306,23 @@ def test_context_facts_service_retrieves_persistent_history_and_calls_one_llm():
             created_turn=1,
         ))
         result = ContextFactsService(
-            gateway, store, continuity_store, setting_store, npc_store
+            store, continuity_store, setting_store, npc_store
         ).build(
             ContextFactsInput(
                 user_input="我问顾阁主盐帮的最新动向。",
-                core_memory=_core_memory(),
                 current_state=_state(),
-                scene_summaries=[],
                 matched_anchors=[],
                 npc_profiles=[_npc_view()],
                 current_turn_index=4,
         )
             )
 
-    assert "房梁暗格里藏着盐路账册摹本" not in gateway.calls[0][
-        "input_data"
-    ]["settings_json"]
-
-
-class _CapturingGateway:
-    def __init__(self):
-        self.calls = []
-
-    def run(self, **kwargs):
-        self.calls.append(kwargs)
-        if kwargs.get("on_attempt_start") is not None:
-            kwargs["on_attempt_start"](1)
-        result = kwargs["output_schema"].model_validate({
-            "turn_focus": "追问旧手稿线索。",
-            "facts": [],
-        })
-        if kwargs.get("output_validator") is not None:
-            kwargs["output_validator"](result)
-        return result
+    assert [excerpt.text for excerpt in result.retrieved_context.confirmed_history_excerpts] == [
+        "顾阁主说盐帮正在客栈外搜查。",
+    ]
+    setting, = result.retrieved_context.world_settings
+    assert setting.public_facts == ["盐帮暗哨曾在楼下盯防。"]
+    assert "房梁暗格" not in result.retrieved_context.model_dump_json()
 
 
 def _seed_continuity_update(
@@ -389,7 +365,6 @@ def _seed_continuity_update(
 
 
 def _build_manuscript_context(
-    gateway,
     history_store,
     continuity_store,
     setting_store,
@@ -397,12 +372,10 @@ def _build_manuscript_context(
     excluded=frozenset(),
 ):
     return ContextFactsService(
-        gateway, history_store, continuity_store, setting_store, npc_store
+        history_store, continuity_store, setting_store, npc_store
     ).build(ContextFactsInput(
         user_input="我继续研究旧手稿的怪圈符号。",
-        core_memory=_core_memory(),
         current_state=_state(),
-        scene_summaries=[],
         matched_anchors=[],
         npc_profiles=[],
         current_turn_index=11,
@@ -412,7 +385,6 @@ def _build_manuscript_context(
 
 @pytest.mark.parametrize("excluded", [frozenset(), frozenset({10})])
 def test_context_facts_continuity_input_uses_update_prose_not_current_state(excluded):
-    gateway = _CapturingGateway()
     with (
         open_confirmed_history_store() as store,
         open_continuity_store() as continuity_store,
@@ -427,15 +399,17 @@ def test_context_facts_continuity_input_uses_update_prose_not_current_state(excl
         )
         item = _seed_continuity_update(continuity_store)
         result = _build_manuscript_context(
-            gateway, store, continuity_store, setting_store, npc_store, excluded
+            store, continuity_store, setting_store, npc_store, excluded
         )
 
-    projected = gateway.calls[0]["input_data"]["continuity_json"]
-    payload = json.loads(projected)
-    assert payload["source_evidence"] == ([] if excluded else [
-        {"evidence_id": "turn_10_p002", "text": "旧手稿只有怪圈符号。"}
+    payload = result.retrieved_context.model_dump(mode="json", exclude_none=True)
+    assert [
+        excerpt for excerpt in payload["confirmed_history_excerpts"]
+        if excerpt["evidence_id"] == "turn_10_p002"
+    ] == ([] if excluded else [
+        {"evidence_id": "turn_10_p002", "turn_index": 10, "text": "旧手稿只有怪圈符号。"}
     ])
-    assert payload["items"] == [{
+    assert payload["active_continuity"] == [{
         "id": item.id,
         "kind": "open_thread",
         "subject": "旧手稿的怪圈符号",
@@ -443,15 +417,13 @@ def test_context_facts_continuity_input_uses_update_prose_not_current_state(excl
         "source_evidence_ids": [] if excluded else ["turn_10_p002"],
         "entities": ["旧手稿"],
     }]
-    assert "鹈鹕号" not in projected
-    assert "current_state" not in projected
+    assert "current_state" not in payload["active_continuity"][0]
     assert result.continuity_warnings == []
     assert result.continuity.items[0].item.id == item.id
 
 
-@pytest.mark.parametrize("remaining_source", [None, "setting", "npc"])
-def test_first_turn_only_extracts_when_other_context_remains(remaining_source):
-    gateway = _CapturingGateway()
+@pytest.mark.parametrize("remaining_source", [None, "setting"])
+def test_opening_window_excludes_prose_but_retains_public_setting(remaining_source):
     with (
         open_confirmed_history_store() as history,
         open_continuity_store() as continuity,
@@ -466,28 +438,20 @@ def test_first_turn_only_extracts_when_other_context_remains(remaining_source):
                 kind="location", name="客栈上房", summary="客栈二层临街的上房。",
                 public_facts=["正对码头。"], created_turn=0,
             ))
-        result = ContextFactsService(gateway, history, continuity, settings, npcs).build(
+        result = ContextFactsService(history, continuity, settings, npcs).build(
             ContextFactsInput(
                 user_input="在客栈上房问顾晚棠。",
-                core_memory=_core_memory(), current_state=_state(),
+                current_state=_state(),
                 current_turn_index=1, exclude_turn_indices=frozenset({0}),
-                npc_profiles=[_npc_view()] if remaining_source == "npc" else [],
             ),
         )
 
     assert not result.history_evidence.hits
-    assert not result.context_facts.facts
-    if remaining_source is None:
-        assert not gateway.calls
-    else:
-        inputs = gateway.calls[0]["input_data"]
-        assert json.loads(inputs["confirmed_history_json"]) == []
-        key = "settings_json" if remaining_source == "setting" else "npc_profiles_json"
-        assert json.loads(inputs[key])
+    assert result.retrieved_context.confirmed_history_excerpts == []
+    assert bool(result.retrieved_context.world_settings) == (remaining_source == "setting")
 
 
 def test_context_facts_continuity_input_reports_missing_update_evidence():
-    gateway = _CapturingGateway()
     with (
         open_confirmed_history_store() as store,
         open_continuity_store() as continuity_store,
@@ -504,14 +468,11 @@ def test_context_facts_continuity_input_reports_missing_update_evidence():
             continuity_store, evidence_ids=("turn_10_p099",)
         )
         result = _build_manuscript_context(
-            gateway, store, continuity_store, setting_store, npc_store
+            store, continuity_store, setting_store, npc_store
         )
 
-    projected = gateway.calls[0]["input_data"]["continuity_json"]
-    payload = json.loads(projected)
-    assert payload["source_evidence"] == []
-    assert payload["items"][0]["source_evidence_ids"] == []
-    assert "鹈鹕号" not in projected
+    payload = result.retrieved_context.model_dump(mode="json", exclude_none=True)
+    assert payload["active_continuity"][0]["source_evidence_ids"] == []
     assert [warning.code for warning in result.continuity_warnings] == [
         "continuity_source_missing"
     ]
@@ -519,7 +480,6 @@ def test_context_facts_continuity_input_reports_missing_update_evidence():
 
 
 def test_context_facts_continuity_input_rejects_rewritten_update_evidence():
-    gateway = _CapturingGateway()
     with (
         open_confirmed_history_store() as store,
         open_continuity_store() as continuity_store,
@@ -566,14 +526,11 @@ def test_context_facts_continuity_input_rejects_rewritten_update_evidence():
             scene_text="码头传来无灯货船的传闻。\n\n柯岚正在誊录特许印签。",
         )
         result = _build_manuscript_context(
-            gateway, store, continuity_store, setting_store, npc_store
+            store, continuity_store, setting_store, npc_store
         )
 
-    projected = gateway.calls[0]["input_data"]["continuity_json"]
-    payload = json.loads(projected)
-    assert payload["source_evidence"] == []
-    assert payload["items"][0]["source_evidence_ids"] == []
-    assert "码头传来无灯货船" not in projected
+    payload = result.retrieved_context.model_dump(mode="json", exclude_none=True)
+    assert payload["active_continuity"][0]["source_evidence_ids"] == []
     assert [warning.code for warning in result.continuity_warnings] == [
         "continuity_source_stale"
     ]
@@ -581,7 +538,6 @@ def test_context_facts_continuity_input_rejects_rewritten_update_evidence():
 
 
 def test_context_facts_continuity_input_rejects_non_scene_and_wrong_turn_evidence():
-    gateway = _CapturingGateway()
     with (
         open_confirmed_history_store() as store,
         open_continuity_store() as continuity_store,
@@ -620,13 +576,11 @@ def test_context_facts_continuity_input_rejects_non_scene_and_wrong_turn_evidenc
             evidence=[("turn_10_input", None), ("turn_9_p001", None)],
         )
         result = _build_manuscript_context(
-            gateway, store, continuity_store, setting_store, npc_store
+            store, continuity_store, setting_store, npc_store
         )
 
-    projected = gateway.calls[0]["input_data"]["continuity_json"]
-    payload = json.loads(projected)
-    assert payload["source_evidence"] == []
-    assert payload["items"][0]["source_evidence_ids"] == []
+    payload = result.retrieved_context.model_dump(mode="json", exclude_none=True)
+    assert payload["active_continuity"][0]["source_evidence_ids"] == []
     assert [warning.code for warning in result.continuity_warnings] == [
         "continuity_source_stale",
         "continuity_source_stale",
@@ -636,7 +590,6 @@ def test_context_facts_continuity_input_rejects_non_scene_and_wrong_turn_evidenc
 
 
 def test_context_facts_continuity_input_omits_state_without_update():
-    gateway = _CapturingGateway()
     with (
         open_confirmed_history_store() as store,
         open_continuity_store() as continuity_store,
@@ -651,14 +604,11 @@ def test_context_facts_continuity_input_omits_state_without_update():
         )
         _seed_continuity_update(continuity_store, with_update=False)
         result = _build_manuscript_context(
-            gateway, store, continuity_store, setting_store, npc_store
+            store, continuity_store, setting_store, npc_store
         )
 
-    projected = gateway.calls[0]["input_data"]["continuity_json"]
-    payload = json.loads(projected)
-    assert payload["source_evidence"] == []
-    assert payload["items"][0]["source_evidence_ids"] == []
-    assert "鹈鹕号" not in projected
+    payload = result.retrieved_context.model_dump(mode="json", exclude_none=True)
+    assert payload["active_continuity"][0]["source_evidence_ids"] == []
     assert result.continuity_warnings == []
 
 
@@ -666,6 +616,7 @@ def test_project_continuity_input_deduplicates_source_evidence():
     continuity = ContinuityInput(
         source_evidence=[ContinuitySourceParagraph(
             evidence_id="turn_2_p001",
+            turn_index=2,
             text="正文。",
         )],
         items=[
@@ -696,59 +647,6 @@ def test_project_continuity_input_deduplicates_source_evidence():
         ["turn_2_p001"],
     ]
     assert json.loads(project_continuity_input(continuity)) == payload
-
-
-def test_context_extractor_defers_duplicate_history_text_to_continuity():
-    gateway = _CapturingGateway()
-    input_data = ContextExtractorInput(
-        user_input="研究旧手稿。",
-        core_memory=_core_memory(),
-        current_state=_state(),
-        scene_summaries=[],
-        history_evidence=ContextHistoryEvidenceSet(hits=[ContextHistoryHit(
-            evidence_id="turn_10_p002",
-            source_type="scene_paragraph",
-            turn_index=10,
-            scene_id="scene_010",
-            paragraph_index=2,
-            text="旧手稿只有怪圈符号。",
-            context_after=[{
-                "evidence_id": "turn_10_p003",
-                "text": "文书末尾有签名。",
-            }],
-            matched_intent_ids=["i1"],
-            score=0.5,
-        )]),
-        continuity=ContinuityInput(
-            source_evidence=[ContinuitySourceParagraph(
-                evidence_id="turn_10_p002",
-                text="旧手稿只有怪圈符号。",
-            )],
-            items=[ContinuityInputItem(
-                id="c1",
-                kind="open_thread",
-                subject="旧手稿",
-                premise="导师手记与旧手稿符号一致。",
-                source_evidence_ids=["turn_10_p002"],
-            )],
-        ),
-        settings=SettingSelection(),
-        npc_profiles=[],
-    )
-
-    ContextExtractor(gateway).extract(input_data)
-
-    history = json.loads(gateway.calls[0]["input_data"]["confirmed_history_json"])
-    assert history[0]["evidence_id"] == "turn_10_p002"
-    assert history[0]["text_in_continuity"] is True
-    assert "text" not in history[0]
-    assert history[0]["context_after"] == [
-        {"evidence_id": "turn_10_p003", "text": "文书末尾有签名。"}
-    ]
-    continuity = json.loads(gateway.calls[0]["input_data"]["continuity_json"])
-    assert continuity["source_evidence"] == [
-        {"evidence_id": "turn_10_p002", "text": "旧手稿只有怪圈符号。"}
-    ]
 
 
 def test_setting_retriever_limits_and_never_exposes_hidden_facts():
@@ -790,38 +688,3 @@ def test_setting_retriever_limits_and_never_exposes_hidden_facts():
     payload = json.loads(projected)
     assert len(payload) == 4
     assert all("hidden_facts" not in item for item in payload)
-
-def _context_extractor_input(*, evidence_ids=("e1",)):
-    hits = [
-        ContextHistoryHit(
-            evidence_id="e1",
-            source_type="scene_paragraph",
-            turn_index=1,
-            scene_id="scene_001",
-            paragraph_index=1,
-            text="顾晚棠说明账册不在身上。",
-            matched_intent_ids=["i1"],
-            score=0.5,
-        )
-    ]
-    return ContextExtractorInput(
-        user_input="问顾晚棠账册下落。",
-        core_memory=_core_memory(),
-        current_state=_state(),
-        scene_summaries=[],
-        history_evidence=ContextHistoryEvidenceSet(hits=hits),
-        continuity=ContinuityInput(),
-        settings=SettingSelection(),
-        npc_profiles=[],
-    )
-
-def test_context_extractor_provider_failure_propagates():
-    from app.core.llm.errors import LLMProviderError
-
-    class FailingGateway:
-        def run(self, **kwargs):
-            raise LLMProviderError("provider down")
-
-    extractor = ContextExtractor(FailingGateway())
-    with pytest.raises(LLMProviderError):
-        extractor.extract(_context_extractor_input())

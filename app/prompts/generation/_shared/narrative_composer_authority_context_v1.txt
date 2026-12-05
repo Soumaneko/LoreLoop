@@ -12,7 +12,7 @@
 {current_state_json}
 ```
 
-## Context Facts
+## 检索上下文
 
 ```json
 {context_facts_json}

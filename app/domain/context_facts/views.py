@@ -6,8 +6,48 @@ from app.domain.context_facts.schemas import (
     ContextFactSet,
     ContextHistoryEvidenceSet,
     ContinuityInput,
+    RetrievedContext,
+    RetrievedExcerpt,
+    RetrievedSetting,
     SettingSelection,
 )
+
+
+def build_retrieved_context(
+    history: ContextHistoryEvidenceSet,
+    continuity: ContinuityInput,
+    settings: SettingSelection,
+) -> RetrievedContext:
+    excerpts: dict[str, RetrievedExcerpt] = {}
+
+    def add(evidence_id: str, turn_index: int, text: str, original_chars: int | None = None) -> None:
+        existing = excerpts.get(evidence_id)
+        if existing is not None and (
+            existing.text_truncated is None
+            or (original_chars is not None and len(existing.text) >= len(text))
+        ):
+            return
+        excerpts[evidence_id] = RetrievedExcerpt(
+            evidence_id=evidence_id, turn_index=turn_index, text=text,
+            text_truncated=True if original_chars is not None else None,
+            original_text_chars=original_chars,
+        )
+
+    for paragraph in continuity.source_evidence:
+        add(paragraph.evidence_id, paragraph.turn_index, paragraph.text)
+    for hit in history.hits:
+        add(hit.evidence_id, hit.turn_index, hit.text, hit.original_text_chars)
+        for paragraph in (*hit.context_before, *hit.context_after, *hit.supporting_evidence):
+            turn = paragraph.turn_index if paragraph.turn_index is not None else hit.turn_index
+            add(paragraph.evidence_id, turn, paragraph.text)
+
+    return RetrievedContext(
+        confirmed_history_excerpts=sorted(
+            excerpts.values(), key=lambda excerpt: (excerpt.turn_index, excerpt.evidence_id),
+        ),
+        active_continuity=continuity.items,
+        world_settings=[RetrievedSetting.model_validate(item) for item in project_settings_payload(settings)],
+    )
 
 
 def project_context_facts(context_facts: ContextFactSet) -> str:

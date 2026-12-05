@@ -1,13 +1,9 @@
-from .extractor import ContextExtractor
 from .continuity_bridge import ContinuityHistoryBridge
 from .diversity import HistoryDiversityPolicy
 from .intent_builder import build_context_search_plan
 from .retriever import ContextHistoryRetriever
 from .schemas import (
-    ContextExtractorInput,
     ContextFact,
-    ContextFactDraft,
-    ContextFactDraftSet,
     ContextFactSet,
     ContextFactsInput,
     ContextFactsResult,
@@ -20,6 +16,7 @@ from .schemas import (
     ContinuityInputItem,
     ContinuityInputWarning,
     ContinuitySourceParagraph,
+    RetrievedContext,
     SettingMatch,
     SettingSelection,
 )
@@ -27,11 +24,7 @@ from .service import ContextFactsService
 from .setting_retriever import SettingRetriever
 
 __all__ = [
-    "ContextExtractor",
-    "ContextExtractorInput",
     "ContextFact",
-    "ContextFactDraft",
-    "ContextFactDraftSet",
     "ContextFactSet",
     "ContextFactsInput",
     "ContextFactsResult",
@@ -48,6 +41,7 @@ __all__ = [
     "ContinuityInputItem",
     "ContinuityInputWarning",
     "ContinuitySourceParagraph",
+    "RetrievedContext",
     "SettingMatch",
     "SettingRetriever",
     "SettingSelection",

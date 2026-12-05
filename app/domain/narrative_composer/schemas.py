@@ -4,7 +4,7 @@ import hashlib
 
 from pydantic import BaseModel, Field
 
-from app.domain.context_facts.schemas import ContextFactSet
+from app.domain.context_facts.schemas import ContextFactSet, RetrievedContext
 from app.domain.core_memory.schemas import CoreMemory
 from app.domain.current_state.schemas import CurrentState
 from app.domain.director.schemas import DirectorStageResult
@@ -20,6 +20,7 @@ class NarrativeComposerContext(BaseModel):
     current_state: CurrentState
     action_judgments: list[ActionJudgment] = Field(default_factory=list)
     core_memory: CoreMemory
+    retrieved_context: RetrievedContext | None = None
     context_facts: ContextFactSet = Field(
         default_factory=lambda: ContextFactSet(
             turn_focus="No Context Facts",

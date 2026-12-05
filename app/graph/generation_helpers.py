@@ -5,7 +5,7 @@ from typing import Any
 
 from app.core.cancellation import commit_if_not_cancelled
 from app.core.llm.token_usage import get_trace_token_usage
-from app.domain.context_facts.schemas import ContextFactSet
+from app.domain.context_facts.schemas import RetrievedContext
 from app.domain.core_memory.schemas import CoreMemory
 from app.domain.current_state.schemas import CurrentState
 from app.domain.director.schemas import DirectorStageResult
@@ -43,7 +43,7 @@ def extract_generation_prefix(state: GenerationState) -> GenerationPrefixSnapsho
     action_parse_result = state.get("action_parse_result")
     raw_action_parse_result = state.get("raw_action_parse_result") or action_parse_result
     action_self_check_result = state.get("action_self_check_result")
-    context_facts = state.get("context_facts")
+    retrieved_context = state.get("retrieved_context")
     context_search_plan = state.get("context_search_plan")
     context_history_evidence = state.get("context_history_evidence")
     continuity_selection = state.get("continuity_selection")
@@ -54,13 +54,10 @@ def extract_generation_prefix(state: GenerationState) -> GenerationPrefixSnapsho
     touched_event_candidates = state.get("touched_event_candidates") or []
     modifier_batch = state.get("modifier_batch")
 
-    events = state.get("events", [])
     has_action_context_fallback = bool(
         state.get("action_extract_fallback")
-        or state.get("context_extract_failed")
-        or any(event.get("step") == "context_extract_failed" for event in events)
         or action_parse_result is None
-        or context_facts is None
+        or retrieved_context is None
     )
 
     has_modifier_fallback = bool(state.get("roll_modifier_fallback"))
@@ -73,7 +70,7 @@ def extract_generation_prefix(state: GenerationState) -> GenerationPrefixSnapsho
         action_parse_result=action_parse_result,
         raw_action_parse_result=raw_action_parse_result,
         action_self_check_result=action_self_check_result,
-        context_facts=context_facts,
+        retrieved_context=retrieved_context,
         context_search_plan=context_search_plan,
         context_history_evidence=context_history_evidence,
         continuity_selection=continuity_selection,
@@ -96,7 +93,7 @@ def hydrate_generation_prefix(
         "action_parse_result": snapshot.action_parse_result,
         "raw_action_parse_result": snapshot.raw_action_parse_result,
         "action_self_check_result": snapshot.action_self_check_result,
-        "context_facts": snapshot.context_facts,
+        "retrieved_context": snapshot.retrieved_context,
         "context_search_plan": snapshot.context_search_plan,
         "context_history_evidence": snapshot.context_history_evidence,
         "continuity_selection": snapshot.continuity_selection,
@@ -131,7 +128,7 @@ def assemble_narrative_context(
     current_state: CurrentState,
     action_judgments: list[ActionJudgment],
     core_memory: CoreMemory,
-    context_facts: ContextFactSet | None = None,
+    retrieved_context: RetrievedContext,
     npc_profiles: list[NPCProfileDirectorView] | None = None,
     director_stage: DirectorStageResult | None = None,
     engaged_events: list | None = None,
@@ -141,8 +138,7 @@ def assemble_narrative_context(
         current_state=current_state,
         action_judgments=action_judgments,
         core_memory=core_memory,
-        context_facts=context_facts
-        or ContextFactSet(turn_focus="No Context Facts", facts=[]),
+        retrieved_context=retrieved_context,
         npc_profiles=npc_profiles or [],
         director_stage=director_stage,
         engaged_events=engaged_events or [],

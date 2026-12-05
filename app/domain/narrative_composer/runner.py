@@ -121,7 +121,11 @@ def _base_input(
         "current_state_json": project_current_state(context.current_state),
         "user_input": context.user_input,
         "action_judgments_json": json.dumps(judgments_data, ensure_ascii=False, indent=2),
-        "context_facts_json": project_context_facts(context.context_facts),
+        "context_facts_json": (
+            context.retrieved_context.model_dump_json(indent=2, exclude_none=True)
+            if context.retrieved_context is not None
+            else project_context_facts(context.context_facts)
+        ),
         "npc_profiles_json": project_npc_profiles(context.npc_profiles),
         "director_stage_json": json.dumps(
             (

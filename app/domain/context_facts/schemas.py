@@ -1,15 +1,13 @@
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.domain.action.schemas import ActionRetrievalTopic, Anchor
 from app.domain.confirmed_history.schemas import HistorySource
 from app.domain.continuity import ContinuityKind, ContinuitySelection
-from app.domain.core_memory.schemas import CoreMemory
 from app.domain.current_state.schemas import CurrentState
 from app.domain.npc_profile.field_history import NPCFieldHistoryName
 from app.domain.npc_profile.schemas import NPCProfileDirectorView
-from app.domain.scene_summary.schemas import SceneSummary
 from app.domain.world_setting.schemas import SettingKind
 
 
@@ -31,19 +29,9 @@ class ContextFact(BaseModel):
     evidence_ids: list[str] = Field(default_factory=list, max_length=4)
 
 
-class ContextFactDraft(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    holder: str = Field(min_length=1)
-    source: str = Field(min_length=1)
-    fact: str = Field(min_length=1)
-    evidence_ids: list[str] = Field(default_factory=list, max_length=4)
-
-    def render_fact(self) -> str:
-        return f"{self.holder.strip()}已知({self.source.strip()}): {self.fact.strip()}"
-
-
 class ContextFactSet(BaseModel):
+    """Legacy input shape for pending drafts and narrative replay fixtures."""
+
     model_config = ConfigDict(extra="forbid")
 
     turn_focus: str = Field(min_length=1)
@@ -55,62 +43,6 @@ class ContextFactSet(BaseModel):
         if len(fact_ids) != len(set(fact_ids)):
             raise ValueError("fact_id values must be unique")
         return self
-
-    @classmethod
-    def from_drafts(
-        cls,
-        *,
-        turn_focus: str,
-        facts: list[ContextFactDraft],
-        known_evidence_ids: set[str] | None = None,
-    ) -> "ContextFactSet":
-        drafts = [
-            ContextFactDraft.model_validate(fact)
-            for fact in facts
-        ]
-        if known_evidence_ids is not None:
-            unknown = sorted({
-                evidence_id
-                for fact in drafts
-                for evidence_id in fact.evidence_ids
-                if evidence_id not in known_evidence_ids
-            })
-            if unknown:
-                raise ValueError(
-                    f"unknown context history evidence IDs: {', '.join(unknown)}"
-                )
-        return cls(
-            turn_focus=turn_focus,
-            facts=[
-                ContextFact(
-                    fact_id=f"f{index}",
-                    fact=fact.render_fact(),
-                    evidence_ids=list(fact.evidence_ids),
-                )
-                for index, fact in enumerate(drafts, start=1)
-            ],
-        )
-
-
-class ContextFactDraftSet(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    turn_focus: str = Field(min_length=1)
-    facts: list[ContextFactDraft] = Field(default_factory=list, max_length=12)
-
-
-class ContextFactDraftSetLoose(BaseModel):
-    """Gateway-only loose container so per-fact salvage can keep valid facts.
-
-    The prompt still displays :class:`ContextFactDraftSet`; detailed per-fact
-    validation (blank fields, evidence IDs, count) runs in
-    ``ContextExtractor.output_validator``.
-    """
-
-    model_config = ConfigDict(extra="allow")
-
-    turn_focus: str | None = None
-    facts: list[Any] = Field(default_factory=list)
 
 
 class ContextSearchEntity(BaseModel):
@@ -151,6 +83,7 @@ class SupportingEvidence(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     evidence_id: str = Field(min_length=1)
+    turn_index: int | None = Field(default=None, ge=0)
     text: str = Field(min_length=1)
 
 
@@ -158,6 +91,7 @@ class AdjacentEvidence(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     evidence_id: str = Field(min_length=1)
+    turn_index: int | None = Field(default=None, ge=0)
     text: str = Field(min_length=1)
 
 
@@ -308,7 +242,7 @@ class SettingMatch(BaseModel):
 
 
 class SettingSelection(BaseModel):
-    """Bounded selection of relevant public World Settings for the extractor."""
+    """Bounded selection of relevant public World Settings for retrieval."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -322,15 +256,16 @@ class ContinuitySourceParagraph(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     evidence_id: str = Field(min_length=1)
+    turn_index: int = Field(ge=0)
     text: str = Field(min_length=1)
 
 
 class ContinuityInputItem(BaseModel):
-    """A selected continuity item projected for the Context Facts extractor.
+    """A selected continuity item projected for downstream consumers.
 
     The accumulated ``current_state`` transcript is deliberately absent: the
     raw source paragraphs bound to the item's most recent update replace it, so
-    the extractor reads primary prose instead of a synthesized (and potentially
+    downstream stages read primary prose instead of a synthesized (and potentially
     contaminated) state. ``source_evidence_ids`` reference the deduplicated
     paragraphs carried by the enclosing :class:`ContinuityInput`; items with no
     update carry no state and no paragraph references.
@@ -364,7 +299,7 @@ class ContinuityInput(BaseModel):
 
 
 class ContinuityInputWarning(BaseModel):
-    """A continuity paragraph that could not be resolved for the extractor."""
+    """A continuity paragraph that could not be resolved for retrieval."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -372,26 +307,39 @@ class ContinuityInputWarning(BaseModel):
     message: str = Field(min_length=1)
 
 
-class ContextExtractorInput(BaseModel):
+class RetrievedExcerpt(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    user_input: str = Field(min_length=1)
-    core_memory: CoreMemory
-    current_state: CurrentState
-    scene_summaries: list[SceneSummary] = Field(default_factory=list)
-    history_evidence: ContextHistoryEvidenceSet
-    continuity: ContinuityInput
-    settings: SettingSelection = Field(default_factory=SettingSelection)
-    npc_profiles: list[NPCProfileDirectorView] = Field(default_factory=list)
+    evidence_id: str
+    turn_index: int = Field(ge=0)
+    text: str = Field(min_length=1)
+    text_truncated: Literal[True] | None = None
+    original_text_chars: int | None = Field(default=None, ge=1)
+
+
+class RetrievedSetting(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    setting_id: str
+    kind: SettingKind
+    name: str
+    summary: str
+    public_facts: list[str] = Field(default_factory=list)
+
+
+class RetrievedContext(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    confirmed_history_excerpts: list[RetrievedExcerpt] = Field(default_factory=list)
+    active_continuity: list[ContinuityInputItem] = Field(default_factory=list)
+    world_settings: list[RetrievedSetting] = Field(default_factory=list)
 
 
 class ContextFactsInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     user_input: str = Field(min_length=1)
-    core_memory: CoreMemory
     current_state: CurrentState
-    scene_summaries: list[SceneSummary] = Field(default_factory=list)
     matched_anchors: list[Anchor] = Field(default_factory=list)
     retrieval_topics: list[ActionRetrievalTopic] = Field(default_factory=list)
     npc_profiles: list[NPCProfileDirectorView] = Field(default_factory=list)
@@ -406,7 +354,7 @@ class ContextFactsResult(BaseModel):
     history_evidence: ContextHistoryEvidenceSet
     continuity: ContinuitySelection
     settings: SettingSelection = Field(default_factory=SettingSelection)
-    context_facts: ContextFactSet
+    retrieved_context: RetrievedContext
     continuity_warnings: list[ContinuityInputWarning] = Field(
         default_factory=list
     )

@@ -54,39 +54,29 @@ def test_generation_verbatim_window_drives_both_context_inputs(
             name="顾晚棠", role="万象阁阁主", last_scene_summary=prose[-1], last_scene_turn=2,
         ))
 
-    captured = {}
-
-    class Gateway:
-        def run(self, **kwargs):
-            captured.update(kwargs["input_data"])
-            kwargs["on_attempt_start"](1)
-            result = kwargs["output_schema"].model_validate({"turn_focus": "追问顾晚棠", "facts": []})
-            kwargs["output_validator"](result)
-            return result
+    def unexpected_gateway(state):
+        pytest.fail("deterministic retrieval used the model gateway")
 
     monkeypatch.setattr(generation_helpers, "RECENT_VERBATIM_TURNS", width)
-    monkeypatch.setattr(generation_nodes, "gateway_for", lambda state: Gateway())
+    monkeypatch.setattr(generation_nodes, "gateway_for", unexpected_gateway)
     state = generation_helpers.prepare_generation_state("追问顾晚棠", current_rules())
     try:
-        result = generation_nodes.extract_context_facts_node(state)
+        result = generation_nodes.retrieve_context_node(state)
         context = NarrativeComposerContext(
             user_input=state["user_input"], current_state=state["current_state"],
             core_memory=state["core_memory"], action_judgments=[],
+            retrieved_context=result["retrieved_context"],
         )
         composer_input = composer_context_input(context, state["recent_scenes"], state["turn_index"])
         scenes = json.loads(composer_input["recent_scenes_json"])
         assert [scene["turn_index"] for scene in scenes] == expected
         assert [scene["scene_text"] for scene in scenes] == [prose[i] for i in expected]
         assert {hit.turn_index for hit in result["context_history_evidence"].hits} == set(range(3)) - set(expected)
-        projected_summaries = json.loads(captured["scene_summaries_json"])
-        assert [item["content"] for item in projected_summaries] == (
-            [text for turn, text in enumerate(prose) if turn not in expected]
-            if width else ["合并摘要"]
+        retrieved = json.loads(composer_input["context_facts_json"])
+        assert {excerpt["turn_index"] for excerpt in retrieved["confirmed_history_excerpts"]} == (
+            set(range(3)) - set(expected)
         )
-        profile, = json.loads(captured["npc_profiles_json"])
-        assert profile["name"] == "顾晚棠"
-        assert profile.get("last_scene_turn") == (None if width else 2)
-        assert profile.get("last_scene_summary") == (None if width else prose[-1])
+        assert [profile.name for profile in result["context_fact_npc_profiles"]] == ["顾晚棠"]
         assert state["recent_summaries"][0].content == "合并摘要"
     finally:
         state["runtime_services"].stores.close()
@@ -196,13 +186,15 @@ def test_generate_turn_stream_forwards_state_events(campaign_runtime, monkeypatc
 def test_rewrite_saves_new_prose_with_selected_rules_and_outcome(configure_runtime_services, monkeypatch, feedback):
     from app.domain.action_judgment.schemas import ActionJudgment
     from app.domain.narrative_composer.schemas import NarrativeComposerResult
+    from app.domain.npc_profile.schemas import NPCProfile
     from app.tests.factories.domains import make_player_resolution
 
     runtime = get_campaign_runtime()
     state = make_default_state()
+    runtime.stores.npc_profile.upsert(NPCProfile(name="赵七"))
     judgment = ActionJudgment(
         action_id="A1", sequence=1, actor=[state.player.name], action_type="observe",
-        action_text="观察门外", resolution_source="roll", outcome_band="partial_success",
+        action_text="找赵七", resolution_source="roll", outcome_band="partial_success",
     )
     context = NarrativeComposerContext(
         user_input=judgment.action_text, current_state=state,
@@ -210,14 +202,27 @@ def test_rewrite_saves_new_prose_with_selected_rules_and_outcome(configure_runti
     )
     resolution = make_player_resolution()
     resolution.actions[0].action_text = judgment.action_text
-    source = make_pending_turn(context=context, state_before=state, player_resolution=resolution)
+    source = make_pending_turn(
+        user_input=judgment.action_text, context=context, state_before=state, player_resolution=resolution,
+    )
+    runtime.stores.confirmed_history.upsert_turn(
+        scene_id="opening", turn_index=0, user_input="", scene_text="赵七在门外留下新鲜脚印。",
+    )
     runtime.pending_turns.add(source)
+    runtime.pending_turns.clear()
+    runtime._restore_pending_transactions()
+    assert runtime.pending_turns.get(source.turn_id).context.retrieved_context is None
+
+    def assert_rebuilt(context):
+        excerpts = context.retrieved_context.confirmed_history_excerpts
+        assert [excerpt.text for excerpt in excerpts] == ["赵七在门外留下新鲜脚印。"]
 
     class Composer:
         def __init__(self, gateway):
             pass
 
         def compose(self, context, **kwargs):
+            assert_rebuilt(context)
             assert context.user_input == source.user_input
             assert context.action_judgments == [judgment]
             return NarrativeComposerResult(
@@ -243,7 +248,10 @@ def test_rewrite_saves_new_prose_with_selected_rules_and_outcome(configure_runti
             strategy="recompose", reason_code="causal_backbone_invalid",
             reasoning="因果关系需要重写。", rewrite_requirements=["保留原判定。"],
         )
-        monkeypatch.setattr(generation_graph.RewriteStrategySelector, "select", lambda *a, **kw: decision)
+        def select_strategy(self, *, context, **kwargs):
+            assert_rebuilt(context)
+            return decision
+        monkeypatch.setattr(generation_graph.RewriteStrategySelector, "select", select_strategy)
         monkeypatch.setattr(generation_nodes.NarrativeRecomposer, "recompose",
                             lambda self, context, request, **kw: Composer(None).compose(context))
         list(generation_graph.feedback_rewrite_stream(
@@ -262,6 +270,7 @@ def test_rewrite_saves_new_prose_with_selected_rules_and_outcome(configure_runti
     assert original.scene_result.director_usages == []
     runtime._restore_pending_transactions()
     restored = runtime.pending_turns.get(revised.turn_id)
+    assert_rebuilt(restored.context)
     assert restored.rules == original.rules
     assert restored.scene_result.npc_usages[0].name == "赵七"
     assert restored.scene_result.director_usages == ["event_1"]
@@ -326,7 +335,7 @@ def test_composer_npc_profiles_respect_disclosure_levels(
     tmp_path,
     monkeypatch,
 ):
-    from app.domain.context_facts.schemas import ContextFactSet
+    from app.domain.context_facts.schemas import RetrievedContext
     from app.domain.core_memory.schemas import CoreMemory
     from app.domain.current_state import (
         CurrentState,
@@ -396,7 +405,7 @@ def test_composer_npc_profiles_respect_disclosure_levels(
             resources=ResourcesState(inventory=[]),
         ),
         "action_judgments": [],
-        "context_facts": ContextFactSet(turn_focus="围绕码头。", facts=[]),
+        "retrieved_context": RetrievedContext(),
         "trace_id": "trace-gen",
         "short_term_memory": SimpleNamespace(recent_scenes=[]),
         "action_npc_profiles": [remote_npc, intimate_npc],
@@ -420,7 +429,7 @@ def test_composer_receives_engaged_event_actor_profiles(
     monkeypatch,
     actor_storage,
 ):
-    from app.domain.context_facts.schemas import ContextFactSet
+    from app.domain.context_facts.schemas import RetrievedContext
     from app.domain.core_memory.schemas import CoreMemory
     from app.domain.current_state import (
         CurrentState,
@@ -535,7 +544,7 @@ def test_composer_receives_engaged_event_actor_profiles(
             resources=ResourcesState(inventory=[]),
         ),
         "action_judgments": [],
-        "context_facts": ContextFactSet(turn_focus="围绕码头。", facts=[]),
+        "retrieved_context": RetrievedContext(),
         "trace_id": "trace-gen",
         "short_term_memory": SimpleNamespace(recent_scenes=[]),
         "director_stage": DirectorStageResult(
@@ -695,9 +704,10 @@ def test_feedback_rewrite_rejects_source_scene_text_over_pending_max_chars(
         runtime.pending_turns.remove(turn_id)
 
 
-def test_reroll_reuses_interpretation_but_saves_new_roll_and_variant(campaign_runtime, monkeypatch):
+@pytest.mark.parametrize("legacy_prefix", [False, True])
+def test_reroll_only_reuses_structured_prefix(campaign_runtime, monkeypatch, legacy_prefix):
     from app.domain.action.schemas import ActionParseResult, AtomicAction
-    from app.domain.context_facts.schemas import ContextFactSet
+    from app.domain.context_facts.schemas import RetrievedContext
     from app.domain.roll.resolver import RollResolver
     from app.domain.roll.schemas import RollResult, RollResultBatch
     from app.domain.roll_modifier.schemas import RollModifierBatch
@@ -711,10 +721,40 @@ def test_reroll_reuses_interpretation_but_saves_new_roll_and_variant(campaign_ru
     )])
     pending = make_pending_turn(user_input="攻击", prefix_snapshot=extract_generation_prefix({
         "action_parse_result": actions,
-        "context_facts": ContextFactSet(turn_focus="攻击敌人"),
+        "retrieved_context": RetrievedContext(),
         "modifier_batch": RollModifierBatch(),
     }))
     runtime.pending_turns.add(pending)
+    if legacy_prefix:
+        record, = runtime.history.pending_records()
+        payload = json.loads(record["payload_json"])
+        payload["prefix_snapshot"].pop("retrieved_context")
+        payload["prefix_snapshot"]["context_facts"] = {"turn_focus": "旧版转录", "facts": []}
+        runtime.history.save_pending(
+            turn_id=pending.turn_id, kind="turn", group_id=pending.group_id,
+            turn_index=pending.turn_index, payload=payload,
+        )
+    runtime.pending_turns.clear()
+    runtime._restore_pending_transactions()
+    pending = runtime.pending_turns.get(pending.turn_id)
+    assert (pending.prefix_snapshot.retrieved_context is None) == legacy_prefix
+
+    parse_count = 0
+
+    def parse(state):
+        nonlocal parse_count
+        parse_count += 1
+        return {"action_parse_result": actions}
+
+    class ModifierEvaluator:
+        last_warnings = []
+
+        def __init__(self, gateway):
+            pass
+
+        def evaluate(self, **kwargs):
+            return RollModifierBatch()
+
     values = iter([5, 20])
     def next_roll(self, *args, **kwargs):
         return RollResultBatch(dice_formula="1d20", dice_sides=20, total_rolls=1, results=[
@@ -727,14 +767,19 @@ def test_reroll_reuses_interpretation_but_saves_new_roll_and_variant(campaign_ru
             "context": NarrativeComposerContext(
                 user_input=state["user_input"], current_state=state["current_state"],
                 core_memory=state["core_memory"], action_judgments=state["action_judgments"],
+                retrieved_context=state["retrieved_context"],
             ),
             "outline": pending.outline,
             "scene_result": SceneWriterResult(scene_text=f"攻击判定：{judgment.outcome_band}"),
         }
     monkeypatch.setattr(RollResolver, "resolve", next_roll)
+    monkeypatch.setattr(generation_graph, "parse_action_node", parse)
+    monkeypatch.setattr(generation_nodes, "gateway_for", lambda state: None)
+    monkeypatch.setattr(generation_nodes, "RollModifierEvaluator", ModifierEvaluator)
     monkeypatch.setattr(generation_graph, "director_agent_stage_node", lambda state: {"director_stage": None})
     monkeypatch.setattr(generation_graph, "compose_narrative_node", compose)
     save_canon_validation({"enabled": True})
+    generation_graph.build_generation_graph.cache_clear()
     generation_graph.build_reroll_graph.cache_clear()
     try:
         variants = []
@@ -745,6 +790,8 @@ def test_reroll_reuses_interpretation_but_saves_new_roll_and_variant(campaign_ru
         assert [v.context.action_judgments[0].outcome_band for v in variants] == ["failure", "critical_success"]
         assert [v.scene_result.scene_text for v in variants] == ["攻击判定：failure", "攻击判定：critical_success"]
         assert all(v.rules == pending.rules for v in variants)
+        assert all(v.prefix_snapshot.retrieved_context == RetrievedContext() for v in variants)
+        assert parse_count == int(legacy_prefix)
         from app.runtime.settings import current_rules
         cache = runtime.generation_prefix_cache
         assert cache.get(runtime.generation_cache_epoch, pending.user_input, pending.rules) is not None
@@ -753,4 +800,5 @@ def test_reroll_reuses_interpretation_but_saves_new_roll_and_variant(campaign_ru
         assert [v.version_index for v in variants] == [2, 3]
         assert runtime.pending_turns.get(pending.turn_id).scene_result == pending.scene_result
     finally:
+        generation_graph.build_generation_graph.cache_clear()
         generation_graph.build_reroll_graph.cache_clear()

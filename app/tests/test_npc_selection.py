@@ -1,6 +1,6 @@
 import pytest
 
-from app.domain.context_facts.schemas import ContextFact, ContextFactSet
+from app.domain.context_facts.schemas import ContextHistoryEvidenceSet, RetrievedContext, RetrievedExcerpt
 from app.domain.current_state import WorldClock
 from app.domain.director import DirectorResourceRef
 from app.domain.director_event.schemas import DirectorActorRef, DirectorEvent
@@ -8,22 +8,24 @@ from app.domain.npc_profile.schemas import NPCProfile
 from app.domain.npc_profile.selection import (
     merge_profile_selections,
     select_profiles_by_active_events,
-    select_profiles_by_context_facts,
+    select_profiles_by_retrieved_context,
 )
 from app.tests.factories.stores import open_npc_profile_store
 
 
-@pytest.mark.parametrize("facts", [
-    ContextFactSet(turn_focus="观察", facts=[ContextFact(fact_id="f1", fact="顾晚棠在城门等候。")]),
-    ContextFactSet(turn_focus="主角向顾阁主交付旧书。"),
-    ContextFactSet(turn_focus="观察", facts=[ContextFact(fact_id="f1", fact="顾阁主在城门等候。")]),
-], ids=["canonical-name", "focus-alias", "fact-alias"])
-def test_context_selects_named_profiles_and_aliases(facts):
+@pytest.mark.parametrize("name", ["顾晚棠", "顾阁主", "戴帷帽的女子"])
+def test_context_selects_named_profiles_and_aliases(name):
     with open_npc_profile_store() as store:
-        profile = NPCProfile(name="顾晚棠", aliases=["顾阁主"])
+        profile = NPCProfile(name="顾晚棠", aliases=["顾阁主"], transient_aliases={"戴帷帽的女子": 1})
         store.upsert(profile)
         store.upsert(NPCProfile(name="无关路人"))
-        result = select_profiles_by_context_facts(context_facts=facts, npc_store=store)
+        result = select_profiles_by_retrieved_context(
+            retrieved_context=RetrievedContext(confirmed_history_excerpts=[
+                RetrievedExcerpt(evidence_id="turn_1_p001", turn_index=1, text=f"{name}在城门等候。")
+            ]),
+            history_evidence=ContextHistoryEvidenceSet(),
+            npc_store=store,
+        )
     assert [p.npc_id for p in result] == [profile.npc_id]
 
 

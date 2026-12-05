@@ -762,7 +762,7 @@ def _build_base_hit(
         after=1,
     )
     context_before = [
-        AdjacentEvidence(evidence_id=item.document_id, text=item.text)
+        AdjacentEvidence(evidence_id=item.document_id, turn_index=item.turn_index, text=item.text)
         for item in window
         if (
             item.document_id not in cluster_ids
@@ -772,7 +772,7 @@ def _build_base_hit(
         )
     ]
     context_after = [
-        AdjacentEvidence(evidence_id=item.document_id, text=item.text)
+        AdjacentEvidence(evidence_id=item.document_id, turn_index=item.turn_index, text=item.text)
         for item in window
         if (
             item.document_id not in cluster_ids
@@ -792,6 +792,7 @@ def _build_base_hit(
     supporting_evidence = [
         SupportingEvidence(
             evidence_id=member.document.document_id,
+            turn_index=member.document.turn_index,
             text=member.document.text,
         )
         for member in supporting_members

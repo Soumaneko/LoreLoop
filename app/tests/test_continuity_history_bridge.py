@@ -15,7 +15,6 @@ from app.domain.context_facts import (
     ContextSearchPlan,
     HistoryDiversityPolicy,
 )
-from app.domain.core_memory import CoreMemory
 from app.domain.current_state import CurrentState, PlayerState, SceneState
 from app.domain.context_facts.views import project_context_history_payload
 from app.domain.continuity import ContinuityHistoryLink, ContinuityItem
@@ -192,18 +191,6 @@ def test_relation_hit_competes_with_direct_without_claiming_direct_match(exclude
 
 
 def test_context_facts_service_wires_forward_bridge_into_history_retrieval():
-    class Gateway:
-        def run(self, **kwargs):
-            if "on_attempt_start" in kwargs and kwargs["on_attempt_start"] is not None:
-                kwargs["on_attempt_start"](1)
-            result = kwargs["output_schema"].model_validate({
-                "turn_focus": "追问苏念薇相关旧事。",
-                "facts": [],
-            })
-            if "output_validator" in kwargs and kwargs["output_validator"] is not None:
-                kwargs["output_validator"](result)
-            return result
-
     text = "那女人提醒他，姓周的看人不像是在看行情。"
     with (
         open_confirmed_history_store() as history_store,
@@ -232,14 +219,12 @@ def test_context_facts_service_wires_forward_bridge_into_history_retrieval():
         )
 
         result = ContextFactsService(
-            Gateway(),
             history_store,
             continuity_store,
             setting_store,
             npc_store,
         ).build(ContextFactsInput(
             user_input="回想苏念薇与姓周之人的事情。",
-            core_memory=CoreMemory(items=[]),
             current_state=CurrentState(
                 scene=SceneState(scene_id="scene_002", location="山脚"),
                 player=PlayerState(name="萧欢"),

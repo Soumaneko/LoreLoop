@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, model_validator
+
+from app.domain.context_facts.schemas import RetrievedContext
 
 
 DirectorPhase = Literal["generation", "confirmation"]
@@ -32,10 +34,16 @@ class DirectorObservation(BaseModel):
     core_memory: dict[str, Any]
     current_state: dict[str, Any]
     scene_facts: dict[str, Any] | None = None
-    context_facts: list[str] = Field(default_factory=list)
+    context_facts: RetrievedContext | list[str] = Field(default_factory=list)
     recent_summaries: list[dict[str, Any]] = Field(default_factory=list)
     resources: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
     recent_director_log: list[dict[str, Any]] = Field(default_factory=list)
+
+    @field_serializer("context_facts")
+    def _serialize_context_facts(self, context: RetrievedContext | list[str]):
+        if isinstance(context, RetrievedContext):
+            return context.model_dump(exclude_none=True)
+        return context
 
 
 class DirectorGuidance(BaseModel):

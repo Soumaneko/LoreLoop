@@ -10,6 +10,7 @@ from __future__ import annotations
 import uuid
 
 from app.core.text import normalize_compact_key
+from app.domain.context_facts.schemas import RetrievedContext
 from app.domain.core_memory.schemas import CoreMemory
 from app.domain.current_state.schemas import CurrentState
 from app.domain.director import (
@@ -51,7 +52,7 @@ class DirectorGenerationExecutor:
         core_memory: CoreMemory,
         current_state: CurrentState,
         user_input: str,
-        context_facts: list[str],
+        context_facts: RetrievedContext | list[str],
         recent_summaries: list[SceneSummary],
         turn_index: int,
         trace_id: str,
@@ -169,10 +170,11 @@ class DirectorGenerationExecutor:
                     guidance=guidance,
                     touched_event_ids=touched_event_ids,
                 ),
-                arguments_validator=lambda args: _get_engaged_event(
-                    event_store,
-                    args.event_id,
-                    touched_event_ids=touched_event_ids,
+                arguments_validator=lambda args: _engaged_event_actors(
+                    _get_engaged_event(
+                        event_store, args.event_id, touched_event_ids=touched_event_ids
+                    ).semantic_view()["actors"],
+                    args.actors,
                 ),
             )
         observation = DirectorObservation(
@@ -392,32 +394,7 @@ def _intrude_engaged_event(
         store, args.event_id, touched_event_ids=touched_event_ids
     )
     view = event.semantic_view()
-    # Event actors are never equal to this turn's participants. The Director
-    # must name which of the event's cast join the turn (arguments.actors is
-    # required, with [] meaning no NPCs), so only explicitly named actors enter the arranged
-    # participants that Composer (profile supplementation) and the confirmation
-    # identity clues read; unlisted cast never auto-enters.
-    wanted = {normalize_compact_key(name) for name in args.actors}
-    if "" in wanted:
-        raise ValueError("intrude_engaged_event actors must contain non-blank names")
-    available = {
-        normalize_compact_key(actor["name"])
-        for actor in view["actors"]
-    }
-    unknown = [
-        name for name in args.actors
-        if normalize_compact_key(name) not in available
-    ]
-    if unknown:
-        raise ValueError(
-            f"intrude_engaged_event actors not in event cast: {unknown!r}; "
-            f"use event actor names: {[actor['name'] for actor in view['actors']]!r}"
-        )
-    view["actors"] = [
-        actor
-        for actor in view["actors"]
-        if normalize_compact_key(actor.get("name") or "") in wanted
-    ]
+    view["actors"] = _engaged_event_actors(view["actors"], args.actors)
     payload = {
         **view,
         "stage": "engaged",
@@ -428,6 +405,20 @@ def _intrude_engaged_event(
         guidance=_require_generation_guidance(guidance),
         payload=payload,
     )
+
+
+def _engaged_event_actors(cast: list[dict], requested_names: list[str]) -> list[dict]:
+    wanted = {normalize_compact_key(name) for name in requested_names}
+    if "" in wanted:
+        raise ValueError("intrude_engaged_event actors must contain non-blank names")
+    available = {normalize_compact_key(actor["name"]) for actor in cast}
+    unknown = [name for name in requested_names if normalize_compact_key(name) not in available]
+    if unknown:
+        raise ValueError(
+            f"intrude_engaged_event actors not in event cast: {unknown!r}; "
+            f"use event actor names: {[actor['name'] for actor in cast]!r}"
+        )
+    return [actor for actor in cast if normalize_compact_key(actor["name"]) in wanted]
 
 
 def _require_generation_guidance(guidance: str | None) -> str:

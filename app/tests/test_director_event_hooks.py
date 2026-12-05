@@ -292,17 +292,27 @@ def test_intrude_engaged_event_selects_subset_of_cast(tmp_path):
     with stores.npc_profile as npc_store:
         assert collect_scheduled_npcs(stage.materials, npc_store, stores.director_npc) == []
 
-    # Reject the whole request even when only part of the selection is invalid;
-    # otherwise guidance can still introduce an actor missing from the payload.
-    for actors in (["不存在的演员"], [samuel.name, "不存在的演员"]):
-        with pytest.raises(ValueError, match="actors not in event cast") as exc:
-            _run(_gateway(actors))
-        assert samuel.name in str(exc.value)
-        assert trevor.name in str(exc.value)
+    for invalid_name, message in [
+        ("老板娘法雷", "actors not in event cast"),
+        (" ", "non-blank names"),
+    ]:
+        first = _gateway([samuel.name, invalid_name])
+        corrected = _gateway([samuel.name])
 
-    for actors in (["  "], [samuel.name, "\t"]):
-        with pytest.raises(ValueError, match="non-blank names"):
-            _run(_gateway(actors))
+        class RetryGateway:
+            def run(self, **kwargs):
+                kwargs["on_attempt_start"](1)
+                with pytest.raises(ValueError, match=message) as exc:
+                    first.run(**kwargs)
+                if invalid_name.strip():
+                    assert invalid_name in str(exc.value)
+                    assert samuel.name in str(exc.value)
+                    assert trevor.name in str(exc.value)
+                kwargs["on_attempt_start"](2)
+                return corrected.run(**kwargs)
+
+        stage, _decision = _run(RetryGateway())
+        assert [actor["name"] for actor in stage.materials[0].payload["actors"]] == [samuel.name]
 
     stage, _decision = _run(_gateway([f"  {samuel.name}  "]))
     assert [actor["name"] for actor in stage.materials[0].payload["actors"]] == [

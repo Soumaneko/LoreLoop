@@ -1166,6 +1166,9 @@ function tracePane(title, body) {
 
 function stepSummary(name, data) {
   if (name === "action_parsed") return `${data.action_parse_result?.atomic_actions?.length || 0} actions`;
+  if (name === "context_facts_done" && data.retrieved_context) {
+    return `${data.retrieved_context.confirmed_history_excerpts?.length || 0} excerpts`;
+  }
   if (name === "context_facts_done") return `${data.context_facts?.facts?.length || 0} facts`;
   if (name === "context_extract_failed") return "context extract failed";
   if (name === "director_agent_staged") return `${data.director_stage?.materials?.length || 0} materials`;

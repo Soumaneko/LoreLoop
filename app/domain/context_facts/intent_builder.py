@@ -167,11 +167,10 @@ def build_context_search_plan(
         if anchor.kind == "character":
             relevant_characters.append(entity)
 
+    player_entity = _resolve_entity(player_name, profile_entities)
     relationship_entities = _unique_entities([
-        _resolve_entity(player_name, profile_entities)
-        or ContextSearchEntity(name=player_name),
-        *relevant_characters,
-    ])[:5]
+        player_entity, *relevant_characters,
+    ])[:5] if player_entity is not None else []
     if len(relationship_entities) >= 2:
         intents.append(ContextSearchIntent(
             intent_id=f"i{len(intents) + 1}",

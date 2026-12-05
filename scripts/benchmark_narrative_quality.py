@@ -21,7 +21,7 @@ from app.core.ids import new_hex_id
 from app.core.llm import LLMGateway
 from app.core.llm.config import GatewayConfig, SharedGatewayFactory, create_gateway
 from app.core.llm.prompts import PromptLoader
-from app.domain.context_facts.schemas import ContextFactSet
+from app.domain.context_facts.schemas import ContextFactSet, RetrievedContext
 from app.domain.core_memory.schemas import CoreMemory
 from app.domain.current_state.schemas import CurrentState
 from app.domain.director.schemas import DirectorStageResult
@@ -62,6 +62,7 @@ class NarrativeTestCase(BaseModel):
     core_memory: CoreMemory
     current_state: CurrentState
     action_judgments: list[ActionJudgment] = Field(min_length=1)
+    retrieved_context: RetrievedContext | None = Field(default=None, exclude_if=lambda context: context is None)
     context_facts: ContextFactSet = Field(
         default_factory=lambda: ContextFactSet(turn_focus="No Context Facts", facts=[])
     )
@@ -208,6 +209,7 @@ def run_recording(
             current_state=case.current_state,
             action_judgments=case.action_judgments,
             core_memory=case.core_memory,
+            retrieved_context=case.retrieved_context,
             context_facts=case.context_facts,
             npc_profiles=case.npc_profiles,
             director_stage=case.director_stage,

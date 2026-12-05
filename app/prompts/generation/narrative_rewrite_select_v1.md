@@ -12,7 +12,7 @@
 
 # 权威顺序
 
-Player Input 决定玩家行动语义；Action Judgments 决定成败档位；CurrentState、CoreMemory、Context Facts、Profile、上一回合正文和导演约束决定既有世界事实。这些内容全部高于玩家的重写意见。玩家意见只能纠正未确认正文，不能直接改写上述权威输入。
+Player Input 决定玩家行动语义；Action Judgments 决定成败档位；CurrentState、CoreMemory、检索上下文、Profile、上一回合正文和导演约束决定既有世界事实。这些内容全部高于玩家的重写意见。玩家意见只能纠正未确认正文，不能直接改写上述权威输入。
 
 
 # 三种策略与 Reason Code 判定 
@@ -103,7 +103,7 @@ Player Input 决定玩家行动语义；Action Judgments 决定成败档位；Cu
 {core_memory_json}
 ```
 
-## Context Facts
+## 检索上下文
 
 ```json
 {context_facts_json}

@@ -13,7 +13,7 @@ from app.domain.action.parser import ActionParser
 from app.domain.action.schemas import ActionParseResult
 from app.domain.action.self_check import ActionSelfCheck
 from app.domain.context_facts import ContextFactsInput, ContextFactsService
-from app.domain.context_facts.schemas import ContextFactSet
+from app.domain.context_facts.schemas import RetrievedContext
 from app.domain.narrative_composer import (
     NarrativeComposerAgent,
     build_entity_retrieval_anchors,
@@ -47,7 +47,7 @@ from app.domain.director.scheduled import collect_scheduled_npcs
 from app.domain.npc_profile.selection import (
     merge_profile_selections,
     select_profiles_by_active_events,
-    select_profiles_by_context_facts,
+    select_profiles_by_retrieved_context,
 )
 from app.domain.npc_profile.schemas import NPCProfile
 from app.domain.npc_profile.workflows import gather_npc_profiles_from_state_and_anchors
@@ -88,18 +88,14 @@ def _composition_output_state(
     }
 
 
-def extract_context_facts_node(state: GenerationState) -> GenerationState:
+def retrieve_context_node(state: GenerationState) -> GenerationState:
     user_input = state.get("user_input") or ""
     if not user_input.strip():
         return {
-            "context_facts": ContextFactSet(
-                turn_focus="无玩家输入",
-                facts=[],
-            ),
+            "retrieved_context": RetrievedContext(),
             "context_search_plan": None,
             "context_history_evidence": None,
             "continuity_selection": None,
-            "context_extract_error": None,
             "context_fact_npc_profiles": [],
             "events": [{
                 "step": "context_facts_skipped",
@@ -112,27 +108,6 @@ def extract_context_facts_node(state: GenerationState) -> GenerationState:
 
     action_parse_result = state.get("action_parse_result")
     excluded = frozenset(scene.turn_index for scene in state.get("recent_scenes", ()))
-    summaries = list(state["scene_summaries"])
-    # A compacted summary cannot be split safely. Recover its older L1 sources.
-    mixed = [
-        summary for summary in summaries
-        if summary.level > 1
-        and any(summary.turn_start <= turn <= summary.turn_end for turn in excluded)
-    ]
-    if mixed:
-        oldest = min(summary.turn_start for summary in mixed)
-        newest = max(summary.turn_end for summary in mixed)
-        with state["runtime_services"].stores.scene_summary as summary_store:
-            older_sources = summary_store.list_l1_since(oldest - 1, through_turn=newest)
-        summaries.extend(
-            summary for summary in older_sources
-            if not any(
-                existing.turn_start <= summary.turn_start <= existing.turn_end
-                and not any(existing.turn_start <= turn <= existing.turn_end for turn in excluded)
-                for existing in state["scene_summaries"]
-            )
-            and any(source.turn_start <= summary.turn_start <= source.turn_end for source in mixed)
-        )
     with (
         state["runtime_services"].stores.confirmed_history as history_store,
         state["runtime_services"].stores.continuity as continuity_store,
@@ -140,7 +115,6 @@ def extract_context_facts_node(state: GenerationState) -> GenerationState:
         state["runtime_services"].stores.npc_profile as npc_profile_store,
     ):
         service = ContextFactsService(
-            gateway_for(state),
             history_store,
             continuity_store,
             setting_store,
@@ -149,9 +123,7 @@ def extract_context_facts_node(state: GenerationState) -> GenerationState:
         result = service.build(
             ContextFactsInput(
                 user_input=state["user_input"],
-                core_memory=state["core_memory"],
                 current_state=state["current_state"],
-                scene_summaries=summaries,
                 matched_anchors=state.get("matched_anchors", []),
                 retrieval_topics=(
                     action_parse_result.retrieval_topics
@@ -165,24 +137,7 @@ def extract_context_facts_node(state: GenerationState) -> GenerationState:
                 current_turn_index=state["next_turn_index"],
                 exclude_turn_indices=excluded,
             ),
-            trace_id=state["trace_id"],
         )
-
-    extractor = getattr(service, "extractor", None)
-    extract_error = None
-    extract_salvaged = False
-    if extractor is not None:
-        for warning in getattr(extractor, "last_warnings", []):
-            _diagnostics(state).warning(
-                source="context_extractor",
-                code=warning.code,
-                message=warning.message,
-                trace_id=state["trace_id"],
-                task="context_extract",
-                turn_index=state.get("next_turn_index") or state.get("turn_index"),
-            )
-        extract_error = getattr(extractor, "last_error", None)
-        extract_salvaged = bool(getattr(extractor, "last_salvaged", False))
 
     for warning in result.continuity_warnings:
         _diagnostics(state).warning(
@@ -190,19 +145,19 @@ def extract_context_facts_node(state: GenerationState) -> GenerationState:
             code=warning.code,
             message=warning.message,
             trace_id=state["trace_id"],
-            task="context_extract",
+            task="context_retrieval",
             turn_index=state.get("next_turn_index") or state.get("turn_index"),
         )
 
     with state["runtime_services"].stores.npc_profile as npc_store:
-        context_fact_npc_profiles = select_profiles_by_context_facts(
-            context_facts=result.context_facts,
+        context_fact_npc_profiles = select_profiles_by_retrieved_context(
+            retrieved_context=result.retrieved_context,
+            history_evidence=result.history_evidence,
             npc_store=npc_store,
         )
 
-    step = "context_extract_failed" if extract_error is not None else "context_facts_done"
     event_data = {
-        "context_facts": model_data(result.context_facts),
+        "retrieved_context": model_data(result.retrieved_context),
         "context_search_plan": model_data(result.search_plan),
         "context_history_evidence": model_data(
             result.history_evidence
@@ -214,20 +169,15 @@ def extract_context_facts_node(state: GenerationState) -> GenerationState:
             match.model_dump(mode="json")
             for match in result.settings.settings
         ],
-        "salvaged": extract_salvaged,
     }
-    if extract_error is not None:
-        event_data["error"] = extract_error
     return {
-        "context_facts": result.context_facts,
+        "retrieved_context": result.retrieved_context,
         "context_search_plan": result.search_plan,
         "context_history_evidence": result.history_evidence,
         "continuity_selection": result.continuity,
-        "context_extract_error": extract_error,
-        "context_extract_failed": extract_error is not None,
         "context_fact_npc_profiles": context_fact_npc_profiles,
         "events": [{
-            "step": step,
+            "step": "context_facts_done",
             "data": event_data,
         }],
     }
@@ -482,9 +432,7 @@ def director_agent_stage_node(state: GenerationState) -> GenerationState:
         core_memory=state["core_memory"],
         current_state=state["current_state"],
         user_input=state["user_input"],
-        context_facts=[
-            fact.fact for fact in state["context_facts"].facts
-        ],
+        context_facts=state["retrieved_context"],
         recent_summaries=state.get("recent_summaries", []),
         turn_index=state["turn_index"],
         trace_id=state["trace_id"],
@@ -628,7 +576,7 @@ def compose_narrative_node(state: GenerationState) -> GenerationState:
         current_state=state["current_state"],
         action_judgments=state["action_judgments"],
         core_memory=state["core_memory"],
-        context_facts=state["context_facts"],
+        retrieved_context=state["retrieved_context"],
         npc_profiles=[
             profile.disclosure_view() for profile in composer_profiles
         ],

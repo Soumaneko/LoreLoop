@@ -333,10 +333,9 @@ join -> deterministic ActionJudgments
      -> durable pending turn
 ```
 
-Action parsing completes first; Context extraction and roll evaluation then run
-in parallel. This ordering lets the Action Extractor provide its normalized
-retrieval topics to Context Facts without serializing Context extraction and roll
-evaluation. Roll modifiers are only evaluated for actions selected for a roll.
+Action parsing completes first. Deterministic context retrieval and roll evaluation
+then run in parallel. Retrieval uses the Action Extractor’s normalized topics.
+Roll modifiers are evaluated for actions selected for a roll.
 Python derives one `ActionJudgment` per parsed atomic action as soon as rolls are
 available; actions without a roll are automatic successes. These judgments
 contain the immutable outcome bands shown immediately to the player. The single
@@ -346,7 +345,7 @@ there is no independent LLM Turn Resolution stage.
 Before the graph starts, deterministic NPC selection admits at most 20 profiles
 whose canonical name or alias appears in the player input or CurrentState
 participants. Those profiles provide the action/Composer context and the
-matched entity anchors used by Context Facts. The Action Extractor produces
+matched entity anchors used by context retrieval. The Action Extractor produces
 atomic actions, at most eight compact retrieval topics, and any hidden Event IDs
 directly touched by the player input. Retrieval topics are compact semantic
 hints and represent one search dimension each. They are emitted immediately
@@ -358,11 +357,11 @@ structure and trims and de-duplicates topics; semantic topic quality remains the
 Action Extractor's responsibility rather than being filtered by surface-text
 comparison.
 
-After Context Facts are available, profile selection is expanded without loading
+After context retrieval, profile selection is expanded without loading
 the full profile store:
 
 - Composer receives the round-robin, deduplicated union of initial action
-  profiles, profiles named in Context Facts, and this turn's Director-arranged
+  profiles, profiles matched against retrieved text and matched entities, and this turn's Director-arranged
   participant profiles, at most 20;
 - Director receives those sources plus profiles linked to active Director
   Events, at most 20.
@@ -389,17 +388,15 @@ surface and projection modes, not narrative-quality modes. The only optional
 generation branch is Canon validation; when it is disabled, composition ends
 directly at pending-turn creation.
 
- Context Facts fail open only for LLM extraction failures: extraction failure is
- recorded diagnostically and the turn continues with an empty fact set.
- Deterministic retrieval, bridging, and NPC profile selection failures are
- integrity failures and propagate. Generation can write its pending journal
- and diagnostic/operation state. Director NPC introductions and disclosure
- upgrades remain staged inside that pending variant; generation does not update
- canonical world, profile, history, Continuity, Director, or Setting stores.
+Deterministic retrieval, bridging, and NPC profile selection failures propagate.
+Generation can write its pending journal and diagnostics. Director NPC
+introductions and disclosure upgrades remain staged inside that pending variant.
+Only confirmation can update canonical world, profile, history, Continuity,
+Director, or Setting stores.
 
 When a player triggers a **Reroll** (重新判定) on a pending turn, the pipeline
 reuses the verified upstream prefix via `GenerationPrefixSnapshot` (Action
-Extractor, Context Facts, and RollModifierEvaluator if non-fallback) and resumes
+Extractor, retrieved context, and RollModifierEvaluator if non-fallback) and resumes
 generation directly from the deterministic `RollResolver` node, saving upstream
 LLM calls. If a pending turn is discarded and the identical player input is
 resubmitted within the same canonical epoch, runtime `GenerationPrefixCache`
@@ -533,11 +530,11 @@ participant differences and clock arithmetic. The shared Scene Facts projection
 serves the other consumers, accepting additional prose input for the StateUpdater
 to keep these responsibilities separate.
 
-## 8. Confirmed History, Context Facts, and Canon Validation
+## 8. Confirmed History, Context Retrieval, and Canon Validation
 
 `ConfirmedHistoryStore` persists each confirmed player input and each confirmed
 scene paragraph as a stable `HistoryDocument`. Its trigram FTS5 index is the raw
-evidence foundation shared by Context Facts and Canon validation; Continuity
+evidence foundation shared by retrieved context and Canon validation; Continuity
 stores references to its scene-paragraph document IDs.
 
 `ContextFactsService` owns one generation graph node and internally performs:
@@ -550,46 +547,32 @@ deterministic ContextSearchPlan
 -> targeted ContinuityRetriever
 -> update-bound Continuity input projection
 -> deterministic SettingRetriever (at most 4 public World Setting views)
--> one ContextExtractor LLM call when incremental context is available
--> at most 12 compact facts
+-> compact RetrievedContext with history excerpts, active Continuity and public Settings
 ```
 
-Context Facts are an incremental context layer, not a restatement of inputs that
-downstream consumers already receive. The extractor is softly instructed to
-avoid spending fact slots on content already explicit in Core Memory,
-CurrentState, or the current player input, while retaining the freedom to cite
-those sources when needed to express a historical relation, knowledge boundary,
-or contextual conflict.
-
 Generation selects one verbatim recent scene by default, bounded by short-term
-memory capacity. The same ordered window goes to Composer and determines
-which exact turn indices are excluded from Context Facts. A zero-width window
-leaves history eligible for retrieval. Excluded turns cannot enter through
-direct hits, relation links, adjacent prose, or supporting evidence. Extractor
-inputs also omit summaries overlapping the window, recent NPC scene summaries,
-and update-bound Continuity prose covered by it. Older source summaries
-remain eligible when a compacted summary overlaps the window. Continuity item
-metadata and public Setting matches still contribute to extraction.
+memory capacity. The same ordered window goes to Composer and determines which
+turns are excluded from context retrieval. A zero-width window leaves those
+turns eligible for retrieval. Excluded turns cannot enter through direct hits,
+relation links, adjacent prose, supporting evidence, or update-bound Continuity
+prose. Continuity metadata and public Setting matches remain eligible.
 
-The `continuity_json` input is not the accumulated `current_state` snapshot.
 `ContextFactsService` keeps `ContinuityRetriever`'s item selection unchanged,
 then for each selected item fetches its most recent `update` lifecycle node
 (`ContinuityStore.latest_update_logs`, which never falls back to `create`,
 `resolve`, or `cancel`) and resolves those evidence IDs back to raw Confirmed
 History paragraphs (`ConfirmedHistoryStore.documents_by_ids`). The payload
-carries one de-duplicated `source_evidence` paragraph list plus per-item
-`source_evidence_ids`, so a prose-only description can bind to the item on the
-extractor side without re-reading a synthesized state. An item with no `update`
-contributes no state and no references. A reference is only admitted when the
+carries the resolved paragraphs alongside history excerpts. Each item’s
+`source_evidence_ids` point into that shared excerpt list. An item with no
+`update` contributes its premise and metadata without an update transcript.
+A reference is only admitted when the
 document is scene prose, belongs to the update's own turn, and its current text
 still matches the hash recorded with the lifecycle log; an existing-but-rewritten
 paragraph is therefore rejected rather than silently re-read. Missing references
 emit a `continuity_source_missing` diagnostic and stale ones (wrong source type,
 wrong turn, or hash mismatch) emit `continuity_source_stale`; the stale
-transcript is never used as a fallback. The resolved paragraph IDs join the
-extractor's known evidence set,
-so facts may legally cite them even when direct retrieval or the Continuity
-bridge did not select them; they are not added to the history budget.
+transcript is never used as a fallback. The resolved paragraphs are included even when direct retrieval and the
+Continuity bridge did not select them. They do not consume the history budget.
 
 Search intents use player input, trimmed and de-duplicated Action Parser
 retrieval topics, current location and participants, deterministic
@@ -709,24 +692,12 @@ relationship intent to match the document directly; a document mentioning only
 one NPC cannot use the automatically generated player/NPC relationship intent
 to bypass that NPC's entity-owner cap.
 
-The character budget is checked against the exact deterministic JSON produced
-for `ContextExtractor`, after global evidence de-duplication. The LLM projection
-omits empty lists, null values, false truncation markers, and opaque internal
-intent IDs from individual History records; non-empty adjacent/supporting
-evidence and direct entity/topic match fields remain visible. Internal
-Continuity-link IDs, operations, intent IDs, and relation reasons stay out of the
-active LLM payload. Continuity and Setting projections
-likewise omit empty optional fields, while an empty top-level selection remains
-the explicit JSON array `[]`. These compact payloads are built by the dedicated
-History, Continuity, and Setting projection functions in
-`app/domain/context_facts/views.py`; the full internal retrieval models remain
-unchanged for ranking, diagnostics, de-duplication, and evidence-ID validation.
-At final assembly the Confirmed History projection drops the `text` of any
-paragraph whose full prose is already in the Active Continuity `source_evidence`
-(matched by evidence ID, which stays a valid citation target) and marks it
-`text_in_continuity`; non-duplicate adjacent and supporting paragraphs are
-preserved. This is render-only: it never re-runs selection, scoring, or the
-budget, and never refills the freed space.
+The history character budget uses its existing deterministic projection after
+global evidence deduplication. That projection also supplies the retrieval
+benchmark. The separate model payload flattens the admitted paragraphs, omits
+the ranking and match fields, and deduplicates by evidence ID against
+update-bound Continuity source paragraphs. Final assembly leaves the selection
+and score unchanged and does not refill any freed budget.
 For each eligible candidate the selector previews the exact payload that would
 result from admitting it. When a candidate does not fit, optional adjacent and
 supporting evidence are removed first. If the main evidence still does not fit
@@ -813,11 +784,10 @@ non-zero relation evidence deserves to compete.
 
 The bridge transports relationships and trusted pointers, not prose or truth.
 Structural fields select a route to Confirmed History; only the resolved
-`HistoryDocument` is exposed to `ContextExtractor`. When direct and relation
+`HistoryDocument` is sent downstream. When direct and relation
 routes resolve to the same document, it is serialized once and retains both
 provenance sets. No relation metadata, internal owner, field name, node ID,
-match reason, or support score becomes a Context Fact merely because the bridge
-carried it.
+match reason, or support score enters the model payload.
 
 Eligibility is scoped per `(document or cluster, intent, route)`: a direct
 match on one intent is not proof that another intent's structural relation is
@@ -965,7 +935,7 @@ the same document.
 
 The bridge stores and transports relationships, not prose. It never copies raw
 History text or turns relation metadata into a fact. The active projection does
-not expose its match explanation to ContextExtractor. The compact LLM
+not expose its match explanation to the model. The compact
 payload still contains only the resolved HistoryDocument. A document with both
 direct and relation signals is merged once by document ID and retains both
 provenance sets regardless of which proposal wins its seat. There is no active
@@ -995,17 +965,13 @@ final global pass keeps every HistoryDocument at most once across all hits (main
 hits and supporting evidence take priority; adjacent context is kept only when
 its document has not appeared anywhere yet, assigned in hit order), so the same
 document never appears twice in the LLM input — enforced by the evidence-set
-schema. The citeable
-supporting IDs are exactly the ones whose text is projected, so the extractor
-never cites evidence it has not seen; every such ID (including adjacent-context
-IDs) is a valid citation target for Context Facts. Clustering only compresses the
-LLM projection and never modifies Confirmed History data.
-
-The extractor receives CoreMemory, CurrentState, all summaries, the search plan,
-retrieved history evidence, selected active Continuity items, relevant NPC views,
-and a bounded selection of public World Setting views. Each output fact
-identifies its holder, information source, compact content, and up to four known
-evidence IDs.
+schema. The final payload also deduplicates continuity source paragraphs against all
+history excerpts by evidence ID. The full excerpt takes precedence over a
+truncated copy. Entries are sorted by their own turn index and evidence ID,
+with truncation flags and original lengths retained. Director, Composer and
+rewrites share that structure. Player inputs record attempts or claims, while
+confirmed scene prose carries their outcomes and the characters’ knowledge
+boundaries. Only public World Setting fields are projected.
 
 Canon validation has a narrower purpose. It extracts checkable assertions from
 new scene text, retrieves Confirmed History evidence for each assertion, and asks
@@ -1068,8 +1034,8 @@ prose. Hashing uses exact `HistoryDocument.text` encoded as UTF-8, without trim
 or punctuation/whitespace normalization. The Store initializes and reads schema
 version 3 directly, with the current premise and state-snapshot representation.
 The relation is indexed and readable in both directions (`item -> lifecycle
-logs -> evidence` and `evidence -> lifecycle logs -> item`). Context Facts
-consume only the forward direction through `ContinuityHistoryBridge`; the
+logs -> evidence` and `evidence -> lifecycle logs -> item`). Generation retrieval
+consumes only the forward direction through `ContinuityHistoryBridge`; the
 indexed reverse direction has no active consumer.
 
 Runtime invariants: a Continuity item may be changed at most once per confirmed
@@ -1262,7 +1228,7 @@ lexical match against the attached History evidence. Inactive profiles require
 an explicit exact name/alias input. Every link carries its per-intent match
 reasons, and missing evidence or stale hashes are skipped diagnostically. The
 trigger matcher and node-evidence support are deterministic and add no LLM call;
-no internal NPC IDs, field names, reasons, or scores enter the ContextExtractor
+no internal NPC IDs, field names, reasons, or scores enter the model
 payload. All deterministically topic-triggered nodes enter node-evidence
 support (no pre-support add-back or link cap); the primary node basis is the
 persisted `change_basis` for `role` / `appearance` / `faction` (with no
@@ -1351,7 +1317,7 @@ Generation exposes four read-only skills:
 - `upgrade_disclosure(npc_id, new_disclosure_level)` for an existing profile.
 
 The observation includes player input, projected Action Judgments, CoreMemory,
-CurrentState, Context Facts, recent summaries/logs, active hidden and engaged
+CurrentState, retrieved context, recent summaries/logs, active hidden and engaged
 Events, prepared Director NPC drafts, and selected NPC Profiles. NPC Profiles are
 the bounded union described in section 4 rather than
 the full store. Introduced Director NPCs are no longer observable as drafts; they
@@ -1364,6 +1330,10 @@ does not automatically expose the Event to Composer. Persisted engaged Events an
 touched candidates reach Composer only when the Director selects
 `intrude_engaged_event`. This per-turn foreground admission is separate from the
 Event's persistent lifecycle stage.
+
+The request validator checks that named actors of an engaged event belong to
+its registered cast. Invalid names are returned as model retry feedback. An
+empty actor list remains valid.
 
 Each successful request produces one `DirectorStageMaterial`:
 
@@ -1736,11 +1706,11 @@ their `fact_id`; unused Facts remain `{fact_id, content}`. This preserves factua
 context while preventing the same Setting Fact from grounding multiple Events.
 
 During generation, a deterministic SettingRetriever may admit at most four
-relevant Settings into Context Facts as public views only. Hidden facts never
-reach Context Facts through retrieval. Confirmation Director observations and
+relevant Settings into retrieved context as public views only. Hidden facts never
+reach retrieved context through retrieval. Confirmation Director observations and
 Setting Creator deduplication receive compact references without facts;
 NPC/Event specialists receive the one resolved Setting including facts. Composer
-receives public Setting views only through Context Facts; hidden Setting facts
+receives public Setting views only through retrieved context; hidden Setting facts
 must first become Event causality and can reach the scene only through observable
 Event Hooks or an admitted engaged Event.
 
@@ -1754,7 +1724,7 @@ Its context contains:
 
 - player input and deterministic Action Judgments;
 - CoreMemory and CurrentState;
-- Context Facts;
+- retrieved context;
 - selected NPC disclosure views;
 - `DirectorStageResult` (which may contain no admitted material);
 - only the engaged Events admitted by `intrude_engaged_event`;
@@ -1816,7 +1786,7 @@ retry path.
 
 System Prompt templates strictly adhere to a **Static-First 4-Tier layout**
 (Tier 1: static instructions, schemas, anti-copy and format rules; Tier 2:
-semi-static CoreMemory and world baselines; Tier 3: dynamic Context Facts,
+semi-static CoreMemory and world baselines; Tier 3: dynamic retrieved context,
 current state, and NPC views; Tier 4: turn-specific player inputs and scene
 text) to maximize server-side KV cache hit rates across LLM providers.
 `PromptLoader` provides thread-safe in-memory template compilation caching with
@@ -2567,7 +2537,7 @@ level until no level reaches the threshold. Maintenance failure is diagnostic
 and does not undo the confirmed turn. The debug surface additionally exposes
 graph-step payloads, trace inputs/outputs, Context search/evidence, Continuity
 lifecycle operations, state changes, maintenance jobs, pending variants, and all
-Director/Setting stores. The Context Facts debug card shows both relation
+Director/Setting stores. The retrieval debug card shows both relation
 channels' retrieval funnels: matched/archived Continuity counts, valid/stale/
 invalid/degraded links, and candidates/hits for both the Continuity and NPC
 field-history bridges; these counts are diagnostic only and never reach the
@@ -2935,23 +2905,17 @@ paths do not override it, so they run at most two model calls per task.
   by the node; `DirectorGenerationExecutor` also aggregates generation warnings
   and its node emits them into diagnostics.
 
-### Generation: Context Facts (H1)
+### Generation: Context retrieval (H1)
 
-- `ContextFactsService` uses a loose `ContextFactDraftSetLoose` container with
-  `turn_focus: str | None` and `facts: list[Any]`; the prompt still shows the
-  strict `ContextFactDraftSet`.
-- `output_validator` trims each `ContextFactDraft`, validates known evidence IDs,
-  and caps facts at 12; unknown evidence IDs are correctable on the first
-  attempt and dropped on the second while valid facts are preserved.
-- After retries, the second attempt's valid facts are preferred, then the first
-  attempt's, then an empty `ContextFactSet` with `context_extract_failed`.
-- Blank `user_input` is a no-effect short-circuit before constructing the domain
-  input; HTTP entry validation remains the primary boundary.
-- Deterministic history/continuity/setting/NPC-bridge failures and NPC profile
-  selection failures propagate as integrity failures; only LLM
-  parse/validation/provider failures degrade.
-- `ContextExtractor.last_warnings` reports `context_extract_failed`,
-  `context_fact_dropped`, and `context_fact_count`; the node emits them once.
+- `ContextFactsService` produces a deterministic `RetrievedContext` without a
+  model call. Blank player input skips retrieval and produces an empty payload.
+- Retrieval and NPC selection failures propagate. Missing and stale individual
+  Continuity sources emit diagnostics and are omitted.
+- New prefixes persist structured context and the verbatim window. A legacy
+  prefix containing only transcribed facts is ineligible for generation
+  reuse. Legacy pending drafts keep their prose, rulings and staged materials.
+  Rephrase and feedback rewrite rebuild retrieval after checking the pending
+  draft’s confirmed state.
 
 ### Generation: Action Parser (H2)
 

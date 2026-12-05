@@ -2,7 +2,7 @@ from dataclasses import dataclass
 
 from app.core.text import normalize_compact_key
 from app.domain.action.schemas import Anchor
-from app.domain.context_facts.schemas import ContextFactSet
+from app.domain.context_facts.schemas import ContextHistoryEvidenceSet, RetrievedContext
 from app.domain.current_state.schemas import CurrentState
 from app.domain.director_event.schemas import DirectorEvent
 from app.domain.npc_profile.schemas import NPCProfile
@@ -99,23 +99,21 @@ def select_profiles_by_fact_texts(
     return selected
 
 
-def select_profiles_by_context_facts(
+def select_profiles_by_retrieved_context(
     *,
-    context_facts: ContextFactSet | None,
+    retrieved_context: RetrievedContext,
+    history_evidence: ContextHistoryEvidenceSet,
     npc_store: NPCProfileStore,
     limit: int = 20,
 ) -> list[NPCProfile]:
-    """Method 1: match NPC profiles against this turn's context facts."""
-    if context_facts is None:
-        return []
-    return select_profiles_by_fact_texts(
-        texts=[
-            context_facts.turn_focus,
-            *(fact.fact for fact in context_facts.facts),
-        ],
-        npc_store=npc_store,
-        limit=limit,
-    )
+    texts = [excerpt.text for excerpt in retrieved_context.confirmed_history_excerpts]
+    for hit in history_evidence.hits:
+        texts.extend(hit.matched_entities)
+    for item in retrieved_context.active_continuity:
+        texts.extend([item.subject, item.premise, *item.entities, item.location or ""])
+    for setting in retrieved_context.world_settings:
+        texts.extend([setting.name, setting.summary, *setting.public_facts])
+    return select_profiles_by_fact_texts(texts=texts, npc_store=npc_store, limit=limit)
 
 
 def select_profiles_by_active_events(

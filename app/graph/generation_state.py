@@ -6,7 +6,7 @@ from typing import Annotated, Any, TypedDict
 from app.domain.action.schemas import ActionExtractionResult, ActionParseResult, Anchor
 from app.domain.action.self_check import SelfCheckResult
 from app.domain.context_facts.schemas import (
-    ContextFactSet,
+    RetrievedContext,
     ContextHistoryEvidenceSet,
     ContextSearchPlan,
 )
@@ -71,11 +71,10 @@ class GenerationState(TypedDict, total=False):
     action_npc_director_views: list[NPCProfileDirectorView]
     context_fact_npc_profiles: list[NPCProfile]
 
-    context_facts: ContextFactSet
+    retrieved_context: RetrievedContext
     context_search_plan: ContextSearchPlan | None
     context_history_evidence: ContextHistoryEvidenceSet | None
     continuity_selection: ContinuitySelection | None
-    context_extract_error: str | None
 
     action_extraction_result: ActionExtractionResult
     raw_action_parse_result: ActionParseResult

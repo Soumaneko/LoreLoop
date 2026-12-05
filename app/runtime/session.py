@@ -7,7 +7,7 @@ from typing import Any, Callable, Generic, Protocol, TypeVar
 
 from app.domain.action.schemas import ActionParseResult, Anchor
 from app.domain.context_facts.schemas import (
-    ContextFactSet,
+    RetrievedContext,
     ContextHistoryEvidenceSet,
     ContextSearchPlan,
 )
@@ -43,7 +43,7 @@ class GenerationPrefixSnapshot:
     action_parse_result: Any
     raw_action_parse_result: Any
     action_self_check_result: Any
-    context_facts: Any
+    retrieved_context: RetrievedContext | None
     context_search_plan: Any
     context_history_evidence: Any
     continuity_selection: Any
@@ -628,8 +628,10 @@ class CampaignRuntime:
                                 else None
                             ),
                             action_self_check_result=data["prefix_snapshot"].get("action_self_check_result"),
-                            context_facts=ContextFactSet.model_validate(
-                                data["prefix_snapshot"]["context_facts"]
+                            retrieved_context=(
+                                RetrievedContext.model_validate(data["prefix_snapshot"]["retrieved_context"])
+                                if data["prefix_snapshot"].get("retrieved_context") is not None
+                                else None
                             ),
                             context_search_plan=(
                                 ContextSearchPlan.model_validate(
@@ -683,7 +685,7 @@ class CampaignRuntime:
                                 else None
                             ),
                         )
-                        if data.get("prefix_snapshot") and data["prefix_snapshot"].get("action_parse_result") and data["prefix_snapshot"].get("context_facts")
+                        if data.get("prefix_snapshot") and data["prefix_snapshot"].get("action_parse_result")
                         else None
                     ),
                 ))
