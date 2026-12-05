@@ -73,8 +73,21 @@ def test_confirmed_preset_import_persists_the_requested_version(repository, kind
         _compiled_preset_payload() if kind == "compiled"
         else _preset_payload("authored" if kind == "draft" else "auto")
     )
+    if kind == "compiled":
+        payload["npcs"][0]["attitude_to_player"] = "熟络亲近"
+        payload["compiled_opening"]["npc_updates"] = [{
+            "npc_key": payload["npcs"][0]["key"],
+            "field_changes": [
+                {"field_name": "attitude_to_player", "new_value": "熟络亲近", "source": "current_state_sync"},
+                {"field_name": "last_known_location", "new_value": "东门", "source": "current_state_sync"},
+            ],
+        }]
     validated = _body(_request("POST", f"{BASE}/import", payload))["data"]["preset"]
     assert not list(repository.glob("*.json"))
+    if kind == "compiled":
+        assert "attitude_to_player" not in validated["npcs"][0]
+        changes = validated["compiled_opening"]["npc_updates"][0]["field_changes"]
+        assert [change["field_name"] for change in changes] == ["last_known_location"]
 
     path = BASE if kind == "draft" else f"{BASE}/import/save"
     saved = _body(_request("POST", path, validated))["data"]

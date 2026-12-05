@@ -19,7 +19,6 @@ def _profile():
         personality_trait="见人先问诊，习惯主动掌握对方近况",
         known_abilities=[{"name": "急救", "description": "处理外伤与常见急症"}],
         faction=None,
-        attitude_to_player="克制冷淡。",
         social_style="克制而友善。",
         core_motivation="保护社区居民。",
         hidden_secret="曾目击一宗未结案件。",
@@ -39,7 +38,6 @@ def test_disclosure_view_remote_drops_face_to_face_and_hidden_fields():
     assert data["name"] == "林澈"
     assert data["role"] == "社区医生"
     assert data["social_style"] == "克制而友善。"
-    assert data["attitude_to_player"] == "克制冷淡。"
     assert data["last_scene_summary"] == "他在诊所后厅处置了一起急症。"
     assert data["last_scene_turn"] == 3
     assert data["appearance"] is None

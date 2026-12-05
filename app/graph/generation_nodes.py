@@ -46,6 +46,7 @@ from app.domain.director.log import assemble_director_log_entry
 from app.domain.director.scheduled import collect_scheduled_npcs
 from app.domain.npc_profile.selection import (
     merge_profile_selections,
+    select_context_profiles,
     select_profiles_by_active_events,
     select_profiles_by_retrieved_context,
 )
@@ -191,6 +192,7 @@ def parse_action_node(state: GenerationState) -> GenerationState:
         user_input=state["user_input"],
         current_state=state["current_state"],
         core_memory=state["core_memory"],
+        npc_profiles=state.get("action_npc_director_views", []),
         events=hidden_events,
         trace_id=state["trace_id"],
     )
@@ -278,11 +280,21 @@ def evaluate_roll_modifiers_node(state: GenerationState) -> GenerationState:
             ],
         }
 
+    action_names = [name for action in roll_actions for name in action.actor]
+    action_names.extend(action.target for action in roll_actions if action.target)
+    with state["runtime_services"].stores.npc_profile as npc_store:
+        selection = select_context_profiles(
+            user_input=state["user_input"],
+            current_state=state["current_state"],
+            npc_store=npc_store,
+            action_names=action_names,
+        )
     modifier_evaluator = RollModifierEvaluator(gateway_for(state))
     modifier_batch = modifier_evaluator.evaluate(
         parse_result=state["action_parse_result"],
         current_state=state["current_state"],
         core_memory=state["core_memory"],
+        npc_profiles=[profile.director_view() for profile in selection.npc_profiles],
         roll_actions=roll_actions,
         trace_id=state["trace_id"],
     )

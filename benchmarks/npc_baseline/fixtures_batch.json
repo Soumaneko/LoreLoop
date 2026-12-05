@@ -353,12 +353,7 @@
             "importance": "must"
           }
         ],
-        "forbidden_field_changes": [
-          {
-            "npc_id": "npc_001",
-            "field": "attitude_to_player"
-          }
-        ],
+        "forbidden_field_changes": [],
         "new_npc_expectations": [],
         "forbidden_new_names": [],
         "warning_expectations": [],
@@ -410,12 +405,7 @@
         "alias_expectations": [],
         "forbidden_aliases": [],
         "stable_field_expectations": [],
-        "forbidden_field_changes": [
-          {
-            "npc_id": "npc_001",
-            "field": "attitude_to_player"
-          }
-        ],
+        "forbidden_field_changes": [],
         "new_npc_expectations": [],
         "forbidden_new_names": [],
         "warning_expectations": [],
@@ -517,12 +507,7 @@
         "alias_expectations": [],
         "forbidden_aliases": [],
         "stable_field_expectations": [],
-        "forbidden_field_changes": [
-          {
-            "npc_id": "npc_001",
-            "field": "attitude_to_player"
-          }
-        ],
+        "forbidden_field_changes": [],
         "new_npc_expectations": [],
         "forbidden_new_names": [],
         "warning_expectations": [],
@@ -1081,12 +1066,7 @@
             "importance": "must"
           }
         ],
-        "forbidden_field_changes": [
-          {
-            "npc_id": "npc_001",
-            "field": "attitude_to_player"
-          }
-        ],
+        "forbidden_field_changes": [],
         "new_npc_expectations": [
           {
             "name": "陆川",

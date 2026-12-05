@@ -16,7 +16,7 @@
      - `view_mode` 是该 NPC 首次披露授权：起用草稿时可选 `remote`/`face_to_face`/`intimate`；即兴新建（`spontaneous`）必须且只能使用 `face_to_face`（初次当面接触）。
    - `resources.npcs`：已登场的普通 NPC 档案（`source: "npc_profile"`），严禁对已登场 NPC 重复调用 `introduce_npc`；每条携带 `disclosure_level`（`remote` < `face_to_face` < `intimate`）。
 4. `upgrade_disclosure` 决定下游本轮能看到某 NPC 的哪些字段。披露等级与叙事接触一一对应：
-   - `remote`：仅身份、态度、社交风格（传闻、提及、远程/间接接触）。
+   - `remote`：仅身份与社交风格（传闻、提及、远程/间接接触）。
    - `face_to_face`：外貌、性格、能力、冲突风格（当面见面、当面交谈、引荐会面）。
    - `intimate`：核心动机、隐藏秘密、遭遇潜力（交心、搜魂、读心、深度秘密交换）。
    当本轮 `context_facts`、玩家行动意图或场景安排已确认某 NPC 将发生/已发生更亲密的接触，而该 NPC 的 `disclosure_level` 未达到对应等级时，必须调用 `upgrade_disclosure` 提前授权；不要为了使用技能而随意升级。

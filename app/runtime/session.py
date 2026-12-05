@@ -38,6 +38,9 @@ from app.runtime.serialization import model_data
 from app.runtime.turn_history import CampaignHistory
 
 
+GENERATION_PREFIX_VERSION = 1
+
+
 @dataclass
 class GenerationPrefixSnapshot:
     action_parse_result: Any
@@ -55,6 +58,7 @@ class GenerationPrefixSnapshot:
     modifier_batch: Any | None = None
     has_fallback: bool = False
     verbatim_turn_indices: tuple[int, ...] | None = None
+    version: int = GENERATION_PREFIX_VERSION
 
 
 class GenerationPrefixCache:
@@ -679,6 +683,7 @@ class CampaignRuntime:
                                 else None
                             ),
                             has_fallback=bool(data["prefix_snapshot"].get("has_fallback", False)),
+                            version=data["prefix_snapshot"].get("version", 0),
                             verbatim_turn_indices=(
                                 tuple(data["prefix_snapshot"]["verbatim_turn_indices"])
                                 if data["prefix_snapshot"].get("verbatim_turn_indices") is not None

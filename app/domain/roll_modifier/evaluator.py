@@ -20,7 +20,8 @@ from app.domain.roll_modifier.schemas import (
     RollModifier,
     RollModifierBatch,
 )
-from app.domain.views import project_action_parse, project_current_state
+from app.domain.npc_profile.schemas import NPCProfileDirectorView
+from app.domain.views import project_action_parse, project_current_state, project_npc_profiles
 
 
 @dataclass(frozen=True)
@@ -168,6 +169,7 @@ class RollModifierEvaluator:
         current_state: CurrentState,
         core_memory: CoreMemory,
         *,
+        npc_profiles: list[NPCProfileDirectorView] | None = None,
         roll_actions: list[AtomicAction] | None = None,
         trace_id: str | None = None,
     ) -> RollModifierBatch:
@@ -204,6 +206,7 @@ class RollModifierEvaluator:
                     input_data={
                         "core_memory_json": core_memory.model_dump_json(indent=2),
                         "current_state_json": project_current_state(current_state),
+                        "npc_profiles_json": project_npc_profiles(npc_profiles or []),
                         "action_parse_result_json": project_action_parse(roll_parse_result),
                         "output_schema_json": schema_json(LLMRollModifierBatch),
                     },

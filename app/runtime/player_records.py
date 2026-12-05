@@ -25,7 +25,6 @@ _NPC_PUBLIC_FIELDS = {
     "known_abilities",
     "faction",
     "last_known_location",
-    "attitude_to_player",
 }
 _NPC_NULLABLE_FIELDS = {
     "role",
@@ -33,7 +32,6 @@ _NPC_NULLABLE_FIELDS = {
     "personality_trait",
     "faction",
     "last_known_location",
-    "attitude_to_player",
 }
 _NPC_LIST_FIELDS = {"known_abilities"}
 _NPC_ADVANCED_DIRECTOR_FIELDS = {

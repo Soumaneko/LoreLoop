@@ -35,7 +35,7 @@ _DISCLOSURE_IDENTITY_FIELDS = frozenset(
     }
 )
 _DISCLOSURE_REMOTE_FIELDS = _DISCLOSURE_IDENTITY_FIELDS | frozenset(
-    {"social_style", "attitude_to_player"}
+    {"social_style"}
 )
 _DISCLOSURE_FACE_TO_FACE_FIELDS = _DISCLOSURE_REMOTE_FIELDS | frozenset(
     {"appearance", "personality_trait", "conflict_style", "known_abilities"}
@@ -47,6 +47,12 @@ class KnownAbility(BaseModel):
 
     name: str = Field(min_length=1, max_length=25)
     description: str = Field(default="", max_length=180)
+
+
+def discard_legacy_npc_attitude(value):
+    if isinstance(value, dict) and "attitude_to_player" in value:
+        return {key: item for key, item in value.items() if key != "attitude_to_player"}
+    return value
 
 
 def discard_legacy_npc_relations(value):
@@ -93,7 +99,9 @@ class NPCProfilePublicView(BaseModel):
     known_abilities: list[KnownAbility] = Field(default_factory=list, max_length=5)
     faction: str | None = None
     last_known_location: str | None = None
-    attitude_to_player: str | None = None
+
+    _read_legacy_attitude = model_validator(mode="before")(discard_legacy_npc_attitude)
+
     last_scene_summary: str | None = Field(
         default=None,
         max_length=NPC_LAST_SCENE_SUMMARY_MAX_LENGTH,
@@ -140,7 +148,6 @@ class NPCProfileUpdateInput(BaseModel):
     known_abilities: list[KnownAbility] = Field(default_factory=list, max_length=5)
     faction: str | None = None
     last_known_location: str | None = None
-    attitude_to_player: str | None = None
 
     @field_validator("personality_trait", mode="before")
     @classmethod
@@ -178,7 +185,6 @@ class NPCProfile(BaseModel):
     known_abilities: list[KnownAbility] = Field(default_factory=list, max_length=5)
     faction: str | None = None
     last_known_location: str | None = None
-    attitude_to_player: str | None = None
 
     #: 最近一次实际参与场景时的公开表现；``last_scene_summary`` 与
     #: ``last_scene_turn`` 由程序与 evidence 一起写入，二者必须同时存在或同时为空。
@@ -200,6 +206,8 @@ class NPCProfile(BaseModel):
     disclosure_level: NPCDisclosureLevel = "remote"
 
     _read_legacy_relations = model_validator(mode="before")(discard_legacy_npc_relations)
+
+    _read_legacy_attitude = model_validator(mode="before")(discard_legacy_npc_attitude)
 
     source_scene_ids: list[str] = Field(default_factory=list)
     updated_at: str = ""
@@ -226,7 +234,6 @@ class NPCProfile(BaseModel):
             known_abilities=list(self.known_abilities),
             faction=self.faction,
             last_known_location=self.last_known_location,
-            attitude_to_player=self.attitude_to_player,
         )
 
     def public_view(self) -> NPCProfilePublicView:

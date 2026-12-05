@@ -69,6 +69,7 @@ class GenerationState(TypedDict, total=False):
     matched_anchors: list[Anchor]
     action_npc_profiles: list[NPCProfile]
     action_npc_director_views: list[NPCProfileDirectorView]
+    generation_prefix_version: int
     context_fact_npc_profiles: list[NPCProfile]
 
     retrieved_context: RetrievedContext

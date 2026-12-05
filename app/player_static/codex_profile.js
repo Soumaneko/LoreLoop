@@ -307,11 +307,6 @@ export function createCodexProfile({
       appendCodexField(overview, "身份", profile.role);
       appendCodexField(overview, "所属", profile.faction);
     }
-    if (!setting && profile.attitude_to_player) {
-      const attitude = node("div", "codex-attitude");
-      attitude.append(node("span", "resource-label", "对你的态度"), node("span", "", profile.attitude_to_player));
-      overview.appendChild(attitude);
-    }
     const recent = !setting && (profile.last_scene_summary || profile.last_scene_turn != null);
     const text = setting ? profile.summary : recent ? profile.last_scene_summary : profile.appearance;
     if (text || recent) {

@@ -100,6 +100,12 @@
 {current_state_json}
 ```
 
+## NPC 档案
+
+```json
+{npc_profiles_json}
+```
+
 
 # 输入
 

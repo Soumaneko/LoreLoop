@@ -927,7 +927,6 @@ function participantCard(participant) {
   if (typeof participant === "string") participant = { name: participant };
   return `<div class="section-card">${kv([
     ["姓名", esc(text(participant.name))],
-    ["对玩家态度", esc(text(participant.attitude_to_player))],
   ])}</div>`;
 }
 
@@ -1709,7 +1708,6 @@ function npcProfileCard(profile) {
       ["能力", abilityLines(profile.known_abilities)],
       ["派系", esc(text(profile.faction))],
       ["最近已知地点", esc(text(profile.last_known_location))],
-      ["态度", esc(text(profile.attitude_to_player))],
       ["最近出场", esc(text(profile.last_scene_summary))],
       ["出场回合", esc(text(profile.last_scene_turn))],
       ["来源场景", chips(profile.source_scene_ids)],

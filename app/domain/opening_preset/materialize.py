@@ -40,7 +40,7 @@ def build_opening_state(config, proposal, foundation, preset=None):
         state.resources.temporary_assets = list(opening.temporary_assets)
         npcs = {npc.key: npc for npc in preset.npcs}
         state.scene.participants.extend(
-            ParticipantState(name=npcs[key].name, attitude_to_player=npcs[key].attitude_to_player)
+            ParticipantState(name=npcs[key].name)
             for key in opening.participant_keys
         )
     return state

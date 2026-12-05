@@ -21,7 +21,7 @@ def _make_state() -> CurrentState:
             location="北郡修道院酒馆",
             participants=[
                 "卢西安",
-                {"name": "米莉", "attitude_to_player": "谨慎友善"},
+                {"name": "米莉"},
             ],
         ),
         player=PlayerState(

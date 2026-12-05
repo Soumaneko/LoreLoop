@@ -35,7 +35,7 @@ _STABLE_PROPOSAL_FIELDS = frozenset(
 )
 
 #: CurrentState 独占同步字段（proposal 不得写入）。
-SYNC_FIELDS = frozenset({"last_known_location", "attitude_to_player"})
+SYNC_FIELDS = frozenset({"last_known_location"})
 
 SCALAR_FIELD_LITERAL = Literal[
     "role",
@@ -43,7 +43,6 @@ SCALAR_FIELD_LITERAL = Literal[
     "faction",
     "last_scene_summary",
     "last_known_location",
-    "attitude_to_player",
 ]
 
 
@@ -69,7 +68,7 @@ class AcceptedNPCScalarChange(BaseModel):
             if self.field not in SYNC_FIELDS:
                 raise ValueError(
                     "current_state_sync changes only apply to "
-                    "last_known_location / attitude_to_player"
+                    "last_known_location"
                 )
             if self.evidence_ids:
                 raise ValueError("current_state_sync changes must not carry evidence")
@@ -83,7 +82,7 @@ class AcceptedNPCScalarChange(BaseModel):
             return self
         if self.field in SYNC_FIELDS:
             raise ValueError(
-                "last_known_location / attitude_to_player are "
+                "last_known_location is "
                 "current_state_sync only"
             )
         if self.field in _STABLE_PROPOSAL_FIELDS:

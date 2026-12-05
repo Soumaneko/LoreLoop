@@ -432,8 +432,11 @@
           </div>
         </div>
         <div class="setting-row">
-          <label class="setting-label" for="diceDisplaySelect">骰点显示</label>
-          <select id="diceDisplaySelect">
+          <div class="setting-text">
+            <label class="setting-label" for="diceDisplaySelect">骰点显示</label>
+            <span id="diceDisplayDescription" class="setting-inline-note">显示修正可能透露未公开的人物或局势信息</span>
+          </div>
+          <select id="diceDisplaySelect" aria-describedby="diceDisplayDescription">
             <option value="hidden">完全不显示</option>
             <option value="outcome">只显示结果状态</option>
             <option value="full">显示骰点、修正与结果</option>

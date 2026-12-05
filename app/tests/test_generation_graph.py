@@ -704,8 +704,8 @@ def test_feedback_rewrite_rejects_source_scene_text_over_pending_max_chars(
         runtime.pending_turns.remove(turn_id)
 
 
-@pytest.mark.parametrize("legacy_prefix", [False, True])
-def test_reroll_only_reuses_structured_prefix(campaign_runtime, monkeypatch, legacy_prefix):
+@pytest.mark.parametrize("legacy_prefix", [None, "transcribed", "before_npc_context"])
+def test_reroll_only_reuses_current_prefix(campaign_runtime, monkeypatch, legacy_prefix):
     from app.domain.action.schemas import ActionParseResult, AtomicAction
     from app.domain.context_facts.schemas import RetrievedContext
     from app.domain.roll.resolver import RollResolver
@@ -728,8 +728,10 @@ def test_reroll_only_reuses_structured_prefix(campaign_runtime, monkeypatch, leg
     if legacy_prefix:
         record, = runtime.history.pending_records()
         payload = json.loads(record["payload_json"])
-        payload["prefix_snapshot"].pop("retrieved_context")
-        payload["prefix_snapshot"]["context_facts"] = {"turn_focus": "旧版转录", "facts": []}
+        payload["prefix_snapshot"].pop("version")
+        if legacy_prefix == "transcribed":
+            payload["prefix_snapshot"].pop("retrieved_context")
+            payload["prefix_snapshot"]["context_facts"] = {"turn_focus": "旧版转录", "facts": []}
         runtime.history.save_pending(
             turn_id=pending.turn_id, kind="turn", group_id=pending.group_id,
             turn_index=pending.turn_index, payload=payload,
@@ -737,7 +739,7 @@ def test_reroll_only_reuses_structured_prefix(campaign_runtime, monkeypatch, leg
     runtime.pending_turns.clear()
     runtime._restore_pending_transactions()
     pending = runtime.pending_turns.get(pending.turn_id)
-    assert (pending.prefix_snapshot.retrieved_context is None) == legacy_prefix
+    assert (pending.prefix_snapshot.retrieved_context is None) == (legacy_prefix == "transcribed")
 
     parse_count = 0
 
@@ -791,7 +793,7 @@ def test_reroll_only_reuses_structured_prefix(campaign_runtime, monkeypatch, leg
         assert [v.scene_result.scene_text for v in variants] == ["攻击判定：failure", "攻击判定：critical_success"]
         assert all(v.rules == pending.rules for v in variants)
         assert all(v.prefix_snapshot.retrieved_context == RetrievedContext() for v in variants)
-        assert parse_count == int(legacy_prefix)
+        assert parse_count == int(legacy_prefix is not None)
         from app.runtime.settings import current_rules
         cache = runtime.generation_prefix_cache
         assert cache.get(runtime.generation_cache_epoch, pending.user_input, pending.rules) is not None
@@ -802,3 +804,69 @@ def test_reroll_only_reuses_structured_prefix(campaign_runtime, monkeypatch, leg
     finally:
         generation_graph.build_generation_graph.cache_clear()
         generation_graph.build_reroll_graph.cache_clear()
+
+
+def test_generation_sends_full_npc_profiles_only_to_ruling_stages(campaign_runtime, monkeypatch):
+    from app.core.llm import MockLLM
+    from app.domain.action_judgment import build_player_turn_resolution
+    from app.domain.current_state.schemas import ParticipantState
+    from app.domain.npc_profile.schemas import NPCProfile
+    from app.graph.generation_helpers import prepare_generation_state
+    from app.runtime.settings import CampaignRules
+
+    runtime = campaign_runtime
+    current = make_default_state()
+    current.player.name = "兰道尔"
+    current.scene.participants = [ParticipantState(name="加里克")]
+    runtime.stores.current_state.save(current)
+    runtime.stores.core_memory.save(CoreMemory(items=[]))
+    with runtime.stores.npc_profile as store:
+        for profile in [
+            NPCProfile(name="加里克", personality_trait="警觉多疑", core_motivation="保护走私路线",
+                       hidden_secret="迪菲亚外围联络人", known_abilities=[{"name": "暗巷伏击"}]),
+            NPCProfile(name="法雷", transient_aliases={"掌柜": 1}, hidden_secret="曾担任密探"),
+            NPCProfile(name="巡夜人", aliases=["看门人"], hidden_secret="藏有钥匙"),
+            NPCProfile(name="无关路人", hidden_secret="不相干"),
+        ]:
+            store.upsert(profile)
+
+    inputs = {}
+    replies = {
+        "action_extract": {"atomic_actions": [{
+            "action_id": "A1", "sequence": 1, "actor": ["兰道尔"], "action_type": "speak",
+            "raw_text": "请掌柜引荐，我向他打听暗地的活", "verb": "打听", "target": "看门人",
+            "likely_needs_roll": True, "risk_level": "medium",
+        }], "retrieval_topics": [{"text": "暗地的活"}]},
+        "roll_modifier": {"modifiers": [{
+            "action_id": "A1", "label": "交涉阻力", "reason": "对方对陌生来客有所保留。", "value": -2,
+        }]},
+    }
+
+    class Gateway:
+        def run(self, *, task, input_data, **kwargs):
+            inputs[task] = json.loads(input_data["npc_profiles_json"])
+            mock = MockLLM()
+            mock.set_responses([json.dumps(replies[task], ensure_ascii=False)])
+            return mock.build_gateway().run(task=task, input_data=input_data, **kwargs)
+
+    monkeypatch.setattr(generation_nodes, "gateway_for", lambda state: Gateway())
+    state = prepare_generation_state("请掌柜引荐，我向他打听暗地的活", CampaignRules())
+    try:
+        state.update(generation_nodes.parse_action_node(state))
+        result = generation_nodes.evaluate_roll_modifiers_node(state)
+        parser_npcs = {profile["name"]: profile for profile in inputs["action_extract"]}
+        roll_npcs = {profile["name"]: profile for profile in inputs["roll_modifier"]}
+        assert set(parser_npcs) == {"加里克", "法雷"}
+        assert set(roll_npcs) == {"加里克", "法雷", "巡夜人"}
+        for views in (parser_npcs, roll_npcs):
+            assert views["加里克"]["core_motivation"] == "保护走私路线"
+            assert views["加里克"]["hidden_secret"] == "迪菲亚外围联络人"
+            assert views["加里克"]["known_abilities"][0]["name"] == "暗巷伏击"
+        assert [topic.text for topic in state["action_parse_result"].retrieval_topics] == ["暗地的活"]
+        resolution = build_player_turn_resolution(state["action_parse_result"], result["roll_results"])
+        modifier, = resolution.actions[0].modifiers
+        assert (modifier.label, modifier.reason, modifier.value) == (
+            "交涉阻力", "对方对陌生来客有所保留。", -2,
+        )
+    finally:
+        state["runtime_services"].stores.close()

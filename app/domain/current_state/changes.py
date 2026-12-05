@@ -64,12 +64,6 @@ class ParticipantRemove(_Operation):
     name: str = Field(min_length=1)
 
 
-class ParticipantAttitudeChange(_Operation):
-    type: Literal["participant_attitude_change"]
-    name: str = Field(min_length=1)
-    attitude_to_player: str | None = None
-
-
 class WorldClockAdvance(_Operation):
     type: Literal["world_clock_advance"]
     phases: int = Field(ge=1)
@@ -128,7 +122,6 @@ StateOperation = Annotated[
         LocationChange,
         ParticipantAdd,
         ParticipantRemove,
-        ParticipantAttitudeChange,
         WorldClockAdvance,
         PlayerVisibleStatusChange,
         InventoryDelta,
@@ -167,9 +160,8 @@ FRAME_OPERATION_TYPES: frozenset[str] = frozenset({
     "world_clock_advance",
 })
 
-#: StateUpdater LLM 输出中允许的剩余操作类型（态度、外观、资源与资产）。
+#: StateUpdater LLM 输出中允许的剩余操作类型（外观、资源与资产）。
 RESOLUTION_OPERATION_TYPES: frozenset[str] = frozenset({
-    "participant_attitude_change",
     "player_visible_status_change",
     "inventory_delta",
     "money_delta",
@@ -387,7 +379,7 @@ def apply_state_changes(
 
     # Two-pass execution: settle/gain operations first, then the modify/consume
     # operations that depend on the settled state. This keeps the intent of a
-    # misordered batch (e.g. attitude before participant_add, consume before
+    # misordered batch (e.g. consume before
     # obtain) instead of silently dropping the dependent operation.
     for operation in change_set.operations:
         if _defer_to_pass_two(operation):
@@ -419,8 +411,6 @@ def apply_state_changes(
 
 def _defer_to_pass_two(operation: StateOperation) -> bool:
     """Operations that consume or modify an existing entity run in pass two."""
-    if isinstance(operation, ParticipantAttitudeChange):
-        return True
     if isinstance(operation, InventoryDelta):
         return operation.delta < 0
     if isinstance(operation, MoneyDelta):
@@ -484,29 +474,6 @@ def _apply_state_operation(
             )
             return 0
         state.scene.participants.remove(participant)
-    elif isinstance(operation, ParticipantAttitudeChange):
-        participant = _resolve_npc_attachment_target(
-            state,
-            operation,
-            aliases,
-            warnings,
-        )
-        if participant is None:
-            return 0
-        updated_attitude = _clean_optional(operation.attitude_to_player)
-        if updated_attitude == participant.attitude_to_player:
-            _warn(
-                warnings,
-                operation,
-                "attitude_no_change",
-                (
-                    f"attitude unchanged and ignored: {participant.name} "
-                    "already has this attitude_to_player"
-                ),
-                participant.name,
-            )
-            return 0
-        participant.attitude_to_player = updated_attitude
     elif isinstance(operation, WorldClockAdvance):
         return operation.phases
     elif isinstance(operation, PlayerVisibleStatusChange):
@@ -653,37 +620,6 @@ def _find_participant(
         if canonical == target:
             return participant
     return None
-
-
-def _resolve_npc_attachment_target(
-    state: CurrentState,
-    operation: ParticipantAttitudeChange,
-    aliases: dict[str, str],
-    warnings: list[StateChangeWarning],
-) -> ParticipantState | None:
-    participant = _find_participant(state, operation.name, aliases)
-    if participant is None:
-        target = operation.name.strip()
-        warnings.append(StateChangeWarning(
-            operation_id=operation.operation_id,
-            operation_type=operation.type,
-            target=target,
-            code="npc_target_not_present",
-            message=(
-                f"NPC attachment skipped because the target is not present: {target}"
-            ),
-        ))
-        return None
-    if normalize_key(participant.name) == normalize_key(state.player.name):
-        _warn(
-            warnings,
-            operation,
-            "attitude_target_player",
-            f"participant attitude cannot target the player; ignored: {participant.name}",
-            participant.name,
-        )
-        return None
-    return participant
 
 
 def _alias_map(npc_aliases: dict[str, list[str]]) -> dict[str, str]:

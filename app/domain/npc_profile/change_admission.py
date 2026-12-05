@@ -10,7 +10,6 @@
 
 明确限制：
 
-- 仅同步非 None 的 ``attitude_to_player``；「显式清空」暂不支持，绝不写回 None；
 - 证据门禁只保证文档来源（id / source_type / turn / scene_id 一致），不保证
   段落↔NPC 语义归因（由 prompt 保证）；
 - 已离场 NPC 的 ``last_known_location`` 不由此处更新（CurrentState 同步只覆盖
@@ -452,54 +451,19 @@ def _sync_participants(
     turn_index: int,
     accepted_changes: list[AcceptedNPCFieldChange],
 ) -> set[str]:
-    """在统一身份空间上同步在场参与者：既有档案产 accepted change，候选同步到自身。
-
-    按 npc_id 聚合：同一 NPC 命中多个 participant 时，相同字段值去重为单条；
-    不同 attitude 值视为 CurrentState 自相矛盾，fail-closed（整批拒绝）。
-    """
-    profile_by_id = _profile_index(profiles)
-    candidate_by_id = _profile_index(candidates)
-    resolved = _resolve_participants(
-        current_state,
-        [*profiles, *candidates],
-    )
-    by_npc: dict[str, list[object]] = {}
-    for participant, npc_id in resolved:
-        by_npc.setdefault(npc_id, []).append(participant)
-
-    synced_ids: set[str] = set()
-    for npc_id in sorted(by_npc):
-        profile = profile_by_id.get(npc_id) or candidate_by_id[npc_id]
-        changes = _sync_profile_aggregated(
-            profile,
-            by_npc[npc_id],
-            current_state,
-            turn_index,
-        )
-        accepted_changes.extend(changes)
-        if npc_id in candidate_by_id:
-            for change in changes:
-                setattr(profile, change.field, change.new_value)
-        if changes:
-            synced_ids.add(npc_id)
-    return synced_ids
-
-
-def _sync_profile_aggregated(
-    profile: NPCProfile,
-    participants: list[object],
-    current_state: CurrentState,
-    turn_index: int,
-) -> list[AcceptedNPCScalarChange]:
-    """对单个在场档案确定性同步 location/attitude，只产出 accepted changes。
-
-    ``participants`` 为解析到同一 npc_id 的全部参与者：location 恒为单一 scene
-    location，天然去重；attitude 多个取值去重后若仍冲突则整批拒绝。
-    """
-    changes: list[AcceptedNPCScalarChange] = []
     scene_location = current_state.scene.location.strip()
-    if scene_location and scene_location != profile.last_known_location:
-        changes.append(AcceptedNPCScalarChange(
+    if not scene_location:
+        return set()
+
+    profiles_by_id = _profile_index([*profiles, *candidates])
+    candidate_ids = {candidate.npc_id for candidate in candidates}
+    resolved = _resolve_participants(current_state, [*profiles, *candidates])
+    synced_ids: set[str] = set()
+    for npc_id in sorted({npc_id for _, npc_id in resolved}):
+        profile = profiles_by_id[npc_id]
+        if profile.last_known_location == scene_location:
+            continue
+        accepted_changes.append(AcceptedNPCScalarChange(
             npc_id=profile.npc_id,
             canonical_name=profile.name,
             field="last_known_location",
@@ -508,29 +472,10 @@ def _sync_profile_aggregated(
             turn_index=turn_index,
             source="current_state_sync",
         ))
-
-    attitudes: set[str] = set()
-    for participant in participants:
-        raw = getattr(participant, "attitude_to_player", None)
-        if isinstance(raw, str) and raw.strip():
-            attitudes.add(raw.strip())
-    if len(attitudes) > 1:
-        raise NPCTurnAdmissionError(
-            f"conflicting participant attitudes for npc {profile.npc_id!r}: "
-            f"{sorted(attitudes)}"
-        )
-    attitude = next(iter(attitudes)) if attitudes else None
-    if attitude is not None and attitude != profile.attitude_to_player:
-        changes.append(AcceptedNPCScalarChange(
-            npc_id=profile.npc_id,
-            canonical_name=profile.name,
-            field="attitude_to_player",
-            old_value=profile.attitude_to_player,
-            new_value=attitude,
-            turn_index=turn_index,
-            source="current_state_sync",
-        ))
-    return changes
+        if npc_id in candidate_ids:
+            profile.last_known_location = scene_location
+        synced_ids.add(npc_id)
+    return synced_ids
 
 
 def _apply_accepted_changes(

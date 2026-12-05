@@ -41,7 +41,6 @@ def _npc_view():
         name="顾晚棠",
         aliases=["顾阁主"],
         role="万象阁阁主",
-        attitude_to_player="部分信任但仍戒备",
     ).director_view()
 
 def _upsert_scenes(

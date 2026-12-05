@@ -83,7 +83,6 @@ def _load_current_state(raw: dict[str, Any]) -> CurrentState:
             participants=[
                 ParticipantState(
                     name=p["name"],
-                    attitude_to_player=p.get("attitude_to_player"),
                 )
                 for p in scene_raw.get("participants", [])
             ],
@@ -119,7 +118,6 @@ class CaseEvalResult:
     participants_matched: bool
     money_matched: bool
     inventory_matched: bool
-    attitudes_matched: bool
     actual_location: str
     expected_location: str
     actual_clock: str
@@ -130,7 +128,6 @@ class CaseEvalResult:
     expected_money: int
     actual_inventory: dict[str, int]
     expected_inventory: dict[str, int]
-    undeclared_attitude_changes: list[str]
     operations_count: int
     llm_call_count: int
     operation_dropped_count: int
@@ -235,38 +232,12 @@ def evaluate_single_case(
     exp_inv = expected["inventory"]
     inv_matched = (act_inv == exp_inv)
 
-    exp_attitudes = expected.get("attitudes", {})
-    act_attitudes = {
-        p.name: p.attitude_to_player
-        for p in updated_state.scene.participants
-        if p.attitude_to_player is not None
-    }
-    initial_attitudes = {
-        p.name: p.attitude_to_player
-        for p in initial_state.scene.participants
-        if p.attitude_to_player is not None
-    }
-    declared_names = set(exp_attitudes)
-    # Bidirectional check: every declared attitude must match, and the model
-    # must not change any undeclared NPC's attitude relative to the initial
-    # state (otherwise corrupted cases would still pass).
-    undeclared_changes = {
-        name: value
-        for name, value in act_attitudes.items()
-        if name not in declared_names and initial_attitudes.get(name) != value
-    }
-    attitudes_matched = (
-        all(act_attitudes.get(k) == v for k, v in exp_attitudes.items())
-        and not undeclared_changes
-    )
-
     passed = (
         loc_matched
         and clock_matched
         and parts_matched
         and money_matched
         and inv_matched
-        and attitudes_matched
     )
 
     last_change_set = getattr(updater, "last_change_set", None)
@@ -297,7 +268,6 @@ def evaluate_single_case(
         expected_money=exp_money,
         actual_inventory=act_inv,
         expected_inventory=exp_inv,
-        undeclared_attitude_changes=sorted(undeclared_changes),
         operations_count=ops_count,
         llm_call_count=(
             call_counter.calls if call_counter is not None else 0
@@ -306,7 +276,6 @@ def evaluate_single_case(
         warnings_count=len(warnings),
         warnings=warnings,
         decision=decision,
-        attitudes_matched=attitudes_matched,
     )
 
 
@@ -342,8 +311,6 @@ def run_benchmark(cases_path: Path) -> dict[str, Any]:
                 print(f"    - 金钱不匹配: 期望={res.expected_money}, 实际={res.actual_money}")
             if not res.inventory_matched:
                 print(f"    - 背包不匹配: 期望={res.expected_inventory}, 实际={res.actual_inventory}")
-            if not res.attitudes_matched:
-                print(f"    - 态度不匹配: 未声明变更={res.undeclared_attitude_changes}")
         results.append(res)
 
     total = len(results)
@@ -353,7 +320,6 @@ def run_benchmark(cases_path: Path) -> dict[str, Any]:
     parts_acc = sum(1 for r in results if r.participants_matched) / total
     money_acc = sum(1 for r in results if r.money_matched) / total
     inv_acc = sum(1 for r in results if r.inventory_matched) / total
-    att_acc = sum(1 for r in results if r.attitudes_matched) / total
     total_acc = passed_count / total
     total_llm_calls = sum(r.llm_call_count for r in results)
     total_dropped = sum(r.operation_dropped_count for r in results)
@@ -368,7 +334,6 @@ def run_benchmark(cases_path: Path) -> dict[str, Any]:
         "participants_accuracy": round(parts_acc, 4),
         "money_accuracy": round(money_acc, 4),
         "inventory_accuracy": round(inv_acc, 4),
-        "attitude_accuracy": round(att_acc, 4),
         "total_llm_calls": total_llm_calls,
         "avg_llm_calls_per_case": round(total_llm_calls / total, 2),
         "operation_dropped_count": total_dropped,
@@ -383,7 +348,6 @@ def run_benchmark(cases_path: Path) -> dict[str, Any]:
     print(f"  • 在场人物准确率 (Participants): {parts_acc * 100:.1f}%")
     print(f"  • 金钱准确率 (Money):         {money_acc * 100:.1f}%")
     print(f"  • 物品准确率 (Inventory):     {inv_acc * 100:.1f}%")
-    print(f"  • 态度准确率 (Attitude):      {att_acc * 100:.1f}%")
     print(f"  • LLM 调用次数:               {total_llm_calls} "
           f"(平均 {total_llm_calls / total:.2f}/用例)")
     print(f"  • 操作丢弃数:                 {total_dropped}")

@@ -379,8 +379,14 @@ unpromoted fallbacks. Composer consumes these profiles directly, and the same
 fold supplies confirmation identity clues. Reading a draft does not promote it
 or add a CurrentState participant.
 
-Every non-Director consumer receives `NPCProfile.disclosure_view()`, so fields
-above the selected profile's disclosure level are physically absent.
+Action Extractor and RollModifierEvaluator are backstage adjudicators. Both
+receive full internal NPC views to judge concrete resistance from abilities,
+personality, motives and secrets without artificial wording censorship that
+could distort risk or modifier scoring. Players who want to avoid spoiler clues
+use the default `outcome` or `hidden` dice display mode, and the settings UI
+notes that `full` mode (showing modifiers) may reveal undisclosed character or
+situation details. The modifier stage also matches actors and targets of actual
+rolls. Composer and retrieval continue to receive disclosure-limited views.
 
 The generation graph always includes the Director generation stage. Experience
 mode never removes or downgrades Director execution: `player` and `creator` are
@@ -398,7 +404,8 @@ When a player triggers a **Reroll** (重新判定) on a pending turn, the pipeli
 reuses the verified upstream prefix via `GenerationPrefixSnapshot` (Action
 Extractor, retrieved context, and RollModifierEvaluator if non-fallback) and resumes
 generation directly from the deterministic `RollResolver` node, saving upstream
-LLM calls. If a pending turn is discarded and the identical player input is
+LLM calls. A prefix created before NPC-aware adjudication requires a fresh
+action parse and modifier calculation. If a pending turn is discarded and the identical player input is
 resubmitted within the same canonical epoch, runtime `GenerationPrefixCache`
 allows prefix reuse when the campaign rules match. Saving a campaign setting
 invalidates the prefix cache. Any canonical mutation (confirming a turn/opening,
@@ -1090,9 +1097,12 @@ that the person remains present at the scene's ending.
 
 The batch updater splits existing-profile changes into two channels:
 
-- CurrentState sync: `last_known_location` and `attitude_to_player` are
-  deterministically synced from the updated CurrentState (never written by the
-  updater).
+- CurrentState sync updates `last_known_location` deterministically for
+  participants. StateUpdater previously wrote a free-text attitude and synced
+  it into NPC profiles despite lacking the NPC evidence needed to assess a
+  relationship. This let a momentary exchange become a durable label. Recent
+  scenes, confirmed history and stable NPC traits now carry that context.
+  Loading old saves and presets discards the retired attitude field.
 - `stable_changes`: stable identity fields (`role`, `appearance`, `faction`).
   Each change is atomic and must carry structurally valid evidence referencing
   this turn's confirmed scene paragraphs (the same `build_turn_documents`
@@ -1247,7 +1257,7 @@ by renames are pruned automatically after a few turns.
 
 Every profile has a persistent disclosure level
 `remote < face_to_face < intimate`. Remote exposes identity plus the
-`last_scene_summary`/`last_scene_turn` pair, social style, and attitude;
+`last_scene_summary`/`last_scene_turn` pair and social style;
 face-to-face additionally exposes appearance,
 personality, conflict style, and known abilities; intimate exposes the full
 Director view. Generation may stage a one-way upgrade for immediate use, and the
@@ -1353,8 +1363,8 @@ a `view_mode` — `remote`
 (remote/indirect contact), `face_to_face` (in-person or combat), or `intimate`
 (deep exchange or mind-reading) — instead of picking individual fields. The
 backend enforces a hard-coded whitelist per mode as a physical firewall:
-`remote` sends identity context plus `last_scene_summary`, `social_style`, and
-`attitude_to_player`; `face_to_face` additionally sends `appearance`,
+`remote` sends identity context plus `last_scene_summary` and `social_style`;
+`face_to_face` additionally sends `appearance`,
 `personality_trait`, `conflict_style`, and `known_abilities`; `intimate` sends
 the full view including `core_motivation` and `hidden_secret`.
 `upgrade_disclosure` uses the same whitelist, makes the higher view available in
@@ -2101,8 +2111,8 @@ theme background; its measured height supplies reading bottom padding and
 navigation clearance as the input expands.
 
 NPC and Setting quick lookup share the archive's reading hierarchy: name,
-labeled identity and faction fields (category beside a Setting name), attitude
-when available, a plain-text summary, then details. Long identity text wraps
+labeled identity and faction fields (category beside a Setting name), a
+plain-text summary, then details. Long identity text wraps
 in its own field rather than being joined to the faction as a subtitle.
 Summaries have a light surface without internal rules or invented quotation
 marks. NPC location, traits, aliases, abilities, and appearance appear once;
@@ -2744,7 +2754,7 @@ paths do not override it, so they run at most two model calls per task.
   `operations`). The frame is parsed into `FinalSceneFrame`
   (`final_location`, `day_offset >= 0`, `final_phase`,
   `active_present_npcs`, `departed_npcs`, evidence IDs); operations are parsed
-  per item into `StateOperation`. Only attitude, visible-status, and
+  per item into `StateOperation`. Only visible-status and
   resource/asset operation types are accepted from the model; location,
   participant, and clock operations emitted by the model are dropped with a
   `state_update_operation_compiled_by_frame` warning because they are compiled
@@ -2772,8 +2782,8 @@ paths do not override it, so they run at most two model calls per task.
   the clock step count by table lookup over the seven-phase ring instead of
   trusting model arithmetic; inputs that cannot form a non-negative advance
   leave the clock unchanged with a `frame_time_ignored` warning.
-- No-op operations (absent participant removal, unchanged location, unchanged
-  attitude, etc.) remain skipped with a warning and never retried. Provider
+- No-op operations (absent participant removal, unchanged location or visible
+  status, etc.) remain skipped with a warning and never retried. Provider
   failures and exhausted validation/parse failures degrade; user cancellation
   and integrity failures (including final `CurrentState` validation)
   propagate.

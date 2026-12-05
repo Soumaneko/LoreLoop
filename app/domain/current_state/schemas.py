@@ -2,6 +2,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.domain.npc_profile.schemas import discard_legacy_npc_attitude
+
 
 WorldPhase = Literal["凌晨", "清晨", "上午", "下午", "黄昏", "晚上", "深夜"]
 
@@ -47,7 +49,8 @@ class ParticipantState(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1)
-    attitude_to_player: str | None = None
+
+    _read_legacy_attitude = model_validator(mode="before")(discard_legacy_npc_attitude)
 
 
 class SceneState(BaseModel):

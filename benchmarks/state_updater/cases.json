@@ -8,8 +8,8 @@
         "scene_id": "scene_101",
         "location": "风息酒馆",
         "participants": [
-          { "name": "托马斯", "attitude_to_player": "friendly" },
-          { "name": "艾琳", "attitude_to_player": "neutral" }
+          { "name": "托马斯" },
+          { "name": "艾琳" }
         ]
       },
       "world_clock": { "day": 1, "phase": "下午" },
@@ -45,8 +45,8 @@
         "scene_id": "scene_102",
         "location": "风息酒馆",
         "participants": [
-          { "name": "托马斯", "attitude_to_player": "friendly" },
-          { "name": "艾琳", "attitude_to_player": "neutral" }
+          { "name": "托马斯" },
+          { "name": "艾琳" }
         ]
       },
       "world_clock": { "day": 1, "phase": "下午" },
@@ -82,8 +82,8 @@
         "scene_id": "scene_103",
         "location": "风息酒馆",
         "participants": [
-          { "name": "托马斯", "attitude_to_player": "friendly" },
-          { "name": "艾琳", "attitude_to_player": "neutral" }
+          { "name": "托马斯" },
+          { "name": "艾琳" }
         ]
       },
       "world_clock": { "day": 1, "phase": "下午" },
@@ -119,7 +119,7 @@
         "scene_id": "scene_104",
         "location": "黑石码头",
         "participants": [
-          { "name": "加雷斯", "attitude_to_player": "friendly" }
+          { "name": "加雷斯" }
         ]
       },
       "world_clock": { "day": 2, "phase": "黄昏" },
@@ -223,7 +223,7 @@
         "scene_id": "scene_107",
         "location": "学者密室",
         "participants": [
-          { "name": "亚伦", "attitude_to_player": "neutral" }
+          { "name": "亚伦" }
         ]
       },
       "world_clock": { "day": 1, "phase": "上午" },
@@ -259,7 +259,7 @@
         "scene_id": "scene_108",
         "location": "炼金药铺",
         "participants": [
-          { "name": "药剂师罗恩", "attitude_to_player": "neutral" }
+          { "name": "药剂师罗恩" }
         ]
       },
       "world_clock": { "day": 1, "phase": "上午" },
@@ -295,7 +295,7 @@
         "scene_id": "scene_109",
         "location": "落霞峰茶亭",
         "participants": [
-          { "name": "苏念薇", "attitude_to_player": "信任" }
+          { "name": "苏念薇" }
         ]
       },
       "world_clock": { "day": 1, "phase": "下午" },
@@ -318,7 +318,6 @@
       "day": 1,
       "phase": "下午",
       "participants": ["苏念薇"],
-      "attitudes": { "苏念薇": "信任" },
       "money": 100,
       "inventory": {}
     }
@@ -366,7 +365,7 @@
         "scene_id": "scene_111",
         "location": "风息酒馆",
         "participants": [
-          { "name": "托马斯", "attitude_to_player": "friendly" }
+          { "name": "托马斯" }
         ]
       },
       "world_clock": { "day": 1, "phase": "清晨" },
@@ -402,7 +401,7 @@
         "scene_id": "scene_112",
         "location": "珍宝阁",
         "participants": [
-          { "name": "店主奥利弗", "attitude_to_player": "neutral" }
+          { "name": "店主奥利弗" }
         ]
       },
       "world_clock": { "day": 1, "phase": "下午" },
@@ -438,7 +437,7 @@
         "scene_id": "scene_101",
         "location": "风息酒馆",
         "participants": [
-          { "name": "女仆莉莉", "attitude_to_player": "friendly" }
+          { "name": "女仆莉莉" }
         ]
       },
       "world_clock": { "day": 1, "phase": "下午" },
@@ -474,9 +473,9 @@
         "scene_id": "scene_114",
         "location": "暗巷据点",
         "participants": [
-          { "name": "艾琳", "attitude_to_player": "friendly" },
-          { "name": "托马斯", "attitude_to_player": "friendly" },
-          { "name": "加雷斯", "attitude_to_player": "neutral" }
+          { "name": "艾琳" },
+          { "name": "托马斯" },
+          { "name": "加雷斯" }
         ]
       },
       "world_clock": { "day": 1, "phase": "深夜" },
@@ -512,7 +511,7 @@
         "scene_id": "scene_115",
         "location": "古老石厅",
         "participants": [
-          { "name": "伊恩", "attitude_to_player": "hostile" }
+          { "name": "伊恩" }
         ]
       },
       "world_clock": { "day": 1, "phase": "深夜" },
@@ -548,8 +547,8 @@
         "scene_id": "scene_116",
         "location": "城门暗巷",
         "participants": [
-          { "name": "城防卫兵", "attitude_to_player": "hostile" },
-          { "name": "巡逻兵", "attitude_to_player": "hostile" }
+          { "name": "城防卫兵" },
+          { "name": "巡逻兵" }
         ]
       },
       "world_clock": { "day": 1, "phase": "晚上" },
@@ -585,9 +584,9 @@
         "scene_id": "scene_117",
         "location": "幽暗密林",
         "participants": [
-          { "name": "狂暴狼王", "attitude_to_player": "hostile" },
-          { "name": "灰狼甲", "attitude_to_player": "hostile" },
-          { "name": "灰狼乙", "attitude_to_player": "hostile" }
+          { "name": "狂暴狼王" },
+          { "name": "灰狼甲" },
+          { "name": "灰狼乙" }
         ]
       },
       "world_clock": { "day": 1, "phase": "黄昏" },
@@ -623,8 +622,8 @@
         "scene_id": "scene_118",
         "location": "废弃码头仓库",
         "participants": [
-          { "name": "刺客首领", "attitude_to_player": "hostile" },
-          { "name": "蒙面随从", "attitude_to_player": "hostile" }
+          { "name": "刺客首领" },
+          { "name": "蒙面随从" }
         ]
       },
       "world_clock": { "day": 1, "phase": "深夜" },

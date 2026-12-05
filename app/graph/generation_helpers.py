@@ -21,6 +21,7 @@ from app.runtime.serialization import model_data
 from app.runtime.services import RuntimeServices
 from app.runtime.session import (
     CampaignRuntime,
+    GENERATION_PREFIX_VERSION,
     GenerationPrefixSnapshot,
     PendingTurn,
     get_campaign_runtime,
@@ -81,6 +82,7 @@ def extract_generation_prefix(state: GenerationState) -> GenerationPrefixSnapsho
         touched_event_candidates=touched_event_candidates,
         modifier_batch=modifier_batch,
         has_fallback=has_action_context_fallback,
+        version=state.get("generation_prefix_version", GENERATION_PREFIX_VERSION),
         verbatim_turn_indices=tuple(scene.turn_index for scene in state.get("recent_scenes", ())),
     )
 
@@ -103,6 +105,7 @@ def hydrate_generation_prefix(
         "action_npc_director_views": snapshot.action_npc_director_views,
         "touched_event_candidates": snapshot.touched_event_candidates,
         "modifier_batch": snapshot.modifier_batch,
+        "generation_prefix_version": snapshot.version,
     })
 
 
@@ -267,7 +270,7 @@ def finalize_pending_turn(
         director_log_entry=state.get("director_log_entry"),
         prefix_snapshot=snapshot,
     )
-    if not snapshot.has_fallback:
+    if not snapshot.has_fallback and snapshot.version == GENERATION_PREFIX_VERSION:
         runtime.generation_prefix_cache.set(
             runtime.generation_cache_epoch,
             state["user_input"],

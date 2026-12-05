@@ -86,7 +86,6 @@ _ADMITTED_AT = "2026-08-12T00:00:00Z"
 #: Updater-modifiable profile fields, in a stable order for diff projection.
 UPDATER_FIELDS = (
     "last_known_location",
-    "attitude_to_player",
     "role",
     "appearance",
     "personality_trait",
@@ -124,7 +123,6 @@ class RosterProfileFixture(BaseModel):
     faction: str | None = None
     known_abilities: list[AbilityFixture] = Field(default_factory=list)
     last_known_location: str | None = None
-    attitude_to_player: str | None = None
     last_scene_summary: str | None = None
     last_scene_turn: int | None = Field(default=None, ge=0)
     source_scene_ids: list[str] = Field(default_factory=list)
@@ -148,7 +146,6 @@ class RosterProfileFixture(BaseModel):
             ],
             faction=self.faction,
             last_known_location=self.last_known_location,
-            attitude_to_player=self.attitude_to_player,
             source_scene_ids=list(self.source_scene_ids),
             updated_at=self.updated_at,
             last_scene_summary=self.last_scene_summary,

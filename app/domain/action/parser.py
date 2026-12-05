@@ -19,7 +19,8 @@ from app.domain.action.schemas import (
 from app.domain.core_memory.schemas import CoreMemory
 from app.domain.current_state.schemas import CurrentState
 from app.domain.director_event.schemas import DirectorEvent
-from app.domain.views import project_current_state
+from app.domain.npc_profile.schemas import NPCProfileDirectorView
+from app.domain.views import project_current_state, project_npc_profiles
 
 
 def _event_hook_view(event: DirectorEvent) -> dict:
@@ -199,6 +200,7 @@ class ActionParser:
         current_state: CurrentState,
         *,
         core_memory: CoreMemory,
+        npc_profiles: list[NPCProfileDirectorView] | None = None,
         events: list[DirectorEvent] | None = None,
         trace_id: str | None = None,
     ) -> ActionExtractionResult:
@@ -231,6 +233,7 @@ class ActionParser:
                     input_data={
                         "user_input": user_input,
                         "current_state_json": project_current_state(current_state),
+                        "npc_profiles_json": project_npc_profiles(npc_profiles or []),
                         "core_memory_json": core_memory.model_dump_json(indent=2),
                         "director_events_json": json.dumps(
                             [_event_hook_view(event) for event in events],

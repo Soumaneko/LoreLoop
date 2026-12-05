@@ -58,7 +58,7 @@ class StateUpdater:
 
     The LLM audits the spatio-temporal flow of the prose and freezes the
     scene-ending snapshot (:class:`FinalSceneFrame`); it additionally emits
-    attitude/status/resource operations. The deterministic engine compiles
+    status/resource operations. The deterministic engine compiles
     the frame into location/participant/clock operations.
 
     The Gateway is the only retry owner: it may call the model at most twice

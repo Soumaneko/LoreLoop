@@ -104,10 +104,9 @@ case that must be re-recorded with `--record --only <case_id>`.
   profile (only `explicit_fixed_alias` relations persist; temporary descriptors
   resolve but never persist).
 - `stable_field_expectations`: updater-modifiable fields that must end at a
-  value (CurrentState-synced `last_known_location` / `attitude_to_player` and
+  value (CurrentState-synced `last_known_location` and
   LLM `stable_changes` — `role` / `appearance` / `faction` — all included).
-- `forbidden_field_changes`: fields that must remain unchanged (e.g. an
-  attitude the batch updater must not invent).
+- `forbidden_field_changes`: fields that must remain unchanged after the batch update.
 - `new_npc_expectations` / `forbidden_new_names`: minimal candidates offered to
   the Director (an unmatched named person becomes a candidate; the player never
   does).

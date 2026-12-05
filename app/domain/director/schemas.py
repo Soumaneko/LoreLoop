@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_serializer, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_serializer, field_validator, model_validator
 
 from app.domain.context_facts.schemas import RetrievedContext
+from app.domain.npc_profile.schemas import discard_legacy_npc_attitude
 
 
 DirectorPhase = Literal["generation", "confirmation"]
@@ -167,6 +168,11 @@ class DirectorStageMaterial(BaseModel):
     resource_id: str = Field(min_length=1)
     guidance: str = Field(min_length=1, max_length=500)
     payload: dict[str, Any]
+
+    @field_validator("payload", mode="before")
+    @classmethod
+    def _read_legacy_npc_payload(cls, value, info: ValidationInfo):
+        return discard_legacy_npc_attitude(value) if info.data.get("kind") == "npc" else value
 
 
 class DirectorResourceRef(BaseModel):

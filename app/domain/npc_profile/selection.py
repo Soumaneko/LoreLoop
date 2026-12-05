@@ -21,6 +21,7 @@ def select_context_profiles(
     current_state: CurrentState,
     npc_store: NPCProfileStore,
     limit: int = 20,
+    action_names: list[str] | None = None,
 ) -> ContextProfileSelection:
     text = normalize_compact_key(user_input)
     explicit_names = {
@@ -30,18 +31,25 @@ def select_context_profiles(
             current_state.player.name,
         ]
     }
+    action_keys = {normalize_compact_key(name) for name in action_names or []}
+    action_profiles: list[NPCProfile] = []
     profiles: list[NPCProfile] = []
     for profile in npc_store.list_all():
+        aliases = [*profile.aliases, *profile.transient_aliases]
+        if _profile_in_names(action_keys, profile.name, aliases):
+            action_profiles.append(profile)
         matched = _profile_in_names(
             explicit_names,
             profile.name,
-            profile.aliases,
-        ) or _profile_mentioned(text, profile.name, profile.aliases)
+            aliases,
+        ) or _profile_mentioned(text, profile.name, aliases)
         if not matched:
             continue
         profiles.append(profile)
-        if len(profiles) >= limit:
+        if len(profiles) >= limit and not action_keys:
             break
+    if action_keys:
+        profiles = merge_profile_selections(action_profiles, profiles, limit=limit)
     return ContextProfileSelection(
         npc_profiles=profiles,
         anchors=[

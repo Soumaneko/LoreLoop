@@ -285,6 +285,10 @@ def _pending_turn(
 
 @pytest.mark.parametrize("legacy", [False, True])
 def test_pending_scene_edit_survives_runtime_restart(tmp_path, legacy):
+    import sqlite3
+
+    from app.domain.npc_profile.schemas import NPCProfile
+
     paths = CampaignPaths.from_data_dir(tmp_path / "pending-edit")
     runtime = CampaignRuntime("pending-edit", paths=paths, max_workers=1)
     try:
@@ -307,8 +311,22 @@ def test_pending_scene_edit_survives_runtime_restart(tmp_path, legacy):
             payload = json.loads(runtime.history.get_transaction("turn-1")["payload_json"])
             del payload["rules"]
             payload.update(difficulty="普通", max_chars=900, experience_mode="player")
+            for state_data in (payload["state_before"], payload["context"]["current_state"]):
+                state_data["scene"]["participants"] = [{"name": "加里克", "attitude_to_player": "熟络亲近"}]
+            payload["context"]["npc_profiles"] = [{
+                "name": "加里克", "attitude_to_player": "熟络亲近", "role": "联络人",
+            }]
             runtime.history.save_pending(turn_id="turn-1", kind="turn", group_id="group-1",
                                          turn_index=1, payload=payload)
+            profile = NPCProfile(name="加里克", role="联络人")
+            runtime.stores.npc_profile.upsert(profile)
+            runtime.stores.current_state.save(pending.state_before)
+            with sqlite3.connect(paths.campaign_db) as connection:
+                connection.execute("UPDATE current_state SET state_json=?", (json.dumps(payload["state_before"]),))
+                connection.execute(
+                    "UPDATE npc_profiles SET profile_json=? WHERE id=?",
+                    (json.dumps({**profile.model_dump(), "attitude_to_player": "熟络亲近"}), profile.npc_id),
+                )
     finally:
         runtime.close()
 
@@ -317,6 +335,15 @@ def test_pending_scene_edit_survives_runtime_restart(tmp_path, legacy):
         restored = restarted.pending_turns.get("turn-1")
         assert restored is not None
         assert restored.rules == pending.rules
+        if legacy:
+            assert restored.state_before.scene.participant_names == ["加里克"]
+            assert restored.context.current_state == restored.state_before
+            assert restored.context.npc_profiles[0].role == "联络人"
+            assert "attitude_to_player" not in restored.context.model_dump_json()
+            assert restarted.stores.current_state.load() == restored.state_before
+            loaded_profile = restarted.stores.npc_profile.get_by_name("加里克")
+            assert loaded_profile.role == "联络人"
+            assert "attitude_to_player" not in loaded_profile.model_dump()
         assert restored.original_scene_text == "待确认版本 1"
         assert restored.scene_result.scene_text == "玩家保存的正文"
 

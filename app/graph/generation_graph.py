@@ -18,7 +18,7 @@ from app.domain.narrative_rewrite import RewriteStrategySelector
 from app.domain.narrative_rewrite.schemas import RewriteStrategyDecision
 from app.runtime.serialization import model_data
 from app.runtime.services import RuntimeServices
-from app.runtime.session import GenerationPrefixSnapshot, get_campaign_runtime
+from app.runtime.session import GENERATION_PREFIX_VERSION, GenerationPrefixSnapshot, get_campaign_runtime
 
 from .generation_helpers import (
     finalize_pending_turn,
@@ -474,6 +474,7 @@ def _generate_turn_stream(
         snapshot = next((
             candidate for candidate in (pending_prefix, cached_snapshot)
             if candidate is not None
+            and candidate.version == GENERATION_PREFIX_VERSION
             and not candidate.has_fallback
             and candidate.retrieved_context is not None
             and candidate.verbatim_turn_indices == window

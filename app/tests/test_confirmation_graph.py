@@ -31,9 +31,9 @@ def test_state_update_warning_is_emitted_and_diagnosed(
     )
     warning = StateChangeWarning(
         operation_id="op2",
-        operation_type="participant_attitude_change",
+        operation_type="participant_remove",
         target="米莉",
-        code="npc_target_not_present",
+        code="participant_not_found",
         message="target missing",
     )
     change_set = StateChangeSet(decision="NPC 已离开。")
@@ -68,10 +68,10 @@ def test_state_update_warning_is_emitted_and_diagnosed(
     events = merge_confirmation_node_update(state, update)
 
     assert update["state_update_warnings"] == [warning]
-    assert events[0]["data"]["warnings"][0]["code"] == "npc_target_not_present"
+    assert events[0]["data"]["warnings"][0]["code"] == "participant_not_found"
     diagnostic = diagnostics.read(trace_id="trace-1")[0]
     assert diagnostic["source"] == "state_update"
-    assert diagnostic["code"] == "npc_target_not_present"
+    assert diagnostic["code"] == "participant_not_found"
 
 
 def test_only_selection_summaries_append_current_turn_summary():

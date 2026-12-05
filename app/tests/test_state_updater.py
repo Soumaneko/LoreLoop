@@ -34,7 +34,7 @@ def _state() -> CurrentState:
             location="酒馆",
             participants=[
                 "主角",
-                {"name": "米莉", "attitude_to_player": "谨慎"},
+                {"name": "米莉"},
             ],
         ),
         world_clock=WorldClock(day=1, phase="深夜"),

@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_valid
 
 from app.core.ids import new_hex_id
 from app.core.time import utc_now
-from app.domain.npc_profile.schemas import discard_legacy_npc_relations
+from app.domain.npc_profile.schemas import discard_legacy_npc_attitude, discard_legacy_npc_relations
 
 DirectorNPCStatus = Literal["prepared", "introduced", "retired"]
 
@@ -62,7 +62,7 @@ class DirectorNPCDraft(BaseModel):
     name: str = Field(min_length=1)
     aliases: list[str] = Field(default_factory=list, max_length=12)
     last_known_location: str | None = None
-    attitude_to_player: str | None = None
+    _read_legacy_attitude = model_validator(mode="before")(discard_legacy_npc_attitude)
     director_notes: str | None = None
     source_setting_ids: list[str] = Field(default_factory=list, max_length=4)
     _read_legacy_relations = model_validator(mode="before")(discard_legacy_npc_relations)

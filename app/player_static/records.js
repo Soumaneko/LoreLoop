@@ -227,7 +227,6 @@ export function createRecordsDrawer({
     ["known_abilities", "已知能力", true],
     ["faction", "阵营", false],
     ["last_known_location", "最后出场地点", false],
-    ["attitude_to_player", "对玩家态度", false],
   ];
 
   const NPC_ADVANCED_DIRECTOR_FIELDS = [

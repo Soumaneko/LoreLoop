@@ -1648,7 +1648,6 @@ body:has(#drawer.open) .drawer-backdrop { z-index: 65; }
   line-height: 1.35;
 }
 .codex-pill.pill-trait { background: var(--gold-soft); color: var(--gold-bright); border: 1px solid var(--line); }
-.codex-pill.pill-attitude { background: rgba(212, 175, 55, 0.16); color: var(--gold-bright); border: 1px solid var(--line-strong); font-weight: 600; }
 .codex-pill.pill-ability { background: var(--ability-bg); color: var(--ability-text); border: 1px solid var(--ability-border); }
 .codex-pill.pill-alias { background: var(--surface-soft); color: var(--muted); border: 1px solid var(--line); }
 
@@ -2917,7 +2916,6 @@ body[data-ui-mode="player"] [data-creator-only] { display: none !important; }
 .codex-content::-webkit-scrollbar-thumb { background: var(--line-strong); }
 .codex-overview { display: grid; gap: 14px; }
 .codex-overview:empty { display: none; }
-.codex-attitude { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 10px; overflow-wrap: anywhere; }
 .codex-content .resource-label, .record-card .resource-label { color: var(--muted); font: 12px/1.65 var(--serif); letter-spacing: 0; text-transform: none; }
 .codex-summary { padding: 11px 13px; background: var(--surface-soft); border: 0; border-radius: 0; border-block: 1px solid var(--line); }
 .codex-summary-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 5px; }

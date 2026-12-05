@@ -13,7 +13,7 @@ from app.domain.current_state.schemas import WorldClock
 from app.domain.director_event.composition import DirectorEventComposition
 from app.domain.director_event.schemas import EventHookKind
 from app.domain.npc_profile.changes import AcceptedNPCFieldChange, SCALAR_FIELD_LITERAL
-from app.domain.npc_profile.schemas import NPC_LAST_SCENE_SUMMARY_MAX_LENGTH, KnownAbility, NPCDisclosureLevel
+from app.domain.npc_profile.schemas import NPC_LAST_SCENE_SUMMARY_MAX_LENGTH, KnownAbility, NPCDisclosureLevel, discard_legacy_npc_attitude
 from app.domain.opening_foundation.schemas import InitialResources, OpeningLocation
 from app.domain.world_setting.schemas import SettingFact, SettingKind
 
@@ -56,6 +56,8 @@ class PresetAbility(KnownAbility):
 
 
 class PresetNPC(AuthoringModel):
+    _read_legacy_attitude = model_validator(mode="before")(discard_legacy_npc_attitude)
+
     key: AssetKey
     name: str = Field(min_length=1, max_length=120)
     status: Literal["active", "prepared"]
@@ -70,7 +72,6 @@ class PresetNPC(AuthoringModel):
     conflict_style: Text
     social_style: Text
     last_known_location: Text | None = None
-    attitude_to_player: Text | None = None
     director_notes: Text | None = None
     disclosure_level: NPCDisclosureLevel = "face_to_face"
     source_setting_keys: list[AssetKey] = Field(default_factory=list, max_length=4)
@@ -176,6 +177,16 @@ class CompiledNPCUpdate(AuthoringModel):
     npc_key: AssetKey
     last_scene_summary: Annotated[str, Field(min_length=1, max_length=NPC_LAST_SCENE_SUMMARY_MAX_LENGTH)] | None = None
     field_changes: list[CompiledNPCFieldChange] = Field(default_factory=list)
+
+    @field_validator("field_changes", mode="before")
+    @classmethod
+    def _discard_legacy_attitude_changes(cls, changes):
+        if isinstance(changes, list):
+            return [
+                change for change in changes
+                if not isinstance(change, dict) or change.get("field_name") != "attitude_to_player"
+            ]
+        return changes
 
 
 class CompiledOpening(AuthoringModel):
