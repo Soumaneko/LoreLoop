@@ -38,7 +38,7 @@ from app.runtime.serialization import model_data
 from app.runtime.turn_history import CampaignHistory
 
 
-GENERATION_PREFIX_VERSION = 1
+GENERATION_PREFIX_VERSION = 2
 
 
 @dataclass

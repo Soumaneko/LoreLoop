@@ -12,7 +12,7 @@ from app.domain.confirmed_history import (
 )
 from app.domain.continuity import ContinuityItem
 from app.domain.context_facts import ContextFactsInput, ContextFactsService, ContextHistoryEvidenceSet, ContextHistoryHit, ContextHistoryRetriever, HistoryDiversityPolicy, ContextSearchEntity, ContextSearchIntent, ContextSearchPlan, ContinuityInput, ContinuityInputItem, ContinuitySourceParagraph, SettingRetriever, SettingSelection
-from app.domain.context_facts.schemas import AdjacentEvidence, SupportingEvidence
+from app.domain.context_facts.schemas import AdjacentEvidence, ContextNPC, SupportingEvidence
 from app.domain.context_facts.views import build_retrieved_context, project_context_history, project_context_history_payload, project_continuity_input, project_continuity_input_payload, project_settings
 from app.domain.current_state import (
     CurrentState,
@@ -21,7 +21,6 @@ from app.domain.current_state import (
     ResourcesState,
     SceneState,
 )
-from app.domain.npc_profile.schemas import NPCProfile
 from app.domain.short_term_memory import ShortTermScene
 from app.domain.world_setting import WorldSetting
 
@@ -35,13 +34,6 @@ def _state() -> CurrentState:
         player=PlayerState(name="萧云痕"),
         resources=ResourcesState(inventory=[InventoryItem(name="麂皮褡裢")]),
     )
-
-def _npc_view():
-    return NPCProfile(
-        name="顾晚棠",
-        aliases=["顾阁主"],
-        role="万象阁阁主",
-    ).director_view()
 
 def _upsert_scenes(
     store: ConfirmedHistoryStore,
@@ -311,7 +303,7 @@ def test_context_retrieval_transmits_confirmed_prose_and_public_settings():
                 user_input="我问顾阁主盐帮的最新动向。",
                 current_state=_state(),
                 matched_anchors=[],
-                npc_profiles=[_npc_view()],
+                npcs=[ContextNPC(name="顾晚棠", aliases=["顾阁主"])],
                 current_turn_index=4,
         )
             )
@@ -376,7 +368,6 @@ def _build_manuscript_context(
         user_input="我继续研究旧手稿的怪圈符号。",
         current_state=_state(),
         matched_anchors=[],
-        npc_profiles=[],
         current_turn_index=11,
         exclude_turn_indices=excluded,
     ))
@@ -687,3 +678,75 @@ def test_setting_retriever_limits_and_never_exposes_hidden_facts():
     payload = json.loads(projected)
     assert len(payload) == 4
     assert all("hidden_facts" not in item for item in payload)
+
+
+@pytest.mark.parametrize(("link", "mentioned", "expected_score"), [
+    ("id", True, 0.35),
+    ("faction", True, 0.35),
+    ("both", False, 0.15),
+    ("partial_faction", True, None),
+])
+def test_npc_association_retrieval_uses_exact_links_and_focus(link, mentioned, expected_score):
+    faction = WorldSetting(
+        kind="faction", name="Red Mask", summary="分布于边境的组织。",
+        public_facts=["以红布为标志。"], hidden_facts=["首领藏身废矿井。"], created_turn=1,
+    )
+    npc = ContextNPC(
+        name="顾晚棠",
+        aliases=["顾阁主"],
+        source_setting_ids=[faction.setting_id] if link in {"id", "both"} else [],
+        faction="  RED MASK  " if link in {"faction", "both"} else "Red Mask 分支",
+    )
+    plan = ContextSearchPlan(intents=[ContextSearchIntent(
+        intent_id="i1", focus="entity", origin="explicit_input",
+        entities=[ContextSearchEntity(name="顾晚棠", aliases=["顾阁主"])],
+    )])
+    with open_world_setting_store() as store:
+        store.save(faction)
+        result = SettingRetriever(store).retrieve(
+            user_input="我问顾阁主近日见闻。" if mentioned else "我整理行囊。",
+            current_state=_state(),
+            search_plan=plan,
+            npcs=[npc],
+        )
+    assert [match.score for match in result.settings] == ([] if expected_score is None else [expected_score])
+    if expected_score is not None:
+        payload, = json.loads(project_settings(result))
+        assert payload["public_facts"] == ["以红布为标志。"]
+        assert "首领藏身" not in json.dumps(payload, ensure_ascii=False)
+
+
+def test_linked_settings_compete_with_existing_routes_for_four_slots():
+    location = WorldSetting(kind="location", name="客栈上房", summary="临街客房。", public_facts=["二楼正对码头。"], created_turn=1)
+    explicit = WorldSetting(kind="faction", name="鹈鹕号", summary="运货商帮。", public_facts=["货船在港口过夜。"], created_turn=1)
+    focus = WorldSetting(kind="faction", name="红面罩", summary="山道上的帮派。", public_facts=["常在夜间过境。"], created_turn=1)
+    entity = WorldSetting(kind="item", name="摘星图", summary="记载六叶印签的纹样。", public_facts=["纸边有四角星。"], created_turn=1)
+    bystander = WorldSetting(kind="faction", name="远山会", summary="雇用石叔与石掌柜。", public_facts=["在渡口设有货栈。"], created_turn=1)
+    state = CurrentState(
+        scene=SceneState(scene_id="scene_001", location="客栈上房", participants=["顾晚棠", "石叔", "石掌柜"]),
+        player=PlayerState(name="萧云痕"),
+    )
+    links = [
+        ContextNPC(name="顾晚棠", aliases=["顾阁主"], source_setting_ids=[focus.setting_id], faction=focus.name),
+        ContextNPC(name="石青", aliases=["石叔", "石掌柜"], source_setting_ids=[bystander.setting_id],
+                        faction=bystander.name),
+    ]
+    plan = ContextSearchPlan(intents=[ContextSearchIntent(
+        intent_id="i1", focus="entity", entities=[ContextSearchEntity(name="六叶印签")],
+    )])
+    with open_world_setting_store() as store:
+        store.save_many([location, explicit, focus, entity, bystander])
+        retriever = SettingRetriever(store)
+        result = retriever.retrieve(
+            user_input="请她说说鹈鹕号。", current_state=state, search_plan=plan,
+            npcs=links, focus_npc_terms=["顾阁主"],
+        )
+        assert [(match.name, match.score) for match in result.settings] == [
+            (location.name, 0.50), (explicit.name, 0.40), (focus.name, 0.35), (entity.name, 0.30),
+        ]
+        without_location = state.model_copy(update={"scene": state.scene.model_copy(update={"location": "大厅"})})
+        result = retriever.retrieve(
+            user_input="请她说说鹈鹕号。", current_state=without_location, search_plan=plan,
+            npcs=links, focus_npc_terms=["顾阁主"],
+        )
+    assert (result.settings[-1].name, result.settings[-1].score) == (bystander.name, 0.15)

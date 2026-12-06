@@ -4,9 +4,9 @@ import re
 
 from app.domain.action.schemas import ActionRetrievalTopic, Anchor
 from app.domain.current_state.schemas import CurrentState
-from app.domain.npc_profile.schemas import NPCProfileDirectorView
 
 from .schemas import (
+    ContextNPC,
     ContextSearchEntity,
     ContextSearchIntent,
     ContextSearchPlan,
@@ -27,10 +27,12 @@ def build_context_search_plan(
     user_input: str,
     current_state: CurrentState,
     matched_anchors: list[Anchor],
-    npc_profiles: list[NPCProfileDirectorView],
+    npcs: list[ContextNPC],
     retrieval_topics: list[ActionRetrievalTopic] | None = None,
 ) -> ContextSearchPlan:
-    profile_entities = _profile_entities(npc_profiles)
+    profile_entities = _unique_entities([
+        ContextSearchEntity(name=npc.name, aliases=npc.aliases) for npc in npcs
+    ])
     intents: list[ContextSearchIntent] = []
     entity_intent_indexes: dict[str, int] = {}
     topic_intent_indexes: dict[str, int] = {}
@@ -205,17 +207,6 @@ _ORIGIN_PRIORITY = {
     "current_context": 2,
     "relationship": 3,
 }
-
-
-def _profile_entities(
-    npc_profiles: list[NPCProfileDirectorView],
-) -> list[ContextSearchEntity]:
-    return _unique_entities([
-        *(
-            ContextSearchEntity(name=profile.name, aliases=profile.aliases)
-            for profile in npc_profiles
-        ),
-    ])
 
 
 def _resolve_entity(

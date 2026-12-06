@@ -13,7 +13,7 @@ from app.domain.action.parser import ActionParser
 from app.domain.action.schemas import ActionParseResult
 from app.domain.action.self_check import ActionSelfCheck
 from app.domain.context_facts import ContextFactsInput, ContextFactsService
-from app.domain.context_facts.schemas import RetrievedContext
+from app.domain.context_facts.schemas import ContextNPC, RetrievedContext
 from app.domain.narrative_composer import (
     NarrativeComposerAgent,
     build_entity_retrieval_anchors,
@@ -108,6 +108,9 @@ def retrieve_context_node(state: GenerationState) -> GenerationState:
         }
 
     action_parse_result = state.get("action_parse_result")
+    actions = action_parse_result.atomic_actions if action_parse_result is not None else []
+    action_npc_names = [name for action in actions for name in action.actor]
+    action_npc_names.extend(action.target for action in actions if action.target)
     excluded = frozenset(scene.turn_index for scene in state.get("recent_scenes", ()))
     with (
         state["runtime_services"].stores.confirmed_history as history_store,
@@ -131,10 +134,17 @@ def retrieve_context_node(state: GenerationState) -> GenerationState:
                     if action_parse_result is not None
                     else []
                 ),
-                npc_profiles=[
-                    profile.disclosure_view()
+                npcs=[
+                    ContextNPC(
+                        name=profile.name,
+                        aliases=profile.aliases,
+                        transient_aliases=list(profile.transient_aliases),
+                        source_setting_ids=profile.source_setting_ids,
+                        faction=profile.faction,
+                    )
                     for profile in state.get("action_npc_profiles", [])
                 ],
+                action_npc_names=action_npc_names,
                 current_turn_index=state["next_turn_index"],
                 exclude_turn_indices=excluded,
             ),

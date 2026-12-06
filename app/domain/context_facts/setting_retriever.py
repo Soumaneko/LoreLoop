@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
+
+from app.core.text import normalize_compact_key
 from app.domain.context_facts.schemas import (
+    ContextNPC,
     ContextSearchPlan,
     SettingMatch,
     SettingSelection,
@@ -25,6 +29,8 @@ class SettingRetriever:
         user_input: str,
         current_state: CurrentState,
         search_plan: ContextSearchPlan,
+        npcs: Sequence[ContextNPC] = (),
+        focus_npc_terms: Sequence[str] = (),
         limit: int = 4,
     ) -> SettingSelection:
         settings = self.store.list_all()
@@ -49,6 +55,29 @@ class SettingRetriever:
             if topic.strip()
         }
 
+        focus_terms = {normalize_compact_key(term) for term in focus_npc_terms}
+        compact_input = normalize_compact_key(user_input)
+        participant_identities = {term: term for term in participant_terms}
+        focus_links: list[ContextNPC] = []
+        bystander_links: list[ContextNPC] = []
+        for npc in npcs:
+            surfaces = {
+                term.strip().casefold()
+                for term in (npc.name, *npc.aliases, *npc.transient_aliases)
+                if term.strip()
+            }
+            present_as = participant_terms & surfaces
+            for term in present_as:
+                participant_identities[term] = npc.name.strip().casefold()
+            if any(
+                key in focus_terms or key in compact_input
+                for surface in surfaces
+                if (key := normalize_compact_key(surface))
+            ):
+                focus_links.append(npc)
+            elif present_as:
+                bystander_links.append(npc)
+
         matches: list[SettingMatch] = []
         for setting in settings:
             name = setting.name.strip().casefold()
@@ -65,13 +94,24 @@ class SettingRetriever:
                 term for term in topic_terms
                 if term and term in public_text
             })
-            matched_participants = sorted({
-                term for term in participant_terms
-                if term and term in public_text
-            })
+            matched_focus_npcs = {
+                npc.name.strip().casefold()
+                for npc in focus_links
+                if _links_to_setting(npc, setting.setting_id, name)
+            }
+            matched_participants = {
+                identity for term, identity in participant_identities.items() if term in public_text
+            }
+            matched_participants.update(
+                npc.name.strip().casefold()
+                for npc in bystander_links
+                if _links_to_setting(npc, setting.setting_id, name)
+            )
+            matched_participants.difference_update(matched_focus_npcs)
             if not (
                 matched_location
                 or matched_name_in_input
+                or matched_focus_npcs
                 or matched_entities
                 or matched_topics
                 or matched_participants
@@ -80,6 +120,7 @@ class SettingRetriever:
             score = (
                 (0.50 if matched_location else 0.0)
                 + (0.40 if matched_name_in_input else 0.0)
+                + (0.35 if matched_focus_npcs else 0.0)
                 + 0.30 * min(2, len(matched_entities))
                 + 0.20 * min(2, len(matched_topics))
                 + 0.15 * min(2, len(matched_participants))
@@ -105,3 +146,7 @@ class SettingRetriever:
             settings=matches[:limit],
             active_count=len(settings),
         )
+
+
+def _links_to_setting(npc: ContextNPC, setting_id: str, setting_name: str) -> bool:
+    return setting_id in npc.source_setting_ids or (npc.faction or "").strip().casefold() == setting_name

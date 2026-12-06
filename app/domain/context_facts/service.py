@@ -49,7 +49,7 @@ class ContextFactsService:
             user_input=input_data.user_input,
             current_state=input_data.current_state,
             matched_anchors=input_data.matched_anchors,
-            npc_profiles=input_data.npc_profiles,
+            npcs=input_data.npcs,
             retrieval_topics=input_data.retrieval_topics,
         )
         continuity_history_links = ContinuityHistoryBridge(
@@ -90,6 +90,11 @@ class ContextFactsService:
             user_input=input_data.user_input,
             current_state=input_data.current_state,
             search_plan=search_plan,
+            npcs=input_data.npcs,
+            focus_npc_terms=[
+                *input_data.action_npc_names,
+                *(topic.text for topic in input_data.retrieval_topics),
+            ],
         )
         return ContextFactsResult(
             search_plan=search_plan,

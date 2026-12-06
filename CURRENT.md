@@ -1716,8 +1716,19 @@ their `fact_id`; unused Facts remain `{fact_id, content}`. This preserves factua
 context while preventing the same Setting Fact from grounding multiple Events.
 
 During generation, a deterministic SettingRetriever may admit at most four
-relevant Settings into retrieved context as public views only. Hidden facts never
-reach retrieved context through retrieval. Confirmation Director observations and
+relevant Settings into retrieved context as public views only. An organization's
+public text may omit its individual agents. Retrieval therefore follows exact
+NPC source Setting IDs or full faction names in addition to its text routes.
+Both retrieval paths share one internal NPC input. The history search plan uses
+permanent aliases, and the Setting lookup also matches transient aliases.
+A focus NPC named in the input, a retrieval topic, or a parsed action gives a
+linked Setting a single 0.35 bonus. Links from bystanders share the existing
+0.15-per-person presence channel, capped at two people and deduplicated across
+names, aliases, and link kinds. These contributions add to the other retrieval
+signals. Relation metadata stays internal. Director and Composer share the same
+public projection, and the relation does not establish character knowledge.
+Hidden facts never reach retrieved context through retrieval.
+Confirmation Director observations and
 Setting Creator deduplication receive compact references without facts;
 NPC/Event specialists receive the one resolved Setting including facts. Composer
 receives public Setting views only through retrieved context; hidden Setting facts

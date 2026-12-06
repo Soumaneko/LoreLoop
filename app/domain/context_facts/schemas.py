@@ -7,7 +7,6 @@ from app.domain.confirmed_history.schemas import HistorySource
 from app.domain.continuity import ContinuityKind, ContinuitySelection
 from app.domain.current_state.schemas import CurrentState
 from app.domain.npc_profile.field_history import NPCFieldHistoryName
-from app.domain.npc_profile.schemas import NPCProfileDirectorView
 from app.domain.world_setting.schemas import SettingKind
 
 
@@ -335,6 +334,16 @@ class RetrievedContext(BaseModel):
     world_settings: list[RetrievedSetting] = Field(default_factory=list)
 
 
+class ContextNPC(BaseModel):
+    """Internal NPC identity and setting references used during retrieval."""
+
+    name: str
+    aliases: list[str] = Field(default_factory=list)
+    transient_aliases: list[str] = Field(default_factory=list)
+    source_setting_ids: list[str] = Field(default_factory=list)
+    faction: str | None = None
+
+
 class ContextFactsInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -342,7 +351,8 @@ class ContextFactsInput(BaseModel):
     current_state: CurrentState
     matched_anchors: list[Anchor] = Field(default_factory=list)
     retrieval_topics: list[ActionRetrievalTopic] = Field(default_factory=list)
-    npc_profiles: list[NPCProfileDirectorView] = Field(default_factory=list)
+    npcs: list[ContextNPC] = Field(default_factory=list)
+    action_npc_names: list[str] = Field(default_factory=list)
     current_turn_index: int = Field(ge=0)
     exclude_turn_indices: frozenset[int] = frozenset()
 

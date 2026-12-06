@@ -22,6 +22,7 @@ def test_generation_verbatim_window_drives_both_context_inputs(
     from app.domain.narrative_composer.runner import composer_context_input
     from app.domain.npc_profile.schemas import NPCProfile
     from app.domain.scene_summary.schemas import SceneSummary
+    from app.domain.world_setting import WorldSetting
     from app.graph import generation_helpers
     from app.runtime.settings import current_rules
 
@@ -37,6 +38,7 @@ def test_generation_verbatim_window_drives_both_context_inputs(
         runtime.stores.confirmed_history as history,
         runtime.stores.scene_summary as summaries,
         runtime.stores.npc_profile as npcs,
+        runtime.stores.world_setting as settings,
     ):
         for turn, text in enumerate(prose):
             scene_id = f"scene_{turn}"
@@ -50,8 +52,15 @@ def test_generation_verbatim_window_drives_both_context_inputs(
         summaries.save_one(SceneSummary(
             content="合并摘要", level=2, turn_start=0, turn_end=2,
         ))
+        setting = WorldSetting(
+            name="万象阁", kind="faction", summary="以搜集古卷闻名。", created_turn=0,
+            public_facts=["在多地设有书铺。"], hidden_facts=["藏卷入口在炉壁后。"],
+        )
+        settings.save(setting)
         npcs.upsert(NPCProfile(
             name="顾晚棠", role="万象阁阁主", last_scene_summary=prose[-1], last_scene_turn=2,
+            aliases=["顾阁主"], transient_aliases={"戴帷帽的女子": 1},
+            source_setting_ids=[setting.setting_id],
         ))
 
     def unexpected_gateway(state):
@@ -59,9 +68,14 @@ def test_generation_verbatim_window_drives_both_context_inputs(
 
     monkeypatch.setattr(generation_helpers, "RECENT_VERBATIM_TURNS", width)
     monkeypatch.setattr(generation_nodes, "gateway_for", unexpected_gateway)
-    state = generation_helpers.prepare_generation_state("追问顾晚棠", current_rules())
+    state = generation_helpers.prepare_generation_state("追问戴帷帽的女子", current_rules())
     try:
         result = generation_nodes.retrieve_context_node(state)
+        entities = [
+            entity for intent in result["context_search_plan"].intents for entity in intent.entities
+            if entity.name == "顾晚棠"
+        ]
+        assert entities and all(entity.aliases == ["顾阁主"] for entity in entities)
         context = NarrativeComposerContext(
             user_input=state["user_input"], current_state=state["current_state"],
             core_memory=state["core_memory"], action_judgments=[],
@@ -73,6 +87,10 @@ def test_generation_verbatim_window_drives_both_context_inputs(
         assert [scene["scene_text"] for scene in scenes] == [prose[i] for i in expected]
         assert {hit.turn_index for hit in result["context_history_evidence"].hits} == set(range(3)) - set(expected)
         retrieved = json.loads(composer_input["context_facts_json"])
+        assert retrieved["world_settings"] == [{
+            "setting_id": setting.setting_id, "name": "万象阁", "kind": "faction",
+            "summary": "以搜集古卷闻名。", "public_facts": ["在多地设有书铺。"],
+        }]
         assert {excerpt["turn_index"] for excerpt in retrieved["confirmed_history_excerpts"]} == (
             set(range(3)) - set(expected)
         )
@@ -704,7 +722,7 @@ def test_feedback_rewrite_rejects_source_scene_text_over_pending_max_chars(
         runtime.pending_turns.remove(turn_id)
 
 
-@pytest.mark.parametrize("legacy_prefix", [None, "transcribed", "before_npc_context"])
+@pytest.mark.parametrize("legacy_prefix", [None, "transcribed", "before_npc_context", "before_setting_links"])
 def test_reroll_only_reuses_current_prefix(campaign_runtime, monkeypatch, legacy_prefix):
     from app.domain.action.schemas import ActionParseResult, AtomicAction
     from app.domain.context_facts.schemas import RetrievedContext
@@ -728,7 +746,10 @@ def test_reroll_only_reuses_current_prefix(campaign_runtime, monkeypatch, legacy
     if legacy_prefix:
         record, = runtime.history.pending_records()
         payload = json.loads(record["payload_json"])
-        payload["prefix_snapshot"].pop("version")
+        if legacy_prefix == "before_setting_links":
+            payload["prefix_snapshot"]["version"] = 1
+        else:
+            payload["prefix_snapshot"].pop("version")
         if legacy_prefix == "transcribed":
             payload["prefix_snapshot"].pop("retrieved_context")
             payload["prefix_snapshot"]["context_facts"] = {"turn_focus": "旧版转录", "facts": []}
