@@ -1,10 +1,8 @@
-from app.tests.factories.domains import make_pending_turn
 from app.tests.factories.stores import open_director_log_store
 import json
 from app.domain.director.log import assemble_director_log_entry
 from app.domain.director.schemas import DirectorDecisionBatch
 from app.runtime.paths import CampaignPaths
-from app.runtime.session import get_campaign_runtime
 from app.runtime.uow import CampaignUnitOfWork
 
 
@@ -61,71 +59,78 @@ def test_recent_director_log_store_upserts_prunes_and_orders(monkeypatch):
         assert overwritten["reasoning"] == "c5b"
 
 
-def test_pending_turn_persists_director_log_entry(campaign_runtime):
-    runtime = get_campaign_runtime()
-    pending = make_pending_turn(turn_id="turn-log",
-        group_id="turn-log",
-        turn_index=3,
-        director_log_entry={
-            "turn_index": 3,
-            "phase": "generation",
-            "reasoning": "引入林澈。",
-            "measures": "引入NPC「林澈」(face_to_face)",
-        })
-    runtime.pending_turns.add(pending)
-    try:
-        records = runtime.history.pending_records()
-        record = next(
-            item for item in records if item["turn_id"] == "turn-log"
-        )
-        payload = json.loads(record["payload_json"])
-        assert payload["director_log_entry"]["phase"] == "generation"
-        assert "林澈" in payload["director_log_entry"]["measures"]
-    finally:
-        runtime.pending_turns.remove("turn-log")
-
-
-def test_finalizer_writes_gen_and_confirm_entries(configure_runtime_services):
+def test_generated_director_log_survives_pending_restore_and_confirmation(campaign_runtime, monkeypatch):
     from types import SimpleNamespace
 
+    from app.domain.action.schemas import ActionParseResult
+    from app.domain.core_memory import CoreMemory
+    from app.domain.plot_outline.schemas import PlotOutlineResult
+    from app.domain.scene_writer.schemas import SceneWriterResult
+    from app.graph import generation_graph, generation_nodes
     from app.graph.confirmation_lifecycle import ConfirmationFinalizer
+    from app.graph.generation_helpers import assemble_narrative_context
+    from app.runtime.services import RuntimeServices
+    from app.runtime.settings import CampaignRules
+    from app.tests.factories.director import ScriptedDirectorGateway
 
-    services = configure_runtime_services()
-    runtime = get_campaign_runtime()
-    finalizer = ConfirmationFinalizer(
-        runtime=runtime,
-        committer=None,
-        scheduler=None,
-        event_builder=None,
-    )
-    state = {
-        "write_db": True,
-        "trace_id": "trace-log",
-        "pipeline_input": SimpleNamespace(
-            turn_index=4,
-        ),
-        "pending": SimpleNamespace(director_log_entry={
-            "turn_index": 4,
-            "phase": "generation",
-            "reasoning": "本回合引入林澈。",
-            "measures": "引入NPC「林澈」(face_to_face)",
-        }),
-        "director_decision": DirectorDecisionBatch(
-            reasoning="确认端决定培育事件。",
-            requests=[],
-        ),
-        "runtime_services": services,
+    runtime = campaign_runtime
+    runtime.stores.core_memory.save(CoreMemory(items=[]))
+    gateway = ScriptedDirectorGateway(decision={"reasoning": "继续观察林澈。", "requests": []})
+
+    def compose(state):
+        return {
+            "context": assemble_narrative_context(
+                user_input=state["user_input"],
+                current_state=state["current_state"],
+                action_judgments=state["action_judgments"],
+                core_memory=state["core_memory"],
+                retrieved_context=state["retrieved_context"],
+                director_stage=state["director_stage"],
+            ),
+            "outline": PlotOutlineResult(scene_stopping_point="林澈站在门边。"),
+            "scene_result": SceneWriterResult(scene_text="林澈站在门边。"),
+        }
+
+    monkeypatch.setattr(generation_nodes, "gateway_for", lambda _: gateway)
+    monkeypatch.setattr(generation_graph, "parse_action_node", lambda _: {"action_parse_result": ActionParseResult()})
+    monkeypatch.setattr(generation_graph, "compose_narrative_node", compose)
+    generation_graph.build_generation_graph.cache_clear()
+    try:
+        events = list(generation_graph.generate_turn_stream(
+            "观察门边。", rules=CampaignRules(canon_validation_enabled=False),
+        ))
+    finally:
+        generation_graph.build_generation_graph.cache_clear()
+
+    turn_id = next(event["data"]["turn_id"] for event in events if event["step"] == "scene_written")
+    generated = {
+        "turn_index": 1, "phase": "generation", "reasoning": "继续观察林澈。", "measures": "无措施",
     }
+    assert runtime.pending_turns.get(turn_id).director_log_entry == generated
+    record, = runtime.history.pending_records()
+    assert json.loads(record["payload_json"])["director_log_entry"] == generated
+    with runtime.stores.director_log as store:
+        assert store.recent() == []
 
-    finalizer._write_recent_director_log(state)
-
-    with services.stores.director_log as log_store:
-        recent = log_store.recent()
-    assert {entry["phase"] for entry in recent} == {
-        "generation",
-        "confirmation",
-    }
-    assert all(entry["turn_index"] == 4 for entry in recent)
+    runtime.pending_turns.clear()
+    runtime._restore_pending_transactions()
+    pending = runtime.pending_turns.get(turn_id)
+    assert pending.director_log_entry == generated
+    finalizer = ConfirmationFinalizer(runtime=runtime, committer=None, scheduler=None, event_builder=None)
+    with runtime.uow() as stores, stores.transaction():
+        finalizer._write_recent_director_log({
+            "write_db": True,
+            "trace_id": "trace-log",
+            "pipeline_input": SimpleNamespace(turn_index=pending.turn_index),
+            "pending": pending,
+            "director_decision": DirectorDecisionBatch(reasoning="确认端决定培育事件。", requests=[]),
+            "runtime_services": RuntimeServices(stores=stores, gateway_factory=lambda: gateway),
+        })
+    with runtime.stores.director_log as store:
+        recent = {entry["phase"]: entry for entry in store.recent()}
+    assert set(recent) == {"generation", "confirmation"}
+    assert recent["generation"] == generated
+    assert recent["confirmation"]["turn_index"] == pending.turn_index
 
 
 def test_confirmation_entry_records_actual_execution_results(tmp_path):

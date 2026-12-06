@@ -92,6 +92,7 @@ class GenerationState(TypedDict, total=False):
 
     director_decision: DirectorDecisionBatch
     director_stage: DirectorStageResult | None
+    director_log_entry: dict[str, Any] | None
     context: NarrativeComposerContext
     narrative_composition: NarrativeComposerResult
     canon_entity_catalog: list[CanonEntityReference]

@@ -102,6 +102,78 @@ def test_player_json_error_feedback(error, status, code, public_cause):
         assert "private story" not in feedback["message"]
 
 
+@pytest.mark.parametrize("business_failure", [False, True])
+def test_player_json_disconnect_does_not_mask_operation_error(tmp_path, monkeypatch, business_failure):
+    from app.core.diagnostics import DiagnosticLogger
+
+    logger = DiagnosticLogger(tmp_path / "diagnostics.jsonl")
+    monkeypatch.setattr(player_server, "get_campaign_runtime", lambda: SimpleNamespace(diagnostics=logger))
+    handler = _make_handler(handler_class=PlayerHandler)
+    writes = []
+
+    def disconnected(payload):
+        writes.append(json.loads(payload))
+        raise ConnectionAbortedError(10053, "client disconnected")
+
+    def operation():
+        if business_failure:
+            raise ConnectionAbortedError("upstream operation failed")
+        return {"value": 42}
+
+    handler.wfile.write = disconnected
+    handler._handle_player_json(operation)
+
+    response, = writes
+    assert response["ok"] is not business_failure
+    assert handler.recorded_status == (500 if business_failure else 200)
+    assert handler.close_connection
+    assert [entry["message"] for entry in logger.read()] == (
+        ["upstream operation failed"] if business_failure else []
+    )
+
+
+@pytest.mark.parametrize("failure_phase", ["prepare", "headers", "body"])
+def test_save_export_failure_cleans_up_archive(tmp_path, monkeypatch, failure_phase):
+    from app.core.diagnostics import DiagnosticLogger
+
+    logger = DiagnosticLogger(tmp_path / "diagnostics.jsonl")
+    monkeypatch.setattr(player_server, "get_campaign_runtime", lambda: SimpleNamespace(diagnostics=logger))
+    monkeypatch.setattr(player_server, "list_saves", lambda: {"saves": []})
+    paths = []
+    writes = []
+
+    def export(_save_id, path):
+        paths.append(path)
+        path.write_bytes(b"temporary archive")
+        if failure_phase == "prepare":
+            raise ConnectionAbortedError("archive preparation failed")
+
+    def disconnected(payload=None):
+        writes.append(payload)
+        raise ConnectionAbortedError(10053, "client disconnected")
+
+    monkeypatch.setattr(player_server, "export_save_archive", export)
+    handler = _make_handler(handler_class=PlayerHandler)
+    if failure_phase == "headers":
+        handler.end_headers = disconnected
+    elif failure_phase == "body":
+        handler.wfile.write = disconnected
+    handler._handle_save_export("save-1")
+
+    archive, = paths
+    assert not archive.exists()
+    if failure_phase == "prepare":
+        assert handler.recorded_status == 500
+        assert _body(handler)["ok"] is False
+        assert [entry["message"] for entry in logger.read()] == ["archive preparation failed"]
+        return
+
+    assert writes == ([None] if failure_phase == "headers" else [b"temporary archive"])
+    assert handler.recorded_status == 200
+    assert handler.close_connection
+    assert logger.read() == []
+
+
 @pytest.mark.parametrize("error_type, message, code, public_cause", [
     ("ClientValidationError", "Pending turn not found.", "validation_error", True),
     ("auth_failed", "credential rejected", "auth_failed", True),

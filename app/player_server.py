@@ -90,20 +90,29 @@ from app.runtime.app_paths import APP_PATHS
 
 PLAYER_STATIC_DIR = APP_PATHS.player_static_dir
 
+_CLIENT_DISCONNECT_ERRORS = (
+    BrokenPipeError,
+    ConnectionResetError,
+    ConnectionAbortedError,
+)
+
 
 def _json_response(
     handler: BaseHTTPRequestHandler, status: int, data: dict[str, Any], *,
     download_filename: str | None = None,
 ) -> None:
     payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
-    handler.send_response(status)
-    handler.send_header("Content-Type", "application/json; charset=utf-8")
-    handler.send_header("Content-Length", str(len(payload)))
-    if download_filename is not None:
-        handler.send_header("Content-Disposition", f'attachment; filename="{download_filename}"')
-        handler.send_header("Cache-Control", "no-store")
-    handler.end_headers()
-    handler.wfile.write(payload)
+    try:
+        handler.send_response(status)
+        handler.send_header("Content-Type", "application/json; charset=utf-8")
+        handler.send_header("Content-Length", str(len(payload)))
+        if download_filename is not None:
+            handler.send_header("Content-Disposition", f'attachment; filename="{download_filename}"')
+            handler.send_header("Cache-Control", "no-store")
+        handler.end_headers()
+        handler.wfile.write(payload)
+    except _CLIENT_DISCONNECT_ERRORS:
+        handler.close_connection = True
 
 
 def _read_json(handler: BaseHTTPRequestHandler) -> dict[str, Any]:
@@ -534,13 +543,13 @@ class PlayerHandler(BaseHTTPRequestHandler):
                 self._write_sse_payload({"ok": True, "step": "done"})
             finally:
                 events.close()
-        except (BrokenPipeError, ConnectionResetError):
+        except _CLIENT_DISCONNECT_ERRORS:
             return
         except Exception as exc:
             _, code, message = describe_error(exc)
             try:
                 self._write_sse_payload({"ok": False, "error": {"code": code, "message": message}})
-            except (BrokenPipeError, ConnectionResetError):
+            except _CLIENT_DISCONNECT_ERRORS:
                 pass
 
     def _handle_player_json(self, fn, *, download_filename: str | None = None,
@@ -581,21 +590,28 @@ class PlayerHandler(BaseHTTPRequestHandler):
             save = next((item for item in saves if item.get("save_id") == save_id), None)
             display_name = str(save.get("name", "LoreLoop-save")) if save else "LoreLoop-save"
             payload_size = temporary_path.stat().st_size
-            self.send_response(200)
-            self.send_header("Content-Type", "application/zip")
-            self.send_header("Content-Length", str(payload_size))
-            self.send_header(
-                "Content-Disposition",
-                f"attachment; filename=save.zip; filename*=UTF-8''{quote(display_name + '.zip')}",
-            )
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            response_started = True
             with temporary_path.open("rb") as archive:
+                try:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/zip")
+                    self.send_header("Content-Length", str(payload_size))
+                    self.send_header(
+                        "Content-Disposition",
+                        f"attachment; filename=save.zip; filename*=UTF-8''{quote(display_name + '.zip')}",
+                    )
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                except _CLIENT_DISCONNECT_ERRORS:
+                    self.close_connection = True
+                    return
+
+                response_started = True
                 for block in iter(lambda: archive.read(1024 * 1024), b""):
-                    self.wfile.write(block)
-        except (BrokenPipeError, ConnectionResetError):
-            pass
+                    try:
+                        self.wfile.write(block)
+                    except _CLIENT_DISCONNECT_ERRORS:
+                        self.close_connection = True
+                        return
         except Exception as exc:
             if not response_started and not self.wfile.closed:
                 status, code, message = _project_client_error(
@@ -934,7 +950,7 @@ class PlayerHandler(BaseHTTPRequestHandler):
         }
         try:
             self._write_sse_payload(error)
-        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+        except _CLIENT_DISCONNECT_ERRORS:
             pass
         self.close_connection = True
 
@@ -1094,7 +1110,7 @@ class PlayerHandler(BaseHTTPRequestHandler):
                 if not batch.events:
                     self.wfile.write(b": keep-alive\n\n")
                     self.wfile.flush()
-        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+        except _CLIENT_DISCONNECT_ERRORS:
             pass
         except Exception as exc:
             _, code, message = _project_client_error(exc, label="operation stream")
