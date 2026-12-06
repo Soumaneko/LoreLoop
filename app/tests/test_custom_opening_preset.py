@@ -126,6 +126,8 @@ def test_authored_opening_has_immutable_baseline_and_independent_assets(
     campaign_runtime, preset_manager, monkeypatch, tmp_path,
 ):
     payload = _preset_payload("authored")
+    inventory = [{"name": "铜钥匙", "quantity": 2}, {"name": "干粮", "quantity": 1}]
+    payload["opening"]["resources"] = {"inventory": inventory}
     payload["opening"]["scene_text"] = payload["opening"]["scene_text"].replace("敲了敲铜钟", "说自己刚成为城门队长，随后敲了敲铜钟")
     active = {**payload["events"][0], "key": "watch", "status": "hidden", "opening_hook_ids": ["steps"]}
     payload["events"].append(active)
@@ -162,7 +164,9 @@ def test_authored_opening_has_immutable_baseline_and_independent_assets(
         assert event.actors[0].ref.resource_id == draft.draft_id
         assert event.source_setting_ids == [first_setting.setting_id]
         assert event.source_setting_fact_ids == ["fact_2"]
-        assert uow.current_state.load().scene.participant_names == ["卢西安", "林九"]
+        opening_state = uow.current_state.load()
+        assert opening_state.scene.participant_names == ["卢西安", "林九"]
+        assert [item.model_dump() for item in opening_state.resources.inventory] == inventory
         assert uow.confirmed_history.documents_for_turn(0)
         summary, = uow.scene_summary.list_active()
         assert summary.content == "林九鸣钟，城门仍关闭。"

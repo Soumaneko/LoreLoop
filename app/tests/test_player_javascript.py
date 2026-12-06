@@ -566,11 +566,22 @@ assert.deepEqual(e1.opening_hook_ids, []);
 assert.equal(e2.status, "hidden");
 
 // 3. Reference detection and safe cleanup when removing settings / npcs
-const n1 = m.createEmptyNpc(draft.npcs);
+const n1 = m.addNpc(draft);
 n1.name = "陆掌柜";
 n1.source_setting_keys = [s1.key];
-draft.npcs.push(n1);
-draft.opening.participant_keys = [n1.key];
+assert.deepEqual(draft.opening.participant_keys, [n1.key]);
+draft.opening.participant_keys = [];
+m.setNpcStatus(draft, 0, "active");
+assert.deepEqual(draft.opening.participant_keys, []);
+const reopened = m.normalizeLoadedPreset(m.serializePresetForSave(draft));
+assert.equal(reopened.npcs[0].status, "active");
+assert.deepEqual(reopened.opening.participant_keys, []);
+m.setNpcStatus(draft, 0, "prepared");
+m.setNpcStatus(draft, 0, "active");
+assert.deepEqual(draft.opening.participant_keys, [n1.key]);
+m.setNpcStatus(draft, 0, "prepared");
+assert.deepEqual(draft.opening.participant_keys, []);
+m.setNpcStatus(draft, 0, "active");
 e2.actors = [n1.key];
 e2.source_setting_keys = [s1.key];
 e2.source_facts = [{ setting_key: s1.key, fact_key: s1.public_facts[0].key }];
@@ -584,19 +595,35 @@ m.removeNpc(draft, 0);
 assert.deepEqual(draft.opening.participant_keys, []);
 assert.deepEqual(e2.actors, []);
 
+const crowdedOpening = m.createEmptyPreset();
+for (let i = 0; i < m.MAX_OPENING_PARTICIPANTS; i++) m.addNpc(crowdedOpening);
+const extraNpc = m.addNpc(crowdedOpening);
+assert.equal(crowdedOpening.opening.participant_keys.length, m.MAX_OPENING_PARTICIPANTS);
+assert.equal(extraNpc.status, "active");
+assert.ok(!crowdedOpening.opening.participant_keys.includes(extraNpc.key));
+
 // 4. Serialization omits authored-only fields in auto mode and keeps them in authored mode
 draft.opening.mode = "auto";
 draft.opening.scene_text = "不应出现在 auto 模式";
 draft.opening.closing_prompt = "不应出现";
+draft.opening.resources.inventory = [
+  {name: " 铜钥匙 ", quantity: "3"},
+  {name: "干粮", quantity: 0},
+  {name: "   ", quantity: 1},
+];
 const autoPayload = m.serializePresetForSave(draft);
 assert.equal(autoPayload.opening.scene_text, null);
 assert.equal(autoPayload.opening.closing_prompt, "");
+assert.deepEqual(autoPayload.opening.resources.inventory, [
+  {name: "铜钥匙", quantity: 3}, {name: "干粮", quantity: 1},
+]);
 draft.opening.mode = "authored";
 draft.opening.scene_text = "正式开场正文";
 draft.opening.closing_prompt = "你打算怎么做？";
 const authoredPayload = m.serializePresetForSave(draft);
 assert.equal(authoredPayload.opening.scene_text, "正式开场正文");
 assert.equal(authoredPayload.opening.closing_prompt, "你打算怎么做？");
+assert.deepEqual(authoredPayload.opening.resources.inventory, autoPayload.opening.resources.inventory);
 '''
     _run_js(script, (STATIC_DIR / "preset_draft.js").resolve().as_uri())
 

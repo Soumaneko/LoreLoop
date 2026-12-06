@@ -11,14 +11,15 @@ import {
 import {
   CLOCK_PHASES,
   HOOK_KINDS,
+  MAX_OPENING_PARTICIPANTS,
   SETTING_KINDS,
   SETTING_KIND_LABELS,
   WORLD_STYLES,
+  addNpc,
   campaignSetupForEditor,
   createEmptyEvent,
   createEmptyFact,
   createEmptyHook,
-  createEmptyNpc,
   createEmptyPreset,
   createEmptySetting,
   ensureImportedKeys,
@@ -56,6 +57,7 @@ const GENDERS = ["男", "女", "其他"];
 const FAILURE_SEVERITIES = ["宽容", "适中", "真实残酷"];
 const POWER_PREVALENCES = ["罕见", "少数人掌握", "较为常见", "社会基础"];
 const POWER_DIFFICULTIES = ["困难", "适中", "轻松"];
+const MAX_INITIAL_ITEMS = 6;
 
 function node(tag, className = "", text) {
   const el = document.createElement(tag);
@@ -646,21 +648,65 @@ export function createPresetEditor({
       boundField("主角初始状态", textInput(opening.visible_status || "", (v) => { opening.visible_status = v; }, { placeholder: "例如：旅途疲惫、大衣微湿" })),
     );
 
+    const inventory = opening.resources.inventory;
+    const inventoryPath = "opening.resources.inventory";
+    const inventorySection = node("div", "wide");
+    const inventoryHeading = node("div", "preset-sub-head");
+    const addItem = button("＋ 添加物品", "text-button", () => {
+      inventory.push({ name: "", quantity: 1 });
+      render();
+      focusField(`${inventoryPath}.${inventory.length - 1}.name`);
+    });
+    addItem.id = "addPresetInventoryItem";
+    addItem.disabled = inventory.length >= MAX_INITIAL_ITEMS;
+    inventoryHeading.append(node("span", "", `初始物品（最多 ${MAX_INITIAL_ITEMS} 项）`), addItem);
+    inventorySection.append(inventoryHeading);
+    const inventoryList = node("div", "sub-list");
+    inventory.forEach((item, index) => {
+      const path = `${inventoryPath}.${index}`;
+      const row = node("div", "sub-row");
+      const inputs = node("div", "creation-fields");
+      inputs.append(
+        boundField("物品名称", textInput(item.name, (value) => { item.name = value; }),
+          { errorPath: `${path}.name` }),
+        boundField("数量", textInput(item.quantity, (value) => { item.quantity = value; },
+          { type: "number", min: 1 }), { errorPath: `${path}.quantity` }),
+      );
+      const removeItem = button("删除", "journey-quiet journey-danger", () => {
+        inventory.splice(index, 1);
+        render();
+        if (inventory.length) {
+          focusField(`${inventoryPath}.${Math.min(index, inventory.length - 1)}.name`);
+        } else {
+          container.querySelector("#addPresetInventoryItem")?.focus();
+        }
+      });
+      removeItem.setAttribute("aria-label", `删除第 ${index + 1} 项初始物品`);
+      row.append(inputs, removeItem);
+      inventoryList.append(row);
+    });
+    inventorySection.append(inventoryList);
+    g4f.append(inventorySection);
+
     const activeNpcs = draft.npcs.filter((n) => n.status === "active");
     const partWrap = node("div", "wide");
     const partLabel = node("span", "preset-field-title", "首章在场人物 ");
-    partLabel.append(node("em", "", activeNpcs.length ? "从开局登场的人物中点选" : "先在「人物」页添加开局登场的人物"));
+    partLabel.append(node("em", "", activeNpcs.length
+      ? `可取消默认勾选，最多 ${MAX_OPENING_PARTICIPANTS} 人`
+      : "先在「人物」页添加开局登场的人物"));
     partWrap.append(partLabel);
     if (activeNpcs.length) {
       const group = node("div", "choice-group");
       for (const npc of activeNpcs) {
         const checked = (opening.participant_keys || []).includes(npc.key);
-        group.append(choiceChip(npc.name || "未命名人物", checked, (next) => {
+        const chip = choiceChip(npc.name || "未命名人物", checked, (next) => {
           const list = new Set(opening.participant_keys || []);
           if (next) list.add(npc.key); else list.delete(npc.key);
           opening.participant_keys = [...list];
           render();
-        }));
+        });
+        chip.disabled = !checked && opening.participant_keys.length >= MAX_OPENING_PARTICIPANTS;
+        group.append(chip);
       }
       partWrap.append(group);
     }
@@ -859,7 +905,7 @@ export function createPresetEditor({
     head.append(
       node("strong", "", `人物 (${draft.npcs.length})`),
       button("＋ 新增", "text-button", () => {
-        draft.npcs.push(createEmptyNpc(draft.npcs));
+        addNpc(draft);
         selectedNpcIdx = draft.npcs.length - 1;
         render();
       }),

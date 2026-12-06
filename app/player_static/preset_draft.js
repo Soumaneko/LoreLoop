@@ -22,6 +22,7 @@ export const HOOK_KINDS = [
 ];
 
 export const CLOCK_PHASES = ["凌晨", "清晨", "上午", "下午", "黄昏", "晚上", "深夜"];
+export const MAX_OPENING_PARTICIPANTS = 20;
 export const WORLD_STYLES = ["古典奇幻", "现代都市", "科幻未来", "武侠", "仙侠", "末日废土", "自定义"];
 
 export const SETTING_KIND_LABELS = Object.fromEntries(
@@ -187,9 +188,9 @@ export function createEmptySetting(existingSettings) {
   };
 }
 
-export function createEmptyNpc(existingNpcs) {
-  return {
-    key: nextUniqueKey("npc", (existingNpcs || []).map((n) => n.key)),
+export function addNpc(draft) {
+  const npc = {
+    key: nextUniqueKey("npc", draft.npcs.map((npc) => npc.key)),
     name: "",
     status: "active",
     aliases: [],
@@ -207,6 +208,14 @@ export function createEmptyNpc(existingNpcs) {
     disclosure_level: "face_to_face",
     source_setting_keys: [],
   };
+  draft.npcs.push(npc);
+  addOpeningParticipant(draft, npc.key);
+  return npc;
+}
+
+function addOpeningParticipant(draft, key) {
+  const keys = draft.opening.participant_keys;
+  if (keys.length < MAX_OPENING_PARTICIPANTS && !keys.includes(key)) keys.push(key);
 }
 
 export function createEmptyHook(existingHooks) {
@@ -263,6 +272,9 @@ export function setEventStatus(events, index, status) {
 export function setNpcStatus(draft, index, status) {
   const npc = draft.npcs[index];
   if (!npc) return;
+  if (status === "active" && npc.status !== "active") {
+    addOpeningParticipant(draft, npc.key);
+  }
   npc.status = status;
   if (status !== "active" && Array.isArray(draft.opening?.participant_keys)) {
     draft.opening.participant_keys = draft.opening.participant_keys.filter(
