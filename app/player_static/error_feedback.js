@@ -51,7 +51,7 @@ export function playerErrorFeedback(
   if (confirmationOutcome) {
     const statuses = {
       confirmed: ["本回合已保存，部分收尾未完成", "正文已写入存档，请刷新界面读取最新状态。"],
-      not_confirmed: ["本回合尚未保存", "可点击重试，或改用重构回合。"],
+      not_confirmed: ["本回合尚未保存", "可重新点击【确认本回合】，或改用【重构回合】。"],
       in_progress: ["仍在保存中", "请稍候片刻，暂勿重复操作。"],
       unknown: ["保存状态未明", "连接中断，请先点击【检查保存状态】，暂勿重复提交。"],
     };

@@ -76,11 +76,6 @@ def _ensure_control_schema(db_path: Path) -> None:
     with closing(connect_sqlite(db_path)) as conn, conn:
         conn.executescript(
             """
-            CREATE TABLE IF NOT EXISTS runtime_notices (
-                notice_id TEXT PRIMARY KEY, code TEXT NOT NULL,
-                message TEXT NOT NULL, operation_type TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            );
             CREATE TABLE IF NOT EXISTS turn_transactions (
                 turn_id TEXT PRIMARY KEY, kind TEXT NOT NULL, group_id TEXT,
                 turn_index INTEGER NOT NULL, payload_json TEXT NOT NULL,
@@ -257,23 +252,6 @@ class CampaignHistory:
                 WHERE turn_index <= ?""",
             (turn_index - self.max_undo,),
         )
-
-    def record_runtime_notice(self, operation_id: str, operation_type: str, code: str, message: str) -> dict[str, str]:
-        notice = {"notice_id": f"{operation_id}:{code}", "code": code, "message": message,
-                  "operation_type": operation_type, "created_at": _now()}
-        with self._lock, self._connect() as conn:
-            conn.execute(
-                "INSERT OR REPLACE INTO runtime_notices (notice_id, code, message, operation_type, created_at) VALUES (:notice_id, :code, :message, :operation_type, :created_at)", notice,
-            )
-            conn.execute("DELETE FROM runtime_notices WHERE notice_id NOT IN (SELECT notice_id FROM runtime_notices ORDER BY created_at DESC, rowid DESC LIMIT 40)")
-            conn.commit()
-        return notice
-
-    def runtime_notices(self) -> list[dict[str, str]]:
-        with self._connect() as conn:
-            return [dict(row) for row in conn.execute(
-                "SELECT notice_id, code, message, operation_type, created_at FROM runtime_notices ORDER BY created_at DESC, rowid DESC LIMIT 20"
-            )]
 
     def get_transaction(self, turn_id: str) -> dict[str, Any] | None:
         with self._campaign_connect() as conn:

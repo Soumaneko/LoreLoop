@@ -208,6 +208,7 @@ def test_run_desktop_uses_random_loopback_server_and_cleans_up(tmp_path, monkeyp
     assert url.startswith("http://127.0.0.1:")
     assert not url.startswith("http://127.0.0.1:8765")
     assert window_options["min_size"] == (900, 640)
+    assert window_options["text_select"] is True
     assert calls["start"]["debug"] is False
     assert calls["start"]["private_mode"] is False
     assert calls["start"]["storage_path"] == str(paths.webview_dir)

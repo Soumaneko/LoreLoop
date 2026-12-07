@@ -292,7 +292,6 @@ def _load_player_state(runtime: CampaignRuntime) -> dict[str, Any]:
             "save_id": runtime.campaign_id,
             "initialized": initialization_completed,
         },
-        "runtime_notices": runtime.history.runtime_notices(),
         "needs_init": needs_init,
         "initialization": {
             "phase": initialization_phase,

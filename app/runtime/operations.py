@@ -90,7 +90,6 @@ class OperationManager:
         max_history: int = 200,
         max_events_per_operation: int = 100,
         diagnostics: DiagnosticLogger | NullDiagnosticLogger | None = None,
-        history=None,
     ) -> None:
         if max_workers < 1:
             raise ValueError("max_workers must be >= 1")
@@ -100,7 +99,6 @@ class OperationManager:
             raise ValueError("max_events_per_operation must be >= 1")
         self.campaign_id = campaign_id
         self.diagnostics = diagnostics or NullDiagnosticLogger()
-        self.history = history
         self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=max_workers)
         self._max_history = max_history
         self._max_events_per_operation = max_events_per_operation
@@ -451,13 +449,6 @@ class OperationManager:
         operation = self.get(operation_id)
         notice = {"notice_id": f"{operation_id}:{code}", "code": code, "message": message,
                   "operation_type": operation.operation_type, "created_at": operation_timestamp()}
-        if self.history is not None:
-            try:
-                notice = self.history.record_runtime_notice(operation_id, operation.operation_type, code, message)
-            except Exception as exc:
-                notice["message"] += "\n运行提示未能保存。" + record_local_failure(
-                    exc, source="runtime_notice", logger=self.diagnostics, operation_id=operation_id,
-                )
         self.emit(operation_id, "runtime_notice", notice)
 
     def _run_stream(

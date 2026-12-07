@@ -2,7 +2,7 @@ import { showConfirmModal } from "./confirmation_dialog.js";
 import { createTokenUsageController } from "./token_usage.js";
 import { node, $ } from "./player_dom.js";
 import { installClientDiagnostics } from "./client_diagnostics.js";
-import { createRuntimeNotices } from "./runtime_notices.js";
+import { isRecordsPollingPaused } from "./records_policy.js";
 import { state, activePending, selectedVariant, canChangePlayerState, modeLabels, setMode as setStateMode, readDraft } from "./state.js";
 import { playerErrorFeedback } from "./error_feedback.js";
 import { request, waitForOperation, requireOperationSuccess, stream } from "./api.js";
@@ -136,6 +136,7 @@ const turns = createTurnActions({
   renderAll,
   showToast,
   renderTurnNavigator: reading.renderTurnNavigator,
+  scrollToBottom: reading.scrollToBottom,
   handleRuntimeNotice: (...args) => handleRuntimeNotice(...args),
   tokenUsage,
   loadAll,
@@ -164,31 +165,47 @@ function showToast(message) {
   showToast.timer = window.setTimeout(() => { els.toast.hidden = true; }, 2600);
 }
 
-const { clearRuntimeNotices, handleRuntimeNotice } = createRuntimeNotices({ state, $, document });
+function handleRuntimeNotice(event) {
+  if (event.step !== "runtime_notice") return false;
+  if (!state.lastError && state.uncertainConfirmation?.saveId !== state.activeSave) {
+    const atBottom = document.documentElement.scrollHeight - window.innerHeight - window.scrollY < 64;
+    showError(null, event.data.message, { runtimeNotice: true });
+    if (atBottom) reading.scrollToBottom("instant");
+  }
+  return true;
+}
 
 function showError(
   error,
   fallback = "操作未完成，请查看原因并核实当前状态后再继续。",
   options = {},
 ) {
-  state.lastError = error;
+  const { runtimeNotice = false } = options;
+  const recheckConfirmation = options.recheckConfirmation
+    || (state.uncertainConfirmation?.saveId === state.activeSave
+      ? els.errorCard.querySelector('[data-retry="confirmation"]')?.onclick : null);
+  if (!runtimeNotice) state.lastError = error;
   const feedback = playerErrorFeedback(error, fallback, options);
-  if (!options.preserveMode) setOperationMode("error");
-  else renderControls();
-  els.errorTitle.textContent = feedback.title;
+  if (!runtimeNotice) {
+    if (!options.preserveMode) setOperationMode("error");
+    else renderControls();
+  }
+  const title = runtimeNotice ? "系统提示" : feedback.title;
+  els.errorTitle.textContent = title;
   els.errorMessage.textContent = feedback.message;
   els.errorCard.hidden = false;
+  els.dismissErrorBtn.hidden = Boolean(recheckConfirmation);
   els.errorCard.querySelector(".error-retry-btn")?.remove();
   els.errorCard.querySelector(".error-config-btn")?.remove();
   els.errorCard.querySelector(".error-copy-btn")?.remove();
   const copyButton = document.createElement("button");
   copyButton.className = "error-copy-btn";
   copyButton.type = "button";
-  copyButton.textContent = "复制错误信息";
+  copyButton.textContent = runtimeNotice ? "复制提示信息" : "复制错误信息";
   copyButton.onclick = async () => {
     try {
-      await navigator.clipboard.writeText(`${feedback.title}\n${feedback.message}`);
-      showToast("错误信息已复制");
+      await navigator.clipboard.writeText(`${title}\n${feedback.message}`);
+      showToast(runtimeNotice ? "提示信息已复制" : "错误信息已复制");
     } catch (_copyError) { showToast("无法自动复制，请选中提示文字复制。"); }
   };
   els.errorCard.appendChild(copyButton);
@@ -200,15 +217,15 @@ function showError(
     configBtn.onclick = () => openModelSettings();
     els.errorCard.appendChild(configBtn);
   }
-  if (options.recheckConfirmation || options.retryEntry) {
+  if (recheckConfirmation || options.retryEntry) {
     const button = document.createElement("button");
     button.className = "error-retry-btn";
-    button.dataset.retry = options.retryEntry ? "entry" : "confirmation";
-    button.textContent = options.retryEntry ? "重试打开存档" : "检查保存状态";
-    button.onclick = options.retryEntry || options.recheckConfirmation;
+    button.dataset.retry = recheckConfirmation ? "confirmation" : "entry";
+    button.textContent = recheckConfirmation ? "检查保存状态" : "重试打开存档";
+    button.onclick = recheckConfirmation || options.retryEntry;
     els.errorCard.appendChild(button);
   }
-  if (!options.preserveScroll) reading.scrollToBottom();
+  if (!runtimeNotice && !options.preserveScroll) reading.scrollToBottom();
 }
 
 function clearError() {
@@ -216,10 +233,12 @@ function clearError() {
     showToast("请先核实上一次确认的结果");
     return;
   }
+  const noticeOnly = !state.lastError && !els.errorCard.hidden;
   state.lastError = null;
   els.errorCard.hidden = true;
   els.errorCard.querySelector(".error-retry-btn")?.remove();
   els.errorCard.querySelector(".error-config-btn")?.remove();
+  if (noticeOnly) return;
   if (playerActionContext().busy) {
     renderControls();
     return;
@@ -322,7 +341,7 @@ async function loadAll({ scroll = false, resumeOperation = true, knownModelConfi
     state.suggestions = [];
     els.playerInput.value = "";
     turns.autoSizeInput();
-    clearRuntimeNotices();
+    if (!state.lastError) els.errorCard.hidden = true;
     state.records = null;
     state.events = null;
     state.eventsError = null;
@@ -545,7 +564,7 @@ const appNavigation = createAppNavigation({
       : appNavigation.isPresetEditor() ? "presetEditorNotices"
       : "libraryNotices"
     );
-    notices.append($("runtimeNotices"), els.errorCard);
+    notices.append(els.errorCard);
     reading.refreshNavigationObserver({ force: true });
     turns.autoSizeInput();
     journeyLibrary.refreshControls();
@@ -554,7 +573,7 @@ const appNavigation = createAppNavigation({
   },
 });
 
-$("libraryNotices").append($("runtimeNotices"), els.errorCard);
+$("libraryNotices").append(els.errorCard);
 
 function pageNavigationBlocked() {
   return stateRefreshBusy || saveManagerBusy || playerWriteBusy || records.isSaving() || settings.isSavingDifficulty()
@@ -643,8 +662,10 @@ const presetEditor = createPresetEditor({
 presetEditor.bind();
 
 function setOperationMode(mode) {
+  const wasPaused = isRecordsPollingPaused(state.mode);
   setStateMode(mode);
   renderControls();
+  if (wasPaused && ["idle", "pending"].includes(mode)) queueMicrotask(records.resumePendingRefresh);
 }
 
 const { confirmTurn, resumeConfirmationOperation } = createConfirmationActions({
@@ -652,7 +673,7 @@ const { confirmTurn, resumeConfirmationOperation } = createConfirmationActions({
   setMode: setOperationMode, canConfirm: pendingScene.allowPendingAction, refreshControls: renderControls,
   renderAll, readDraft, newRequestId: turns.newRequestId,
   handleConfirmationEvent: turns.handleConfirmationEvent, acknowledgeHandledOperation: turns.acknowledgeHandledOperation, acknowledgeFailedOperation: turns.acknowledgeFailedOperation,
-  refreshRecords: records.refreshRecords, refreshRecordsAfterTurn: records.refreshRecords, showToast, showError, stream,
+  refreshRecords: records.refreshRecords, refreshRecordsAfterTurn: records.refreshRecords, showToast, showError, clearError, stream,
   request, loadAll, tokenUsage
 });
 
@@ -792,7 +813,6 @@ async function refreshGameView() {
     }
     await loadAll({ resumeOperation: false, preserveView: true });
     window.scrollTo({ top: scrollY, behavior: "instant" });
-    clearRuntimeNotices();
     clearError();
     showToast(state.activeSave ? "已同步最新故事状态" : "存档列表已更新");
   } catch (error) {

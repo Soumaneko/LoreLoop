@@ -115,9 +115,10 @@ export function createCodexProfile({
     const dragged = highlightPointerState?.target === target
       && highlightPointerState.dragging;
     highlightPointerState = null;
-    if (dragged) return;
+    const selection = window.getSelection();
+    if (dragged || selection?.isCollapsed === false) return;
     event.preventDefault();
-    window.getSelection()?.removeAllRanges();
+    selection?.removeAllRanges();
     openCodexProfile(profile, target);
   }
 

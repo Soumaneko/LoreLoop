@@ -2,7 +2,7 @@ export function createConfirmationActions({
   state, activePending, selectedVariant, requireOperationSuccess, waitForOperation,
   setMode, canConfirm, refreshControls, renderAll, readDraft, newRequestId,
   handleConfirmationEvent, acknowledgeHandledOperation, acknowledgeFailedOperation,
-  refreshRecords, refreshRecordsAfterTurn, showToast, showError, stream,
+  refreshRecords, refreshRecordsAfterTurn, showToast, showError, clearError, stream,
   request, loadAll, tokenUsage
 }) {
   async function showConfirmationFailure(error, confirmation, completed = false) {
@@ -18,7 +18,9 @@ export function createConfirmationActions({
     renderAll();
     showError(error, undefined, {
       confirmationOutcome: outcome,
-      recheckConfirmation: () => showConfirmationFailure(error, confirmation),
+      recheckConfirmation: state.uncertainConfirmation
+        ? () => showConfirmationFailure(error, confirmation)
+        : null,
     });
     if (outcome === "confirmed") {
       try { await loadAll({ resumeOperation: false }); } catch (_refreshError) { /* Keep the confirmed result visible. */ }
@@ -87,7 +89,9 @@ export function createConfirmationActions({
     try {
       requireOperationSuccess(operation);
       completed = true;
+      const resolvedUncertainty = state.uncertainConfirmation?.saveId === state.activeSave;
       state.uncertainConfirmation = null;
+      if (resolvedUncertainty) clearError();
       await loadAll({ resumeOperation: false });
       await acknowledgeHandledOperation(operation.operation_id);
       showToast("本回合已保存");

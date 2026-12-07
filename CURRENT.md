@@ -77,8 +77,8 @@ the creation page and reloading; restore picks the stage from the draft envelope
 raw values, using the structured snapshot for generated values awaiting edits. Draft
 saving never runs the submit contract - completeness is checked only at
 `initialization_opening` - and a failed save keeps the creation page and input available to retry.
-`.runtime/control.db` stores pending scenes, runtime notices, the bounded
-Undo/Redo snapshot list (`.snapshots/`).
+`.runtime/control.db` stores pending scenes and the bounded Undo/Redo snapshot
+list (`.snapshots/`).
 
 Opening a campaign prepares the schema. Each unit of work binds stores on demand
 to its own connection. Optional gameplay data belongs in separate tables in
@@ -2130,13 +2130,16 @@ number (or opening label). History and the active action share the same
 rendering helper. Active navigation lands at the action group, and generation
 and recovery reuse the selected turn/run identity rather than numbering each
 candidate as a new turn. Unknown identities show a generation label.
+Submitting an action, retrying a turn or opening, and requesting a feedback
+rewrite scroll to the live action and progress as soon as they appear.
 
 The default narrative size is 18px across the initial UI and reader-preferences
 store. Existing valid preferences, including 16.5px, remain unchanged.
 Prose highlights use inline underlines, theme-colored text for each highlight kind,
 and a faint background that strengthens on hover or keyboard focus, without
 changing prose spacing or typography. Highlights preserve profile access,
-keyboard focus, and text selection. The fixed composer's gradient follows the
+keyboard focus, and text selection. The desktop WebView enables text selection.
+A click ending an active selection leaves the selected range intact. The fixed composer's gradient follows the
 theme background; its measured height supplies reading bottom padding and
 navigation clearance as the input expands.
 
@@ -2194,6 +2197,9 @@ Loading and failure are shown in the pane and header; failures preserve the API'
 diagnostic message and offer a retry. Only a successful empty response displays
 zero and the normal empty-state description. Save/mode changes reset this event
 read state, and obsolete request failures cannot replace a newer projection.
+The initial save load refreshes rail counts without opening the archive.
+Concurrent refresh requests coalesce, and any queued refresh deferred during
+generation or confirmation runs when the player returns to idle or pending.
 
 The records rail keeps the in-game Codex as the higher-priority entry with an
 accent fill, stronger label and straight top/bottom rules, without a rounded
@@ -2254,7 +2260,7 @@ the player to resume unfinished work. Same-save refresh preserves unsent
 actions, the selected draft when it still exists, and the scroll offset within
 the loaded story. Earlier history uses the regular paging controls.
 Busy operations, unsaved edits, and uncertain confirmation outcomes guard
-refresh. A completed refresh clears transient errors and current-session notices.
+refresh. A completed refresh clears transient feedback from the error card.
 
 Auxiliary surfaces follow the reading area's straight-edged, filled-region
 language. Codex overviews, archive entries, saves, services and Core Memory use
@@ -2598,17 +2604,13 @@ guidance already present in that message.
 
 Important skipped/degraded capabilities produce safe `runtime_notice` events.
 Notices do not replace an Operation's current workflow step.
-Only approved warning codes are translated to public messages; raw model warning
-text, evidence, and Director material are not projected. Each save's existing
-`control.db` keeps a bounded `runtime_notices` table (40 retained, latest 20
-returned by the API), separate from canonical history and Undo/Redo. The reading
-surface shows notices received during the current page session, with timestamps,
-without replaying persisted notices from state/records responses. Manual refresh,
-page reload and save changes clear the displayed list; ordinary background refresh
-and operation completion preserve current notices. This keeps historical warnings
-from appearing to be ongoing faults after refresh. Clearing the display does not
-resolve a fault or delete diagnostic history. Maintenance failures explicitly
-preserve the completed confirmation outcome.
+Only approved warning codes are translated to public messages. Player feedback
+excludes raw model warning text, evidence, and Director material. The player
+error card shows the latest live notice as dismissible feedback while the
+operation continues. Readers at the bottom can see the new card immediately.
+An operation error or confirmation recovery takes priority. Player state and
+records do not store or replay notices. Maintenance failures preserve the
+completed confirmation outcome.
 
 ## 20. Existing Verification Tools
 

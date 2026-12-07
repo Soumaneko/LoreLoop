@@ -15,6 +15,7 @@ export function createTurnActions({
   renderAll,
   showToast,
   renderTurnNavigator,
+  scrollToBottom,
   handleRuntimeNotice,
   tokenUsage,
   loadAll,
@@ -472,6 +473,7 @@ export function createTurnActions({
     prepareGenerationRun("feedback_rewrite", pending.user_input || "");
     setOperationMode("generating");
     startStreaming("正在分析修改意见");
+    scrollToBottom("smooth");
     let decision = null;
     try {
       const operationId = await stream("/api/player/feedback-rewrite", {
@@ -533,6 +535,7 @@ export function createTurnActions({
     showActivePlayerAction(userInput);
     els.playerInput.value = ""; autoSizeInput(); renderControls();
     startStreaming("正在解析行动意图");
+    scrollToBottom("smooth");
     try {
       const operationId = await stream("/api/player/generate", {
         user_input: userInput,
@@ -573,6 +576,7 @@ export function createTurnActions({
     prepareGenerationRun(retryMode, pending.user_input || "");
     setOperationMode("generating");
     startStreaming(rephrase ? "正在重写正文" : "正在重构回合");
+    scrollToBottom("smooth");
     try {
       const operationId = await stream(`/api/player/${endpoint}`, {
         turn_id: variant.turn_id,
@@ -618,6 +622,7 @@ export function createTurnActions({
     prepareGenerationRun("opening_rewrite", "");
     setOperationMode("generating");
     startStreaming("正在重新生成开场");
+    scrollToBottom("smooth");
     try {
       const operationId = await stream("/api/player/opening/rewrite", {
         turn_id: variant.turn_id,

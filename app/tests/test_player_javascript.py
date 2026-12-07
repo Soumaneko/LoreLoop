@@ -422,6 +422,8 @@ assert.equal(streams, previous, "unknown outcome must not resubmit confirmation"
 lookup = "confirmed";
 await feedback.recheckConfirmation();
 assert.equal(feedback.confirmationOutcome, "confirmed");
+assert.equal(feedback.recheckConfirmation, null);
+assert.equal(state.uncertainConfirmation, null);
 '''.replace("__MODULE_URL__", (STATIC_DIR / "confirmation.js").resolve().as_uri())
     _run_js(script)
 
@@ -453,12 +455,14 @@ const refreshRecords = () => {}, refreshRecordsAfterTurn = () => {}, showToast =
 let refreshFails = true;
 const loadAll = async () => { if (refreshFails) throw new Error("refresh failed"); };
 let result;
+let dismissed = false;
 const showError = (error, fallback, options) => { result = {error, ...options}; };
 const {createConfirmationActions} = await import("__MODULE_URL__");
 const {resumeConfirmationOperation} = createConfirmationActions({
   state, requireOperationSuccess, setMode, refreshControls: () => {},
   handleConfirmationEvent, acknowledgeHandledOperation, acknowledgeFailedOperation,
   refreshRecords, refreshRecordsAfterTurn, showToast, loadAll, showError, renderAll: () => {},
+  clearError: () => { dismissed = true; },
 });
 await resumeConfirmationOperation({operation_id:"op", status:"succeeded", metadata:{turn_id:"variant-1"}});
 assert.equal(result.confirmationOutcome, "confirmed");
@@ -467,6 +471,7 @@ refreshFails = false;
 state.uncertainConfirmation = {saveId:"save-1", turnId:"variant-1"};
 await resumeConfirmationOperation({operation_id:"op", status:"succeeded", metadata:{turn_id:"variant-1"}});
 assert.equal(state.uncertainConfirmation, null, "successful recovery clears the earlier unresolved result");
+assert.equal(dismissed, true, "successful recovery also dismisses the superseded warning card");
 '''.replace("__MODULE_URL__", (STATIC_DIR / "confirmation.js").resolve().as_uri())
     _run_js(script, (STATIC_DIR / "api.js").resolve().as_uri())
 
@@ -678,3 +683,188 @@ console.log(JSON.stringify({payload: serialized, phases: m.CLOCK_PHASES, validCh
     assert result["brokenCheck"]["first"]["index"] == 0
     assert "settings.0.name" in result["brokenCheck"]["errors"]
     assert "settings.0.summary" in result["brokenCheck"]["errors"]
+
+
+_PLAYER_DOM = r'''
+import assert from "node:assert/strict";
+class Element {
+  constructor() {
+    this.style = {};
+    this.dataset = {};
+    this.childNodes = [];
+    this.handlers = {};
+    this.classList = {add() {}, remove() {}, toggle() {}, contains: () => false};
+    this.count = {};
+  }
+  addEventListener(name, handler) { this.handlers[name] = handler; }
+  get firstChild() { return this.childNodes[0]; }
+  append(...children) { this.childNodes.push(...children); }
+  appendChild(child) { this.append(child); return child; }
+  replaceChildren(...children) { this.childNodes = children; }
+  querySelector(selector) {
+    if (selector === ".rail-count") return this.count;
+    if (selector === ".codex-disclosure-label") return this.childNodes.at(-1);
+    return null;
+  }
+  querySelectorAll() { return []; }
+  setAttribute() {}
+  closest() { return this; }
+}
+const elements = new Map();
+const el = id => {
+  if (!elements.has(id)) elements.set(id, new Element());
+  return elements.get(id);
+};
+globalThis.document = {
+  getElementById: el,
+  createElement: () => new Element(),
+  createTextNode: text => ({textContent: text}),
+  querySelector: () => null,
+};
+globalThis.window = {
+  addEventListener() {},
+  clearInterval() {},
+  setTimeout,
+  clearTimeout,
+  localStorage: {getItem: () => null},
+};
+const noop = () => {};
+const nextTick = () => new Promise(resolve => setImmediate(resolve));
+'''
+
+
+def test_records_refresh_during_generation_and_across_save_switches():
+    script = _PLAYER_DOM + r'''
+const {state} = await import(process.argv[1]);
+const {createRecordsDrawer} = await import(process.argv[2]);
+const drawer = createRecordsDrawer({
+  isRefreshing: () => false,
+  buildCodexDisclosure: () => new Element(),
+  buildCodexOverview: () => new Element(),
+  buildCodexDetails: () => new Element(),
+});
+const requests = [];
+globalThis.fetch = path => new Promise(resolve => {
+  requests.push([path, payload => resolve(Response.json({ok: true, data: payload}))]);
+});
+const npcCount = el("recordsTabNpc").count;
+
+state.activeSave = "first";
+state.mode = "generating";
+const first = drawer.refreshRecords();
+await drawer.refreshRecords();
+assert.equal(requests.length, 1);
+requests[0][1]({npc_profiles: [{id: "npc1", public: {name: "林澈"}}]});
+await first;
+assert.equal(npcCount.textContent, "1", "a queued refresh must not discard the in-flight counts");
+assert.equal(requests.length, 1, "keep the queued refresh until generation ends");
+
+state.mode = "idle";
+drawer.resumePendingRefresh();
+assert.equal(requests.length, 2);
+state.activeSave = "second";
+state.experienceMode = "creator";
+state.records = null;
+drawer.resetArchive();
+await drawer.refreshRecords();
+requests[1][1]({npc_profiles: [{id: "npc2", public: {name: "旧人物"}}]});
+await nextTick();
+assert.equal(requests.length, 3);
+assert.equal(state.records, null, "an old save's reply should never install");
+assert.equal(requests[2][0], "/api/player/records?view=advanced");
+requests[2][1]({npc_profiles: []});
+await nextTick();
+assert.deepEqual(state.records.npc_profiles, []);
+assert.equal(npcCount.textContent, "");
+assert.equal(requests[3][0], "/api/player/events");
+requests[3][1]({events: [{event_id: "event-1", title: "矿洞暗流", stage: "hidden"}]});
+await nextTick();
+assert.equal(el("recordsTabEvent").count.textContent, "1");
+'''
+    _run_js(script, (STATIC_DIR / "state.js").as_uri(), (STATIC_DIR / "records.js").as_uri())
+
+
+def test_highlight_click_preserves_drag_selection_and_double_click_protection():
+    script = _PLAYER_DOM + r'''
+const {state} = await import(process.argv[1]);
+const {createCodexProfile} = await import(process.argv[2]);
+state.playerState = {highlights: [
+  {surface: "加里克", kind: "npc", profile: {name: "加里克"}},
+]};
+const codex = createCodexProfile({});
+codex.bind();
+const line = new Element();
+codex.appendHighlightedText(line, "你看见加里克在门边。");
+const mark = line.childNodes[1];
+const story = el("story").handlers;
+let selectionCleared = false;
+let prevented = false;
+const event = {target: mark, detail: 1, clientX: 0, clientY: 0,
+  preventDefault: () => { prevented = true; }};
+window.getSelection = () => ({
+  isCollapsed: false, removeAllRanges: () => { selectionCleared = true; },
+});
+story.click(event);
+assert.equal(selectionCleared, false);
+assert.equal(prevented, false);
+assert.equal(el("codexTitle").textContent, undefined, "a selection ending in the highlight must not open it");
+story.mousedown({...event, detail: 2});
+assert.equal(prevented, true, "double click still prevents selecting the highlight");
+window.getSelection = () => ({isCollapsed: true});
+story.mousemove({...event, clientX: 10});
+prevented = false;
+story.click(event);
+assert.equal(prevented, false, "dragging from inside the highlight is also protected");
+'''
+    _run_js(script, (STATIC_DIR / "state.js").as_uri(), (STATIC_DIR / "codex_profile.js").as_uri())
+
+
+def test_turn_actions_show_progress_and_scroll_before_the_stream_returns():
+    script = _PLAYER_DOM + r'''
+const {state, activePending, selectedVariant} = await import(process.argv[1]);
+const {createTurnActions} = await import(process.argv[2]);
+const order = [];
+const requests = [];
+globalThis.fetch = path => new Promise(resolve => {
+  order.push("request");
+  requests.push([path, resolve]);
+});
+const turn = createTurnActions({
+  buildPlayerAction: () => new Element(),
+  renderControls: noop, renderTurnNavigator: noop, clearError: noop, renderAll: noop,
+  playerActionContext: () => ({mode: state.mode, pending: activePending(), variant: selectedVariant()}),
+  setOperationMode: mode => { state.mode = mode; },
+  nextGeneratedTurnIndex: () => 2,
+  scrollToBottom: mode => {
+    assert.equal(mode, "smooth");
+    assert.equal(el("activePlayerAction").hidden, false);
+    assert.equal(el("streamingCard").hidden, false);
+    order.push("scroll");
+  },
+  loadAll: async () => { state.mode = "pending"; },
+  getNavigation: () => ({isLibrary: () => false}),
+  showError: error => { throw error; },
+  showToast: noop, tokenUsage: {saveVariantGenerationUsage: noop},
+  allowPendingAction: () => true, handleRuntimeNotice: () => false,
+  pendingTarget: noop, isCurrentPendingTarget: () => true,
+});
+turn.bind();
+const turnVariant = {turn_id: "draft", turn_index: 2, scene_text: "草稿"};
+for (const [action, kind, endpoint] of [
+  [() => el("generateBtn").onclick(), null, "generate"],
+  [() => turn.retryTurn("reroll"), "turn", "reroll"],
+  [() => el("generateBtn").onclick(), "turn", "feedback-rewrite"],
+  [() => turn.retryOpening(), "opening", "opening/rewrite"],
+]) {
+  state.playerState = kind ? {pending: [{kind, user_input: "原行动", variants: [turnVariant]}]} : {};
+  state.mode = kind ? "pending" : "idle";
+  el("playerInput").value = "查看码头";
+  const operation = action();
+  assert.deepEqual(order.splice(0), ["scroll", "request"], endpoint);
+  const [path, resolve] = requests.shift();
+  assert.equal(path, "/api/player/" + endpoint);
+  resolve(new Response('data: {"ok":true,"step":"done"}\n\n'));
+  await operation;
+}
+'''
+    _run_js(script, (STATIC_DIR / "state.js").as_uri(), (STATIC_DIR / "turn_actions.js").as_uri())

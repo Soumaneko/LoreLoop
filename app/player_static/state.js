@@ -9,7 +9,6 @@ export const state = {
   lastError: null,
   uncertainConfirmation: null,
   confirmationInFlight: false,
-  runtimeNotices: [],
   historyLoading: false,
   historyPagingEnabled: false,
   records: null,

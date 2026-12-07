@@ -62,6 +62,7 @@ def run_desktop(
             height=820,
             min_size=(900, 640),
             background_color="#11110e",
+            text_select=True,
         )
         server_thread.start()
         start_options = {

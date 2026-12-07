@@ -377,8 +377,7 @@ export function createRecordsDrawer({
       state.events = null;
       state.eventsError = null;
       state.records = null;
-      renderRecords({ continuity: [], npc_profiles: [], world_settings: [] });
-      recordsDirty = false;
+      resetArchive();
       applyUiMode();
       showToast(result.experience_mode === "creator" ? "已切换到创作者模式" : "已切换到玩家模式");
     } catch (error) {
@@ -511,20 +510,26 @@ export function createRecordsDrawer({
   }
 
   async function refreshRecords() {
-    if (isRefreshing()) return;
-    if (!els.recordsSettingList) return;
-    const generation = ++recordsRefreshGeneration;
-    const startedMode = state.mode;
+    if (!state.activeSave || !els.recordsSettingList) return;
+    if (isRefreshing()) {
+      recordsRefreshPending = true;
+      return;
+    }
     if (recordsRefreshInFlight) {
       recordsRefreshPending = true;
       return;
     }
+    recordsRefreshPending = false;
+    const generation = ++recordsRefreshGeneration;
+    const startedMode = state.mode;
+    const saveId = state.activeSave;
+    const experienceMode = state.experienceMode;
+    const isCurrent = () => generation === recordsRefreshGeneration
+      && saveId === state.activeSave && experienceMode === state.experienceMode;
     recordsRefreshInFlight = true;
     try {
-      const records = await loadRecords(state.experienceMode === "creator" ? "advanced" : "general");
-      if (generation !== recordsRefreshGeneration) {
-        return;
-      }
+      const records = await loadRecords(experienceMode === "creator" ? "advanced" : "general");
+      if (!isCurrent()) return;
       state.records = records;
       if (!recordsSaveBusy && !recordsDirty && !currentRecordEditor()) {
         renderRecords(records);
@@ -539,12 +544,12 @@ export function createRecordsDrawer({
         }
         try {
           const events = await loadEvents();
-          if (generation !== recordsRefreshGeneration) return;
+          if (!isCurrent()) return;
           state.events = events.events || [];
           renderEventRecords(state.events);
           renderRecordsRail();
         } catch (error) {
-          if (generation !== recordsRefreshGeneration) return;
+          if (!isCurrent()) return;
           state.events = null;
           state.eventsError = error;
           renderEventRecords(null, error);
@@ -558,10 +563,7 @@ export function createRecordsDrawer({
         stopRecordsPoll();
       }
     } catch (error) {
-      if (generation !== recordsRefreshGeneration) {
-        recordsRefreshPending = true;
-        return;
-      }
+      if (!isCurrent()) return;
       if (
         shouldSuppressRecordsPollError({ startedMode, currentMode: state.mode })
       ) {
@@ -570,17 +572,13 @@ export function createRecordsDrawer({
       setRecordsRefreshState("读取失败");
     } finally {
       recordsRefreshInFlight = false;
-      if (recordsRefreshPending) {
-        if (isRecordsPollingPaused(state.mode)) {
-          recordsRefreshPending = false;
-          return;
-        }
-        recordsRefreshPending = false;
-        refreshRecords();
-      }
+      resumePendingRefresh();
     }
   }
 
+  function resumePendingRefresh() {
+    if (recordsRefreshPending && !isRecordsPollingPaused(state.mode)) refreshRecords();
+  }
 
 
 
@@ -946,6 +944,7 @@ export function createRecordsDrawer({
   }
 
   function resetArchive() {
+    ++recordsRefreshGeneration;
     recordsDirty = false;
     renderRecords({});
   }
@@ -984,6 +983,7 @@ export function createRecordsDrawer({
     isSaving,
     refreshRecords,
     renderCampaignSummary,
+    resumePendingRefresh,
     resetArchive,
     restoreRecordsTabPreference,
     switchExperienceMode,

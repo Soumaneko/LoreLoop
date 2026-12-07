@@ -778,11 +778,12 @@ def test_revision_node_reuses_composer_with_rendered_assertions(monkeypatch):
     ]
 
 
-def test_skipped_check_reaches_player_and_survives_reload(configure_runtime_services):
+def test_skipped_check_reaches_player_without_persisting_notice(configure_runtime_services):
     from app.core.llm import MockLLM
     from app.player_server import PlayerHandler
     from app.runtime.session import get_campaign_runtime
-    from app.runtime.turn_history import CampaignHistory
+    from app.runtime.player_records import load_player_records
+    from app.runtime.player_state import load_player_state
     from app.runtime.runtime_feedback import notices_from_event
 
     mock = MockLLM()
@@ -806,8 +807,7 @@ def test_skipped_check_reaches_player_and_survives_reload(configure_runtime_serv
     public = PlayerHandler._player_event({"step": notice.step, "data": notice.data})
     assert "【后校验】未完成" in public["data"]["message"]
     assert "secret-model-text" not in str(public)
-    reloaded = CampaignHistory(runtime.paths.data_dir).runtime_notices()
-    assert reloaded[0]["notice_id"] == notice.data["notice_id"]
-    assert "【后校验】未完成" in reloaded[0]["message"]
+    assert "runtime_notices" not in load_player_state()
+    assert "runtime_notices" not in load_player_records()
     assert notices_from_event("narrative_checked", {"validation_skipped": False}) == []
     assert notices_from_event("unrelated", {"warning_codes": ["unknown"], "secret": "hidden"}) == []

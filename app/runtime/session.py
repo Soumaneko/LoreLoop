@@ -281,7 +281,6 @@ class CampaignRuntime:
             campaign_id,
             max_workers=max_workers,
             diagnostics=self.diagnostics,
-            history=self.history,
         )
         # Runtime-local generation key for the prefix cache.
         self.generation_prefix_cache = GenerationPrefixCache(max_size=16)
@@ -768,7 +767,6 @@ class CampaignRuntime:
         *,
         gateway_factory: Callable | None = None,
     ) -> None:
-        self.operations.history = self.history
         self.services = RuntimeServices(
             stores=self.stores,
             gateway_factory=gateway_factory or self.gateway_factory,
@@ -796,7 +794,7 @@ class CampaignRuntime:
         try:
             self.operations = OperationManager(
                 campaign_id, max_workers=self._max_workers,
-                diagnostics=self.diagnostics, history=self.history,
+                diagnostics=self.diagnostics,
             )
             set_session_id = getattr(self.gateway_factory, "set_session_id", None)
             if set_session_id is not None:

@@ -124,7 +124,6 @@ def _load_player_records(runtime: CampaignRuntime, *, view: str = "general") -> 
     return {
         "view": view,
         "maintenance_running": _maintenance_running(runtime),
-        "runtime_notices": runtime.history.runtime_notices(),
         "continuity": [
             {
                 "id": item.id,
