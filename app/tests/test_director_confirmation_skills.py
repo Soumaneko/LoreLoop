@@ -162,7 +162,7 @@ def test_create_event_requires_at_least_one_real_actor():
     assert [actor.source for actor in mixed.actors] == ["existing", "new"]
 
 
-@pytest.mark.parametrize("actor_case", ["existing", "full_actor_list"])
+@pytest.mark.parametrize("actor_case", ["existing", "full_actor_list", "free_guidance"])
 def test_confirmation_agent_creates_settings_then_runs_wave_b_for_all_requests(
     tmp_path, actor_case,
 ):
@@ -255,6 +255,10 @@ def test_confirmation_agent_creates_settings_then_runs_wave_b_for_all_requests(
     )
 
     # The Director may list the event before the NPC it needs.
+    expected_guidance = "沈栖舟: 负责货路交涉。"
+    if actor_case == "free_guidance":
+        expected_guidance = "行" * 500
+        gateway.decision["requests"][0]["guidance"] = expected_guidance + "商"
     gateway.decision["requests"].reverse()
     decision, executions = DirectorConfirmationExecutor(
         gateway=gateway,
@@ -290,14 +294,14 @@ def test_confirmation_agent_creates_settings_then_runs_wave_b_for_all_requests(
     required = json.loads(selector_input["required_actors_json"])
     assert required[-1] == {
         "actor_key": f"actor_{expected_count}", "source": "new",
-        "guidance": "沈栖舟: 负责货路交涉。",
+        "guidance": expected_guidance,
     }
     assert "不应传递的人物背景" not in json.dumps(selector_input, ensure_ascii=False)
     assert executions.executions[0].output["new_npc_ids"] == [draft.draft_id]
     npc_input = gateway.input_data[gateway.tasks.index("director_npc_create")]
     assert "寒川驿" in npc_input["settings_json"]
     assert "不应传递的人物背景" not in json.dumps(npc_input, ensure_ascii=False)
-    assert "沈栖舟: 负责货路交涉。" in npc_input["director_guidance"]
+    assert expected_guidance in npc_input["director_guidance"]
     assert gateway.event_selection_output["conception"] in npc_input["batch_recent_creations_json"]
     assert "寒川驿" in selector_input["settings_json"]
     from app.domain.director_event.creative_brief import EVENT_CREATIVE_POOLS
@@ -311,6 +315,88 @@ def test_confirmation_agent_creates_settings_then_runs_wave_b_for_all_requests(
         drawn = set(pool) - set(remaining[key])
         assert len(drawn) == 1
         assert pool[drawn.pop()] in description
+
+
+@pytest.mark.parametrize("actor_state", ["missing", "inactive", "retired"])
+def test_create_event_rejects_unavailable_actor_before_setting_creation(tmp_path, actor_state):
+    from app.tests.factories.director import make_director_npc
+
+    stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
+    npc_id = "missing"
+    if actor_state == "inactive":
+        profile = NPCProfile(name="旧渡船工", role="船工", active=False)
+        stores.npc_profile.upsert(profile)
+        npc_id = profile.npc_id
+    if actor_state == "retired":
+        draft = make_director_npc().model_copy(update={"status": "retired"})
+        stores.director_npc.save(draft)
+        npc_id = draft.draft_id
+    gateway = ScriptedDirectorGateway(decision={"reasoning": "建立渡口事件。", "requests": [{
+        "request_id": "event", "skill": "create_event",
+        "arguments": {
+            "actors": [{"source": "existing", "npc_id": npc_id}],
+            "setting_requirements": [{"kind": "location", "setting_description": "渡口。"}],
+        },
+        "guidance": "跟进渡船的下落。",
+    }]})
+    executor = DirectorConfirmationExecutor(
+        gateway=gateway, stores=stores, core_memory=CoreMemory(items=[]),
+        current_state=make_current_state(), user_input="调查渡口。",
+        scene_facts={"scene_focus": "主角调查渡口。", "facts": []},
+        recent_summaries=[], selection_summaries=[], turn_index=3, trace_id="confirmation-director",
+    )
+    decision, executions = executor.run()
+    assert decision.requests == [] and executions.executions == []
+    assert gateway.tasks == ["director_agent_decide_confirmation"]
+    assert any("unknown active NPC" in warning.message for warning in executor.last_warnings)
+    assert stores.world_setting.list_all() == []
+    assert stores.director_event.list_all() == []
+
+
+@pytest.mark.parametrize("wave_a_failure", ["duplicate", "provider"])
+def test_wave_a_skips_only_requests_depending_on_a_failed_setting(tmp_path, monkeypatch, wave_a_failure):
+    from app.core.llm.errors import LLMTimeoutError
+    from app.domain.director import confirmation
+    from app.domain.world_setting.schemas import WorldSetting
+    from app.tests.factories.director import make_director_npc
+
+    stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
+    gateway = ScriptedDirectorGateway(decision={"reasoning": "准备两个独立的角色。", "requests": [
+        {
+            "request_id": kind, "skill": "create_npc",
+            "arguments": {"setting_requirements": [{"kind": kind, "setting_description": label}]},
+            "guidance": label,
+        } for kind, label in [("location", "渡口"), ("faction", "船帮")]
+    ]})
+
+    def create_setting(requirement, **_):
+        if wave_a_failure == "provider" and requirement.kind == "faction":
+            raise LLMTimeoutError("injected Setting timeout")
+        return WorldSetting(
+            kind=requirement.kind, name="白 沙渡" if requirement.kind == "faction" else "白沙渡",
+            summary="江边的渡运据点。", public_facts=["渡船过午停运。"], created_turn=3,
+        )
+
+    def create_npc(_, settings, **kwargs):
+        return make_director_npc().model_copy(update={"source_setting_ids": [settings[0].setting_id]})
+
+    monkeypatch.setattr(confirmation, "_create_missing_setting", create_setting)
+    monkeypatch.setattr(confirmation.DirectorNPCCreator, "create", create_npc)
+    executor = DirectorConfirmationExecutor(
+        gateway=gateway, stores=stores, core_memory=CoreMemory(items=[]),
+        current_state=make_current_state(), user_input="走向渡口。",
+        scene_facts={"scene_focus": "主角走向渡口。", "facts": []},
+        recent_summaries=[], selection_summaries=[], turn_index=3, trace_id="confirmation-director",
+    )
+    decision, executions = executor.run()
+    assert [request.request_id for request in decision.requests] == ["location"]
+    assert [execution.request_id for execution in executions.executions] == ["location"]
+    [setting] = stores.world_setting.list_all()
+    [draft] = stores.director_npc.list_all()
+    assert setting.name == "白沙渡"
+    assert draft.source_setting_ids == [setting.setting_id]
+    assert executor.last_warnings[-1].code == "director_setting_creation_failed"
+    assert "(faction)" in executor.last_warnings[-1].message
 
 
 def test_skill_guidance_flows_through_to_execution_handler():

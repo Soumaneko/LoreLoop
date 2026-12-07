@@ -7,13 +7,10 @@ from typing import Any, cast
 from pydantic import ValidationError
 
 from app.core.llm import LLMGateway
-from app.core.llm.errors import (
-    LLMOutputParseError,
-    LLMOutputValidationError,
-)
 from app.core.llm.schema import display_schema_json
 
 from .schemas import (
+    DIRECTOR_GUIDANCE_SOFT_LIMIT,
     DIRECTOR_REASONING_ACCEPT_LIMIT,
     DIRECTOR_REASONING_HARD_LIMIT,
     DIRECTOR_REASONING_SOFT_LIMIT,
@@ -37,15 +34,14 @@ from app.domain.director_npc.schemas import (
     PERSONALITY_TRAIT_ACCEPT_LIMIT,
     PERSONALITY_TRAIT_SOFT_LIMIT,
 )
-from .skills import DirectorSkillService
+from .skills import (
+    DIRECTOR_MODEL_FAILURES,
+    DirectorRequestRejected,
+    DirectorSkillService,
+    DirectorWarning,
+)
 
 _FALLBACK_REASONING = "Director decision fallback: no usable skill requests."
-
-
-@dataclass(frozen=True)
-class DirectorWarning:
-    code: str
-    message: str
 
 
 @dataclass
@@ -206,7 +202,7 @@ class DirectorAgent:
                 warnings=[*top_warnings, *warnings, *dropped_warnings],
             )
             if retry_errors:
-                raise ValueError("; ".join(retry_errors))
+                raise DirectorRequestRejected("; ".join(retry_errors))
 
         def salvage(exception: Exception) -> DirectorDecisionBatch:
             latest = attempt_records.get(2)
@@ -283,11 +279,7 @@ class DirectorAgent:
                 reasoning=record.reasoning,
                 requests=record.requests,
             )
-        except (
-            LLMOutputParseError,
-            LLMOutputValidationError,
-            ValueError,
-        ) as exc:
+        except (*DIRECTOR_MODEL_FAILURES, DirectorRequestRejected) as exc:
             return salvage(exc)
 
 
@@ -367,7 +359,19 @@ def _parse_request_wire(
             description=description[:GUIDANCE_PURPOSE_SOFT_LIMIT],
         )
     else:
-        domain_guidance = guidance.strip()
+        # 自由文本 guidance 是 soft_text：超出接收上限后截断并告警，
+        # 避免执行期落库/构图时因长度契约再次崩溃。
+        free_guidance = guidance.strip()
+        if len(free_guidance) > DIRECTOR_GUIDANCE_SOFT_LIMIT:
+            warnings.append(DirectorWarning(
+                code="director_guidance_truncated",
+                message=(
+                    "guidance exceeded the salvage limit "
+                    f"{DIRECTOR_GUIDANCE_SOFT_LIMIT} and was truncated."
+                ),
+            ))
+            free_guidance = free_guidance[:DIRECTOR_GUIDANCE_SOFT_LIMIT]
+        domain_guidance = free_guidance
 
     arguments = _normalize_spontaneous_arguments(
         wire.skill,
@@ -501,13 +505,14 @@ def _batch_valid(
     phase: str,
 ) -> tuple[bool, str | None]:
     try:
-        service.validate_batch(
-            DirectorDecisionBatch(
-                reasoning=_FALLBACK_REASONING,
-                requests=requests,
-            ),
-            phase=phase,
-        )
-        return True, None
-    except (ValueError, ValidationError) as exc:
+        batch = DirectorDecisionBatch(reasoning=_FALLBACK_REASONING, requests=requests)
+    except ValidationError as exc:
         return False, str(exc)
+    try:
+        service.validate_batch(batch, phase=phase)
+        return True, None
+    except DirectorRequestRejected as exc:
+        return False, str(exc)
+    except ValueError as exc:
+        # Keep integrity failures out of the gateway's output-validation retry.
+        raise RuntimeError("Director could not validate against campaign resources") from exc

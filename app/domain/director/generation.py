@@ -15,12 +15,13 @@ from app.domain.core_memory.schemas import CoreMemory
 from app.domain.current_state.schemas import CurrentState
 from app.domain.director import (
     DirectorAgent,
+    DirectorDecisionBatch,
     DirectorObservation,
     DirectorSkillService,
     DirectorStageMaterial,
     DirectorStageResult,
 )
-from app.domain.director.agent import DirectorWarning
+from app.domain.director.skills import DirectorRequestRejected, DirectorWarning
 from app.domain.director.skill_specs import (
     IntroduceNPCArguments,
     IntrudeEngagedEventArguments,
@@ -72,7 +73,8 @@ class DirectorGenerationExecutor:
         self._npc_profiles = npc_profiles
         self.last_warnings: list[DirectorWarning] = []
 
-    def run(self) -> tuple[DirectorStageResult, object]:
+    def run(self) -> tuple[DirectorStageResult, DirectorDecisionBatch]:
+        self.last_warnings = []
         service = DirectorSkillService()
         touched_event_ids = set(self._touched_event_candidates)
         # The stores object is owned by the caller (an operation UoW or test
@@ -87,7 +89,7 @@ class DirectorGenerationExecutor:
             event
             for event in active_events
             if event.event_id not in touched_event_ids
-            and event.stage != "engaged"
+            and event.stage == "hidden"
         ]
         engaged_events = [
             event
@@ -106,7 +108,7 @@ class DirectorGenerationExecutor:
         log_store = uow.director_log
         recent_director_log = log_store.recent()
 
-        if hidden_events:
+        if any(not hook.consumed for event in hidden_events for hook in event.hook_pool):
             register_skill(
                 service,
                 "present_event",
@@ -116,9 +118,9 @@ class DirectorGenerationExecutor:
                     guidance=guidance,
                     touched_event_ids=touched_event_ids,
                 ),
-                arguments_validator=lambda args: _get_hidden_event(
+                arguments_validator=lambda args: _get_present_event_hook(
                     event_store,
-                    args.event_id,
+                    args,
                     touched_event_ids=touched_event_ids,
                 ),
             )
@@ -244,10 +246,25 @@ class DirectorGenerationExecutor:
             trace_id=self._trace_id,
         )
         self.last_warnings.extend(agent.last_warnings)
-        executions = service.execute_batch(
-            decision,
-            phase="generation",
-        )
+        try:
+            executions = service.execute_batch(
+                decision,
+                phase="generation",
+                output_model=DirectorStageMaterial,
+            )
+        except DirectorRequestRejected as exc:
+            self.last_warnings.append(DirectorWarning(
+                code="director_execution_fallback",
+                message=f"Director batch rejected: {exc}",
+            ))
+            return DirectorStageResult(reasoning=decision.reasoning), DirectorDecisionBatch(
+                reasoning=decision.reasoning, requests=[],
+            )
+        self.last_warnings.extend(service.last_warnings)
+        succeeded = {execution.request_id for execution in executions.executions}
+        decision = decision.model_copy(update={
+            "requests": [request for request in decision.requests if request.request_id in succeeded],
+        })
         materials = [
             DirectorStageMaterial.model_validate(execution.output)
             for execution in executions.executions
@@ -266,17 +283,9 @@ def _present_event(
     guidance: str | None,
     touched_event_ids: set[str] | None = None,
 ) -> DirectorStageMaterial:
-    event = _get_hidden_event(
-        store, args.event_id, touched_event_ids=touched_event_ids
+    event, hook = _get_present_event_hook(
+        store, args, touched_event_ids=touched_event_ids
     )
-    hook = next(
-        (hook for hook in event.hook_pool if hook.hook_id == args.hook_id),
-        None,
-    )
-    if hook is None:
-        raise ValueError("present_event references an unknown hook_id")
-    if hook.consumed:
-        raise ValueError("present_event references a consumed hook_id")
     payload = {
         "event_id": event.event_id,
         "title": event.title,
@@ -333,7 +342,7 @@ def _introduce_npc(
             "disclosure_level": args.view_mode,
         }
     else:
-        raise ValueError("introduce_npc requires either npc_id or spontaneous")
+        raise DirectorRequestRejected("introduce_npc requires either npc_id or spontaneous")
 
     allowed = DISCLOSED_FIELD_SETS[args.view_mode]
     if allowed is not None:
@@ -410,11 +419,11 @@ def _intrude_engaged_event(
 def _engaged_event_actors(cast: list[dict], requested_names: list[str]) -> list[dict]:
     wanted = {normalize_compact_key(name) for name in requested_names}
     if "" in wanted:
-        raise ValueError("intrude_engaged_event actors must contain non-blank names")
+        raise DirectorRequestRejected("intrude_engaged_event actors must contain non-blank names")
     available = {normalize_compact_key(actor["name"]) for actor in cast}
     unknown = [name for name in requested_names if normalize_compact_key(name) not in available]
     if unknown:
-        raise ValueError(
+        raise DirectorRequestRejected(
             f"intrude_engaged_event actors not in event cast: {unknown!r}; "
             f"use event actor names: {[actor['name'] for actor in cast]!r}"
         )
@@ -424,28 +433,37 @@ def _engaged_event_actors(cast: list[dict], requested_names: list[str]) -> list[
 def _require_generation_guidance(guidance: str | None) -> str:
     clean = str(guidance or "").strip()
     if not clean:
-        raise ValueError("generation director skills require guidance")
+        raise DirectorRequestRejected("generation director skills require guidance")
     return clean
 
 
-def _get_hidden_event(
+def _get_present_event_hook(
     store,
-    event_id: str,
+    args: PresentEventArguments,
+    *,
     touched_event_ids: set[str] | None = None,
 ):
-    event = store.get_by_id(event_id)
+    event = store.get_by_id(args.event_id)
     if event is None or event.stage != "hidden":
-        raise ValueError(
+        raise DirectorRequestRejected(
             "present_event requires a hidden event (engaged events are "
             "steered via intrude_engaged_event)"
         )
     touched_event_ids = touched_event_ids or set()
     if event.event_id in touched_event_ids:
-        raise ValueError(
+        raise DirectorRequestRejected(
             "present_event is only for indirect contact; directly engaged "
             "events are steered via intrude_engaged_event"
         )
-    return event
+    hook = next(
+        (hook for hook in event.hook_pool if hook.hook_id == args.hook_id),
+        None,
+    )
+    if hook is None:
+        raise DirectorRequestRejected("present_event references an unknown hook_id")
+    if hook.consumed:
+        raise DirectorRequestRejected("present_event references a consumed hook_id")
+    return event, hook
 
 
 def _get_engaged_event(
@@ -455,10 +473,10 @@ def _get_engaged_event(
 ):
     event = store.get_by_id(event_id)
     if event is None:
-        raise ValueError("intrude_engaged_event references an unknown event")
+        raise DirectorRequestRejected("intrude_engaged_event references an unknown event")
     touched_event_ids = touched_event_ids or set()
     if event.stage != "engaged" and event.event_id not in touched_event_ids:
-        raise ValueError(
+        raise DirectorRequestRejected(
             "intrude_engaged_event requires an engaged event (hidden and "
             "resolved events are not intrudable)"
         )
@@ -472,7 +490,7 @@ def _validate_unique_introduce_npc_targets(arguments: list[IntroduceNPCArguments
         if args.npc_id and args.npc_id.strip():
             clean_id = args.npc_id.strip()
             if clean_id in seen_ids:
-                raise ValueError(
+                raise DirectorRequestRejected(
                     f"introduce_npc draft target '{clean_id}' is duplicated in the same batch"
                 )
             seen_ids.add(clean_id)
@@ -480,7 +498,7 @@ def _validate_unique_introduce_npc_targets(arguments: list[IntroduceNPCArguments
             name = args.spontaneous.name.strip()
             compact = normalize_compact_key(name)
             if compact in seen_spontaneous_names:
-                raise ValueError(
+                raise DirectorRequestRejected(
                     f"spontaneous NPC name '{name}' is duplicated within the same decision batch"
                 )
             seen_spontaneous_names.add(compact)
@@ -499,17 +517,17 @@ def _validate_introduce_npc(
     if args.spontaneous:
         name = args.spontaneous.name.strip()
         if not name:
-            raise ValueError("spontaneous NPC requires a non-empty name")
+            raise DirectorRequestRejected("spontaneous NPC requires a non-empty name")
         compact_name = normalize_compact_key(name)
         if player_name:
             compact_player = normalize_compact_key(player_name)
             if compact_name == compact_player:
-                raise ValueError(
+                raise DirectorRequestRejected(
                     f"spontaneous NPC name '{name}' conflicts with the protagonist name"
                 )
         for p in npc_profile_store.list_all():
             if normalize_compact_key(p.name) == compact_name:
-                raise ValueError(
+                raise DirectorRequestRejected(
                     f"spontaneous NPC name '{name}' conflicts with an existing NPC profile"
                 )
             alias_keys = {
@@ -517,7 +535,7 @@ def _validate_introduce_npc(
                 for a in [*p.aliases, *p.transient_aliases.keys()]
             }
             if compact_name in alias_keys:
-                raise ValueError(
+                raise DirectorRequestRejected(
                     f"spontaneous NPC name '{name}' conflicts with an existing NPC alias of '{p.name}'"
                 )
         if any(
@@ -525,17 +543,17 @@ def _validate_introduce_npc(
             for d in director_npc_store.list_all()
             if d.status == "prepared"
         ):
-            raise ValueError(
+            raise DirectorRequestRejected(
                 f"spontaneous NPC name '{name}' conflicts with an existing prepared draft"
             )
         return args.spontaneous
-    raise ValueError("introduce_npc requires either npc_id or spontaneous")
+    raise DirectorRequestRejected("introduce_npc requires either npc_id or spontaneous")
 
 
 def _get_director_draft(director_npc_store, npc_id: str):
     draft = director_npc_store.get_by_id(npc_id)
     if draft is None or draft.status != "prepared":
-        raise ValueError("introduce_npc requires a prepared director NPC draft")
+        raise DirectorRequestRejected("introduce_npc requires a prepared director NPC draft")
     return draft
 
 
@@ -548,18 +566,18 @@ def _get_disclosure_profile(
 ):
     profile = npc_profile_store.get_by_id(npc_id)
     if profile is None:
-        raise ValueError("upgrade_disclosure references an unknown npc_id")
+        raise DirectorRequestRejected("upgrade_disclosure references an unknown npc_id")
     if visible_profiles is not None and npc_id not in {
         item.npc_id for item in visible_profiles
     }:
-        raise ValueError(
+        raise DirectorRequestRejected(
             "upgrade_disclosure only works on NPCs projected to the "
             "generation director this turn (resources.npcs)"
         )
     if NPC_DISCLOSURE_ORDER[new_level] <= NPC_DISCLOSURE_ORDER[
         profile.disclosure_level
     ]:
-        raise ValueError(
+        raise DirectorRequestRejected(
             "upgrade_disclosure only supports raising the disclosure level"
         )
     return profile

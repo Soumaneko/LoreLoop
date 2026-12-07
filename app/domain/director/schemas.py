@@ -22,6 +22,8 @@ GUIDANCE_NAME_ACCEPT_LIMIT = 25
 GUIDANCE_PURPOSE_HARD_LIMIT = 100
 GUIDANCE_PURPOSE_ACCEPT_LIMIT = 125
 GUIDANCE_PURPOSE_SOFT_LIMIT = 150
+#: 自由文本 guidance 的接收上限；生成期舞台材料与确认期新建演员输入共用。
+DIRECTOR_GUIDANCE_SOFT_LIMIT = 500
 
 
 class DirectorObservation(BaseModel):
@@ -166,7 +168,7 @@ class DirectorStageMaterial(BaseModel):
 
     kind: Literal["event", "npc", "engaged_event"]
     resource_id: str = Field(min_length=1)
-    guidance: str = Field(min_length=1, max_length=500)
+    guidance: str = Field(min_length=1, max_length=DIRECTOR_GUIDANCE_SOFT_LIMIT)
     payload: dict[str, Any]
 
     @field_validator("payload", mode="before")
@@ -187,7 +189,7 @@ class DirectorResourceRef(BaseModel):
 class DirectorStageResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    reasoning: str = Field(min_length=1, max_length=500)
+    reasoning: str = Field(min_length=1, max_length=DIRECTOR_REASONING_SOFT_LIMIT)
     materials: list[DirectorStageMaterial] = Field(
         default_factory=list,
         max_length=MAX_DIRECTOR_SKILL_REQUESTS,

@@ -108,10 +108,12 @@ def test_apply_rolls_back_after_deck_write_fails(tmp_path, monkeypatch):
     assert stores.director_event.get_by_id(event.event_id) is not None
 
 
-def test_invalid_binding_leaves_setting_unwritten(tmp_path):
-    # Verify that a failed batch does not leave partial writes; atomicity is
-    # provided by the outer campaign transaction, not by a journal.
+def test_resolve_with_binding_is_rejected_before_writing(tmp_path):
+    from app.tests.factories.director import make_intrude_event
+
     stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
+    event = make_intrude_event()
+    stores.director_event.save(event)
     setting = WorldSetting(
         kind="location",
         name="旧渡口",
@@ -120,18 +122,20 @@ def test_invalid_binding_leaves_setting_unwritten(tmp_path):
         hidden_facts=["夜间有人偷运货物。"],
         created_turn=2,
     )
-    # Plan with invalid binding should fail before any write
-    bad_binding = DirectorPendingActorBinding(
-        event_id="no-event",
+    binding = DirectorPendingActorBinding(
+        event_id=event.event_id,
         actor_name="x",
         actor_ref=DirectorResourceRef(kind="npc", resource_id="y"),
         turn_index=1,
     )
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Event it resolves"):
         apply_director_mutations(
-            DirectorPendingMutationPlan(settings=[setting], actor_bindings=[bad_binding]),
+            DirectorPendingMutationPlan(
+                settings=[setting],
+                event_updates=[event.model_copy(update={"stage": "resolved"})],
+                actor_bindings=[binding],
+            ),
             stores,
         )
-    # Setting must not have been persisted (validation failed before apply)
-    with stores.world_setting as s:
-        assert s.get_by_id(setting.setting_id) is None
+    assert stores.world_setting.get_by_id(setting.setting_id) is None
+    assert stores.director_event.get_by_id(event.event_id).stage == event.stage

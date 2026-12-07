@@ -125,7 +125,8 @@ def test_maintenance_schema_binds_tasks_to_each_active_event(tmp_path):
     assert stores.director_event.get_by_id(engaged.event_id).stage == "resolved"
 
 
-def test_failed_fact_update_keeps_event_and_actor_binding_unchanged(tmp_path):
+@pytest.mark.parametrize("resolve", [False, True])
+def test_confirmation_handles_failed_maintenance_or_conflicting_binding(tmp_path, resolve):
     from app.domain.npc_profile.schemas import NPCProfile
     stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
     event = make_review_selection("接应").to_event(turn_index=1, current_clock=WorldClock())
@@ -133,19 +134,30 @@ def test_failed_fact_update_keeps_event_and_actor_binding_unchanged(tmp_path):
     event = stores.director_event.get_by_id(event.event_id)
     npc = NPCProfile(name="林澈", role="接应者")
     stores.npc_profile.upsert(npc)
-    decision = _decision(event.event_id, ["update_situation", "engage"])
+    decision = _decision(event.event_id, ["resolve"] if resolve else ["update_situation", "engage"])
     decision["requests"].append({"request_id": "bind", "skill": "bind_event_actor",
         "arguments": {"event_id": event.event_id, "npc_id": npc.npc_id}, "guidance": "分配接应者。"})
     class Gateway(ScriptedDirectorGateway):
         def run(self, **kwargs):
             if kwargs["task"] == "director_event_update":
                 raise LLMOutputValidationError("invalid fact update")
+            kwargs["on_attempt_start"](1)
             return super().run(**kwargs)
     executor = _executor(stores, Gateway(decision=decision))
-    result, _ = executor.run()
-    assert result.requests == []
-    assert stores.director_event.get_by_id(event.event_id) == event
-    assert executor.last_warnings[-1].code == "director_execution_fallback"
+    result, executions = executor.run()
+    expected = ["maintain"] if resolve else ["bind"]
+    assert [request.request_id for request in result.requests] == expected
+    assert [execution.request_id for execution in executions.executions] == expected
+    saved = stores.director_event.get_by_id(event.event_id)
+    assert saved.stage == ("resolved" if resolve else event.stage)
+    assert saved.current_situation == event.current_situation
+    bound = any(actor.ref.resource_id == npc.npc_id for actor in saved.actors if actor.ref)
+    assert bound is not resolve
+    if resolve:
+        assert executor.last_warnings[-1].code == "director_request_dropped"
+        assert "resolve the same Event" in executor.last_warnings[-1].message
+    else:
+        assert executor.last_warnings[-1].code == "director_request_execution_failed"
 
 
 @pytest.mark.parametrize("stage", ["hidden", "engaged"])

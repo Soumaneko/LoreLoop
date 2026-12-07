@@ -27,7 +27,10 @@ from pydantic import (
     model_validator,
 )
 
-from app.domain.director.schemas import DirectorPhase
+from app.domain.director.schemas import (
+    DIRECTOR_GUIDANCE_SOFT_LIMIT,
+    DirectorPhase,
+)
 from app.domain.npc_profile.schemas import (
     NPC_PERSONALITY_TRAIT_MAX_LENGTH,
     NPCDisclosureLevel,
@@ -204,7 +207,7 @@ class NewEventActorInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     source: Literal["new"]
-    guidance: str = Field(min_length=1, max_length=500)
+    guidance: str = Field(min_length=1, max_length=DIRECTOR_GUIDANCE_SOFT_LIMIT)
 
 
 EventActorInput = Annotated[

@@ -2,13 +2,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from app.core.text import normalize_compact_key
 from app.domain.director.schemas import DirectorResourceRef
-from app.domain.director_event.schemas import DirectorEvent
-from app.domain.director_event.prepared import PreparedEvent
 from app.domain.director_event.creative_brief import EventCreativeDecks
+from app.domain.director_event.prepared import PreparedEvent
+from app.domain.director_event.schemas import DirectorEvent
 from app.domain.director_npc.schemas import DirectorNPCDraft
 from app.domain.npc_profile.schemas import NPCProfile
 from app.domain.world_setting.schemas import WorldSetting
+from app.runtime.sqlite import transaction
+
+
+class DirectorPlanRejected(ValueError):
+    """A proposed Director batch conflicts with the current campaign."""
 
 
 @dataclass(frozen=True)
@@ -26,8 +32,7 @@ class DirectorPendingMutationPlan:
     """Deferred writes accumulated by confirmation handlers.
 
     Handlers never write to stores directly. All intended mutations are
-    collected here and committed as one batch only after every
-    request has succeeded.
+    collected here from successful requests and committed as one batch.
     """
 
     settings: list[WorldSetting] = field(default_factory=list)
@@ -46,15 +51,10 @@ def apply_director_mutations(
     plan: DirectorPendingMutationPlan,
     uow,
 ) -> None:
-    """Apply one Director batch inside the confirmation's campaign transaction.
-
-    Phase 5: the whole confirmation (including the Director batch) commits as
-    one ``campaign.db`` transaction. No durable journal is written; the
-    surrounding transaction provides the atomicity. Validation still runs up
-    front so an invalid batch fails the confirmation before any write is staged.
-    """
-    _validate_director_plan(plan, uow)
-    _apply_director_plan(plan, uow)
+    """Roll back this batch separately if the caller can recover from a rejection."""
+    with uow.transaction() as connection, transaction(connection):
+        _validate_director_plan(plan, uow)
+        _apply_director_plan(plan, uow)
 
 
 def _validate_director_plan(
@@ -71,6 +71,13 @@ def _validate_director_plan(
     world_setting_store = uow.world_setting
     if any(world_setting_store.get_by_id(item.setting_id) for item in settings):
         raise RuntimeError("Director commit would overwrite an existing Setting")
+    if settings:
+        names = {normalize_compact_key(item.name) for item in world_setting_store.list_all()}
+        for setting in settings:
+            name = normalize_compact_key(setting.name)
+            if name in names:
+                raise DirectorPlanRejected("Director commit contains a conflicting Setting name")
+            names.add(name)
     director_npc_store = uow.director_npc
     if any(director_npc_store.get_by_id(item.draft_id) for item in npc_drafts):
         raise RuntimeError("Director commit would overwrite an existing NPC draft")
@@ -88,7 +95,7 @@ def _validate_director_plan(
         if event.event_id not in resolved_event_ids
     ]
     if events and remaining_active:
-        raise ValueError(
+        raise DirectorPlanRejected(
             "Director commit would create an Event while another Event is active"
         )
     prepared_update_ids = [
@@ -116,11 +123,15 @@ def _validate_director_plan(
             raise ValueError("Event update references an unknown active Event")
     seen_event_ids: set[str] = set()
     for binding in actor_bindings:
+        if binding.event_id in resolved_event_ids:
+            raise DirectorPlanRejected("Director commit cannot bind an actor to an Event it resolves")
         if binding.event_id in seen_event_ids:
             continue
         existing = director_event_store.get_by_id(binding.event_id)
         if existing is None:
-            raise ValueError("actor binding references an unknown DirectorEvent")
+            raise DirectorPlanRejected("actor binding references an unknown DirectorEvent")
+        if not existing.is_active():
+            raise DirectorPlanRejected("actor binding references a resolved DirectorEvent")
         seen_event_ids.add(binding.event_id)
     return None
 

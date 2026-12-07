@@ -180,10 +180,11 @@ def test_confirmation_agent_can_create_event_with_new_actors(tmp_path, with_addi
 
 
 @pytest.mark.parametrize("fail_at", ["npc", "composition"])
-def test_wave_b_failure_rolls_back_wave_a_settings_and_all_writes(
+def test_failed_event_creation_discards_its_setting_and_actors(
     tmp_path, monkeypatch, fail_at
 ):
     from app.domain.director_npc.creator import DirectorNPCCreator
+    from app.core.llm.errors import LLMTimeoutError
 
     stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
     gateway = ScriptedDirectorGateway(
@@ -254,7 +255,7 @@ def test_wave_b_failure_rolls_back_wave_a_settings_and_all_writes(
 
     def flaky_create(self, **kwargs):
         if fail_at == "npc" and len(created_drafts) == 2:
-            raise TimeoutError("LLM 超时")
+            raise LLMTimeoutError("LLM 超时")
         draft = original_create(self, **kwargs)
         created_drafts.append(draft)
         return draft
@@ -262,22 +263,24 @@ def test_wave_b_failure_rolls_back_wave_a_settings_and_all_writes(
     monkeypatch.setattr(DirectorNPCCreator, "create", flaky_create)
     if fail_at == "composition":
         def fail_composition(_):
-            raise TimeoutError("LLM 超时")
+            raise LLMTimeoutError("LLM 超时")
         gateway.event_composition_output = fail_composition
 
-    with pytest.raises(TimeoutError, match="LLM 超时"):
-        DirectorConfirmationExecutor(
-            gateway=gateway,
-            stores=stores,
-            core_memory=CoreMemory(items=[]),
-            current_state=make_current_state(),
-            user_input="询问昨夜发生的事。",
-            scene_facts={"scene_focus": "主角走访社区。", "facts": []},
-            recent_summaries=[],
-            selection_summaries=[],
-            turn_index=3,
-            trace_id="confirmation-director",
-        ).run()
+    executor = DirectorConfirmationExecutor(
+        gateway=gateway,
+        stores=stores,
+        core_memory=CoreMemory(items=[]),
+        current_state=make_current_state(),
+        user_input="询问昨夜发生的事。",
+        scene_facts={"scene_focus": "主角走访社区。", "facts": []},
+        recent_summaries=[],
+        selection_summaries=[],
+        turn_index=3,
+        trace_id="confirmation-director",
+    )
+    decision, executions = executor.run()
+    assert decision.requests == [] and executions.executions == []
+    assert executor.last_warnings[-1].code == "director_request_execution_failed"
 
     assert len(created_drafts) == (2 if fail_at == "npc" else 3)
     assert gateway.tasks.index("director_event_design") < gateway.tasks.index("director_npc_create")

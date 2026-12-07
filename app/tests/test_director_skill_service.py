@@ -227,3 +227,7 @@ def test_batch_validation_surfaces_real_arguments_error():
     assert valid is False
     assert message is not None
     assert "at least one real actor" in message
+
+    valid, message = _batch_valid(service, [request, request], "confirmation")
+    assert not valid
+    assert "request_id must be unique" in message

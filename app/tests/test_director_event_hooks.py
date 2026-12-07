@@ -84,57 +84,78 @@ def test_confirmation_consumes_only_used_hook_before_director(tmp_path, monkeypa
         assert stores.director_event.get_by_id(event.event_id).hook_pool[0].consumed_turn == 3
 
 
-def test_present_event_rejects_already_consumed_hook(tmp_path):
-    from app.domain.director_event.schemas import DirectorEventSelectionResult, EventHook, WorldImpact
+@pytest.mark.parametrize("invalid_hook,error", [
+    ("hook_sound", "consumed hook_id"),
+    ("missing", "unknown hook_id"),
+    ("exhausted", "unknown director skill"),
+])
+def test_present_event_rejects_invalid_hook_before_execution(tmp_path, invalid_hook, error):
+    import json
+    from app.domain.director.generation import DirectorGenerationExecutor
+    from app.domain.director_event.schemas import EventHook
 
     stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
-    selection = make_review_selection(
-        "无灯船",
-        current_story_direction="河岸码头出现异常动静。",
-    ).to_event(turn_index=1, current_clock=WorldClock())
-    with stores.director_event as store:
-        event_id = store.save(selection)
-        store.mark_hooks_consumed(event_id, ["hook_sound"], turn_index=2)
+    event = make_review_selection("无灯船").to_event(turn_index=1, current_clock=WorldClock())
+    if invalid_hook != "exhausted":
+        event.hook_pool.append(EventHook(
+            hook_id="rumor", kind="rumor", content="渔人议论夜里的船。",
+            trigger_anchors=["码头"],
+        ))
+    stores.director_event.save(event)
+    stores.director_event.mark_hooks_consumed(event.event_id, ["hook_sound"], turn_index=2)
 
-    gateway = ScriptedDirectorGateway(
-        decision={
-            "reasoning": "错误地引用已消费 hook。",
-            "requests": [
-                {
-                    "request_id": "evt_1",
-                    "skill": "present_event",
-                    "arguments": {
-                        "event_id": event_id,
-                        "hook_id": "hook_sound",
-                    },
-                    "guidance": "呈现该征兆。",
-                }
-            ],
+    def request(hook_id):
+        return {
+            "request_id": hook_id, "skill": "present_event",
+            "arguments": {"event_id": event.event_id, "hook_id": hook_id},
+            "guidance": "呈现该征兆。",
         }
+
+    valid = [request("rumor")] if invalid_hook != "exhausted" else []
+    scripted = ScriptedDirectorGateway(decision={
+        "reasoning": "呈现当前仍可用的征兆。",
+        "requests": [request("hook_sound" if invalid_hook == "exhausted" else invalid_hook), *valid],
+    })
+
+    class RetryGateway:
+        def run(self, **kwargs):
+            for attempt in (1, 2):
+                kwargs["on_attempt_start"](attempt)
+                with pytest.raises(ValueError, match=error):
+                    scripted.run(**kwargs)
+            from app.core.llm.errors import LLMOutputValidationError
+            raise LLMOutputValidationError(error)
+
+    executor = DirectorGenerationExecutor(
+        gateway=RetryGateway(), stores=stores, core_memory=CoreMemory(items=[]),
+        current_state=make_current_state(), user_input="看看码头有什么动静。",
+        context_facts=[], recent_summaries=[], turn_index=3, trace_id="generation-director",
+        npc_profiles=[], touched_event_candidates=[],
+    )
+    stage, decision = executor.run()
+    assert [r.request_id for r in decision.requests] == [r["request_id"] for r in valid]
+    assert [m.payload["hook"]["hook_id"] for m in stage.materials] == (
+        ["rumor"] if valid else []
+    )
+    assert any(w.code == "director_request_dropped" for w in executor.last_warnings)
+    observation = json.loads(scripted.input_data[0]["director_observation_json"])
+    skills = json.loads(scripted.input_data[0]["available_skills_json"])
+    assert any(s["name"] == "present_event" for s in skills) == bool(valid)
+    [observed_event] = observation["resources"]["events"]
+    assert observed_event["event_id"] == event.event_id
+    assert observed_event["title"] == event.title
+    assert [hook["hook_id"] for hook in observed_event["hook_pool"]] == (
+        ["rumor"] if valid else []
     )
 
-    with pytest.raises(ValueError, match="consumed hook_id"):
-        run_generation_director_agent(
-            gateway=gateway,
-            stores=stores,
-            core_memory=CoreMemory(items=[]),
-            current_state=make_current_state(),
-            user_input="看看码头有什么动静。",
-            context_facts=[],
-            recent_summaries=[],
-            turn_index=3,
-            trace_id="generation-director",
-        npc_profiles=[],
-            touched_event_candidates=[],
-        )
 
-
-def test_present_event_carries_optional_actors_into_material(tmp_path):
-    from app.domain.director_event.schemas import (
-        DirectorEventSelectionResult,
-        EventHook,
-        WorldImpact,
-    )
+@pytest.mark.parametrize("reasoning_length", [501, 750])
+def test_present_event_keeps_material_limits_and_optional_actors(
+    tmp_path, reasoning_length,
+):
+    import json
+    from app.core.llm import MockLLM
+    from app.domain.director_event.schemas import EventHook
 
     stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
     selection = make_review_selection(
@@ -152,9 +173,9 @@ def test_present_event_carries_optional_actors_into_material(tmp_path):
     with stores.director_event as store:
         event_id = store.save(selection)
 
-    gateway = ScriptedDirectorGateway(
-        decision={
-            "reasoning": "通过传闻带出相关人物。",
+    mock = MockLLM()
+    mock.set_responses([json.dumps({
+            "reasoning": "谋" * reasoning_length,
             "requests": [
                 {
                     "request_id": "evt_1",
@@ -164,14 +185,13 @@ def test_present_event_carries_optional_actors_into_material(tmp_path):
                         "hook_id": "hook_rumor",
                         "actors": ["林澈", "顾晚棠"],
                     },
-                    "guidance": "通过码头传闻带出这两人。",
+                    "guidance": "传" * 501,
                 }
             ],
-        },
-    )
+        })])
 
     stage, _decision = run_generation_director_agent(
-        gateway=gateway,
+        gateway=mock.build_gateway(),
         stores=stores,
         core_memory=CoreMemory(items=[]),
         current_state=make_current_state(),
@@ -185,6 +205,8 @@ def test_present_event_carries_optional_actors_into_material(tmp_path):
     )
 
     assert len(stage.materials) == 1
+    assert stage.reasoning == "谋" * reasoning_length
+    assert stage.materials[0].guidance == "传" * 500
     assert stage.materials[0].kind == "event"
     assert stage.materials[0].payload["actors"] == ["林澈", "顾晚棠"]
 
@@ -194,6 +216,49 @@ def test_present_event_carries_optional_actors_into_material(tmp_path):
         scheduled = collect_scheduled_npcs(stage.materials, npc_store, stores.director_npc)
     assert [entry.name for entry in scheduled] == ["林澈", "顾晚棠"]
     assert {entry.source for entry in scheduled} == {"present_event"}
+
+
+@pytest.mark.parametrize("all_fail", [False, True])
+def test_generation_skips_failed_hook_execution(tmp_path, monkeypatch, all_fail):
+    from app.domain.director import generation
+    from app.domain.director.skills import DirectorRequestRejected
+    from app.domain.director_event.schemas import EventHook
+
+    stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
+    event = make_review_selection("无灯船").to_event(turn_index=1, current_clock=WorldClock())
+    event.hook_pool.append(EventHook(
+        hook_id="rumor", kind="rumor", content="渔人议论夜里的船。",
+        trigger_anchors=["码头"],
+    ))
+    stores.director_event.save(event)
+    gateway = ScriptedDirectorGateway(decision={
+        "reasoning": "呈现码头征兆。",
+        "requests": [{
+            "request_id": hook.hook_id, "skill": "present_event",
+            "arguments": {"event_id": event.event_id, "hook_id": hook.hook_id},
+            "guidance": "呈现该征兆。",
+        } for hook in event.hook_pool],
+    })
+    present_event = generation._present_event
+
+    def present(store, args, **kwargs):
+        if all_fail or args.hook_id == "hook_sound":
+            raise DirectorRequestRejected("injected Hook execution rejection")
+        return present_event(store, args, **kwargs)
+
+    monkeypatch.setattr(generation, "_present_event", present)
+    executor = generation.DirectorGenerationExecutor(
+        gateway=gateway, stores=stores, core_memory=CoreMemory(items=[]),
+        current_state=make_current_state(), user_input="观察码头。", context_facts=[],
+        recent_summaries=[], turn_index=3, trace_id="generation-director", npc_profiles=[],
+    )
+    stage, decision = executor.run()
+    expected = [] if all_fail else ["rumor"]
+    assert [material.payload["hook"]["hook_id"] for material in stage.materials] == expected
+    assert [request.request_id for request in decision.requests] == expected
+    assert [warning.code for warning in executor.last_warnings] == [
+        "director_request_execution_failed"
+    ] * (2 if all_fail else 1)
 
 
 def test_intrude_engaged_event_selects_subset_of_cast(tmp_path):

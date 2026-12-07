@@ -11,14 +11,13 @@ handler 只读、写入全部延迟到 :func:`apply_director_mutations`，因此
 
 from __future__ import annotations
 
-import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from typing import Any
 
-from app.core.llm.errors import (
-    LLMOutputParseError,
-    LLMOutputValidationError,
-)
+from pydantic import ValidationError
+
+from app.core.cancellation import raise_if_cancelled
 from app.core.text import normalize_compact_key
 from app.domain.core_memory.schemas import CoreMemory
 from app.domain.creative_brief import draw_creative_brief
@@ -31,8 +30,13 @@ from app.domain.director import (
     DirectorSkillExecutionBatch,
     DirectorSkillService,
 )
-from app.domain.director.agent import DirectorWarning
-from app.domain.director.skills import _guidance_text
+from app.domain.director.skills import (
+    DIRECTOR_MODEL_FAILURES,
+    DirectorRequestRejected,
+    DirectorSkillMutation,
+    DirectorWarning,
+    _guidance_text,
+)
 from app.domain.director.skill_specs import (
     ActivatePreparedEventArguments,
     BindEventActorArguments,
@@ -75,6 +79,7 @@ from app.domain.world_setting.schemas import WorldSetting, setting_appears_in_te
 from app.runtime.director_mutation import (
     DirectorPendingActorBinding,
     DirectorPendingMutationPlan,
+    DirectorPlanRejected,
     apply_director_mutations,
 )
 
@@ -84,15 +89,14 @@ DIRECTOR_WAVE_MAX_WORKERS = 3
 def _require_unique_maintenance_events(arguments) -> None:
     ids = [getattr(args, "root", args).event_id for args in arguments]
     if len(ids) != len(set(ids)):
-        raise ValueError("each Event may have only one maintenance request per batch")
+        raise DirectorRequestRejected("each Event may have only one maintenance request per batch")
 
 
 class DirectorConfirmationExecutor:
     """Executes one confirmation Director turn end to end.
 
-    Handlers never write to stores: every intended mutation lands in
-    ``self._plan`` and is committed as one recoverable batch only after every
-    request has succeeded.
+    Handlers return request-local changes. Successful changes are committed
+    together after execution.
     """
 
     def __init__(
@@ -125,13 +129,10 @@ class DirectorConfirmationExecutor:
         self._director_log_entry = director_log_entry
 
         self._service = DirectorSkillService()
-        self._plan = DirectorPendingMutationPlan()
-        self._plan_lock = threading.Lock()
         self.last_warnings: list[DirectorWarning] = []
         # Phase 2 shares one connection per confirmation: handlers read through
         # the operation-level stores that also carry the commit. All handler
-        # reads are plain SELECTs and may run concurrently; writes are deferred
-        # to ``apply_director_mutations`` after every request succeeds.
+        # reads are plain SELECTs and may run concurrently.
         self._event_store: Any = stores.director_event
         self._prepared_event_store: Any = stores.prepared_event
         self._director_npc_store: Any = stores.director_npc
@@ -143,7 +144,7 @@ class DirectorConfirmationExecutor:
         self._event_new_actors: list[NewEventActorInput] = []
         self._event_creative_decks: EventCreativeDecks | None = None
 
-    def run(self) -> tuple[object, DirectorSkillExecutionBatch]:
+    def run(self) -> tuple[DirectorDecisionBatch, DirectorSkillExecutionBatch]:
         self.last_warnings = []
         self._prepared_events_by_id = {}
         self._prepared_event_candidates = []
@@ -163,25 +164,24 @@ class DirectorConfirmationExecutor:
         active_events = [
             event for event in all_events if event.stage != "resolved"
         ]
-        if not active_events and self._turn_index >= 1:
-            self._prepared_event_candidates = self._collect_prepared_events()
         eligible_event_setting_ids = event_eligible_setting_ids(
             available_settings,
             all_events,
         )
 
-        self._register_skills(
-            active_events=active_events,
-            eligible_event_setting_ids=eligible_event_setting_ids,
-        )
-
-        observation = self._build_observation(
-            active_events=active_events,
-            available_settings=available_settings,
-            eligible_event_setting_ids=eligible_event_setting_ids,
-            recent_director_log=recent_director_log,
-        )
         try:
+            if not active_events and self._turn_index >= 1:
+                self._prepared_event_candidates = self._collect_prepared_events()
+            self._register_skills(
+                active_events=active_events,
+                eligible_event_setting_ids=eligible_event_setting_ids,
+            )
+            observation = self._build_observation(
+                active_events=active_events,
+                available_settings=available_settings,
+                eligible_event_setting_ids=eligible_event_setting_ids,
+                recent_director_log=recent_director_log,
+            )
             agent = DirectorAgent(self._gateway, self._service)
             decision = agent.decide_confirmation(
                 observation,
@@ -200,15 +200,6 @@ class DirectorConfirmationExecutor:
             eligible_event_setting_ids.update(
                 setting.setting_id for setting in created_settings
             )
-            # A Setting created in this same confirmation may already appear in
-            # the confirmed scene text; the appearance node runs before this
-            # stage, so its first mention would otherwise never be counted and
-            # the record stays hidden from the general archive view.
-            folded_text = self._scene_text.casefold()
-            for setting in created_settings:
-                if setting_appears_in_text(setting.name, folded_text):
-                    setting.hit_count = 1
-            self._plan.settings.extend(created_settings)
             for setting in created_settings:
                 self._settings_by_id[setting.setting_id] = setting
 
@@ -217,10 +208,38 @@ class DirectorConfirmationExecutor:
                 phase="confirmation",
                 max_workers=DIRECTOR_WAVE_MAX_WORKERS,
             )
-        except (
-            LLMOutputParseError,
-            LLMOutputValidationError,
-        ) as exc:
+            self.last_warnings.extend(self._service.last_warnings)
+            succeeded = {execution.request_id for execution in executions.executions}
+            decision = decision.model_copy(update={
+                "requests": [request for request in decision.requests if request.request_id in succeeded],
+            })
+            used_setting_ids = {
+                requirement["matched_setting_id"]
+                for request in decision.requests
+                if request.skill in {"create_event", "create_npc"}
+                for requirement in request.arguments["setting_requirements"]
+            }
+            changes = self._service.last_mutations
+            plan = DirectorPendingMutationPlan(
+                settings=[setting for setting in created_settings if setting.setting_id in used_setting_ids],
+                npc_drafts=[draft for change in changes for draft in change.npc_drafts],
+                events=[event for change in changes for event in change.events],
+                prepared_event_updates=[update for change in changes for update in change.prepared_event_updates],
+                event_creative_decks=next(
+                    (change.event_creative_decks for change in changes if change.event_creative_decks is not None),
+                    None,
+                ),
+                event_updates=[update for change in changes for update in change.event_updates],
+                actor_bindings=[binding for change in changes for binding in change.actor_bindings],
+            )
+            # The appearance node has already run for this scene.
+            folded_text = self._scene_text.casefold()
+            for setting in plan.settings:
+                if setting_appears_in_text(setting.name, folded_text):
+                    setting.hit_count = 1
+            if executions.executions:
+                apply_director_mutations(plan, self._stores)
+        except (*DIRECTOR_MODEL_FAILURES, DirectorRequestRejected, DirectorPlanRejected) as exc:
             self.last_warnings.append(DirectorWarning(
                 code="director_execution_fallback",
                 message=(
@@ -236,7 +255,6 @@ class DirectorConfirmationExecutor:
                 DirectorSkillExecutionBatch(),
             )
 
-        apply_director_mutations(self._plan, self._stores)
         return decision, executions
 
     def _merge_npc_requests(self, decision: DirectorDecisionBatch) -> DirectorDecisionBatch:
@@ -291,10 +309,8 @@ class DirectorConfirmationExecutor:
                     "create_event",
                     handler=self._create_event,
                     description=description + event_creative_brief_description(brief),
-                    arguments_validator=lambda args: _require_event_setting_available(
-                        args,
-                        known_setting_ids=set(self._settings_by_id),
-                        eligible_setting_ids=eligible_event_setting_ids,
+                    arguments_validator=lambda args: self._validate_create_event(
+                        args, eligible_event_setting_ids,
                     ),
                 )
         if active_events:
@@ -321,11 +337,21 @@ class DirectorConfirmationExecutor:
             ),
         )
 
+    def _validate_create_event(self, args, eligible_setting_ids):
+        _require_event_setting_available(
+            args,
+            known_setting_ids=set(self._settings_by_id),
+            eligible_setting_ids=eligible_setting_ids,
+        )
+        for actor in args.actors:
+            if actor.source == "existing":
+                self._existing_event_actor(actor.npc_id)
+
     def _maintain_event(self, args, guidance: str | None = None):
         args = getattr(args, "root", args)
         event = self._event_store.get_by_id(args.event_id)
         if event is None or not event.is_active():
-            raise ValueError("maintenance references an unknown active Event")
+            raise DirectorRequestRejected("maintenance references an unknown active Event")
         stage_before = event.stage
         changes = {"updated_turn": self._turn_index, "updated_at": utc_now()}
         if "update_situation" in args.tasks:
@@ -342,10 +368,11 @@ class DirectorConfirmationExecutor:
             changes.update(stage="resolved", resolved_reason=guidance,
                            resolved_turn=self._turn_index, final_world_impact=None)
         updated = event.model_copy(update=changes)
-        with self._plan_lock:
-            self._plan.event_updates.append(updated)
-        return {"event_id": event.event_id, "tasks": args.tasks,
-                "stage_before": stage_before, "stage_after": updated.stage}
+        return DirectorSkillMutation(
+            output={"event_id": event.event_id, "tasks": args.tasks,
+                    "stage_before": stage_before, "stage_after": updated.stage},
+            plan=DirectorPendingMutationPlan(event_updates=[updated]),
+        )
 
     def _dispatch_setting_requirements(self, requirements) -> list:
         """Resolve the requirement from available + Wave-A in-memory Settings."""
@@ -358,7 +385,7 @@ class DirectorConfirmationExecutor:
                 if setting is not None and setting.kind == requirement.kind:
                     resolved.append(setting)
                     continue
-            raise ValueError(
+            raise DirectorRequestRejected(
                 "confirmation skill reached Wave B without a valid Setting"
             )
         return resolved
@@ -380,9 +407,10 @@ class DirectorConfirmationExecutor:
             trace_id=self._trace_id,
             guidance=guidance,
         )
-        with self._plan_lock:
-            self._plan.npc_drafts.append(draft)
-        return {"npc_id": draft.draft_id, "name": draft.name}
+        return DirectorSkillMutation(
+            output={"npc_id": draft.draft_id, "name": draft.name},
+            plan=DirectorPendingMutationPlan(npc_drafts=[draft]),
+        )
 
     def _create_event(
         self,
@@ -436,15 +464,12 @@ class DirectorConfirmationExecutor:
         )
         new_npc_ids = [draft.draft_id for draft in drafts]
         actor_names = [actor.name for actor in actors]
-        with self._plan_lock:
-            self._plan.events.append(event)
-            self._plan.npc_drafts.extend(drafts)
-            self._plan.event_creative_decks = self._event_creative_decks
-        return {
-            "event_id": event.event_id,
-            "new_npc_ids": new_npc_ids,
-            "actor_names": actor_names,
-        }
+        return DirectorSkillMutation(
+            output={"event_id": event.event_id, "new_npc_ids": new_npc_ids, "actor_names": actor_names},
+            plan=DirectorPendingMutationPlan(
+                events=[event], npc_drafts=drafts, event_creative_decks=self._event_creative_decks,
+            ),
+        )
 
     def _collect_prepared_events(self) -> list[PreparedEvent]:
         """Return usable dormant templates and warn about stale references."""
@@ -551,7 +576,7 @@ class DirectorConfirmationExecutor:
     ):
         template = self._prepared_events_by_id.get(args.template_id)
         if template is None:
-            raise ValueError(
+            raise DirectorRequestRejected(
                 "activate_prepared_event references an unavailable prepared Event"
             )
         event = template.to_event(
@@ -562,15 +587,20 @@ class DirectorConfirmationExecutor:
             turn_index=self._turn_index,
             event_id=event.event_id,
         )
-        with self._plan_lock:
-            self._plan.events.append(event)
-            self._plan.prepared_event_updates.append(used)
-        return {
-            "template_id": template.template_id,
-            "event_id": event.event_id,
-            "title": event.title,
-            "actor_names": [actor.name for actor in event.actors],
-        }
+        return DirectorSkillMutation(
+            output={"template_id": template.template_id, "event_id": event.event_id,
+                    "title": event.title, "actor_names": [actor.name for actor in event.actors]},
+            plan=DirectorPendingMutationPlan(events=[event], prepared_event_updates=[used]),
+        )
+
+    def _existing_event_actor(self, npc_id):
+        draft = self._director_npc_store.get_by_id(npc_id)
+        if draft is not None and draft.status != "retired":
+            return draft
+        profile = self._npc_profile_store.get_by_id(npc_id)
+        if profile is not None and profile.active:
+            return profile
+        raise DirectorRequestRejected("create_event references an unknown active NPC")
 
     def _resolve_event_actors(self, actor_inputs):
         """Resolve every requested actor into Selector inputs and bound refs.
@@ -593,23 +623,18 @@ class DirectorConfirmationExecutor:
                 })
                 continue
 
-            draft = self._director_npc_store.get_by_id(actor_input.npc_id)
-            profile = self._npc_profile_store.get_by_id(actor_input.npc_id)
-            if draft is not None and draft.status != "retired":
-                actor_name = draft.name
-                actor_profile = {
-                    "resource_type": "director_npc",
-                    **draft.private_view().model_dump(mode="json"),
-                }
-            elif profile is not None and profile.active:
-                actor_name = profile.name
+            actor = self._existing_event_actor(actor_input.npc_id)
+            if isinstance(actor, NPCProfile):
                 actor_profile = {
                     "resource_type": "npc_profile",
-                    "npc_id": profile.npc_id,
-                    **profile.director_view().model_dump(mode="json"),
+                    "npc_id": actor.npc_id,
+                    **actor.director_view().model_dump(mode="json"),
                 }
             else:
-                raise ValueError("create_event references an unknown active NPC")
+                actor_profile = {
+                    "resource_type": "director_npc",
+                    **actor.private_view().model_dump(mode="json"),
+                }
             required_actors.append({
                 "actor_key": actor_key,
                 "source": "existing",
@@ -619,7 +644,7 @@ class DirectorConfirmationExecutor:
             })
             bound_actors.append(
                 DirectorActorRef(
-                    name=actor_name,
+                    name=actor.name,
                     ref=DirectorResourceRef(
                         kind="npc",
                         resource_id=actor_input.npc_id,
@@ -663,9 +688,10 @@ class DirectorConfirmationExecutor:
         elif profile is not None:
             actor_name = profile.name
         else:
-            raise ValueError("bind_event_actor references an unknown NPC")
-        with self._plan_lock:
-            self._plan.actor_bindings.append(
+            raise DirectorRequestRejected("bind_event_actor references an unknown NPC")
+        return DirectorSkillMutation(
+            output={"event_id": args.event_id, "npc_id": args.npc_id},
+            plan=DirectorPendingMutationPlan(actor_bindings=[
                 DirectorPendingActorBinding(
                     event_id=args.event_id,
                     actor_name=actor_name,
@@ -675,8 +701,8 @@ class DirectorConfirmationExecutor:
                     ),
                     turn_index=self._turn_index,
                 )
-            )
-        return {"event_id": args.event_id, "npc_id": args.npc_id}
+            ]),
+        )
 
     def _build_observation(
         self,
@@ -818,7 +844,9 @@ class DirectorConfirmationExecutor:
                 missing_groups.setdefault(key, []).append((request, requirement))
 
         created_by_request: dict[str, object] = {}
-        created_settings: list = []
+        created_settings: list[WorldSetting] = []
+        skipped_request_ids: set[str] = set()
+        names = {normalize_compact_key(setting.name) for setting in available_settings}
         if missing_groups:
             with ThreadPoolExecutor(
                 max_workers=min(
@@ -828,6 +856,7 @@ class DirectorConfirmationExecutor:
             ) as executor:
                 futures = {
                     executor.submit(
+                        copy_context().run,
                         _create_missing_setting,
                         group[0][1],
                         gateway=self._gateway,
@@ -838,17 +867,30 @@ class DirectorConfirmationExecutor:
                     ): key
                     for key, group in missing_groups.items()
                 }
-                for future in futures:
-                    setting = future.result()
+                for future, key in futures.items():
+                    group = missing_groups[key]
+                    try:
+                        setting = future.result()
+                        name_key = normalize_compact_key(setting.name)
+                        if name_key in names:
+                            raise DirectorRequestRejected("generated Setting name is already in use")
+                    except (*DIRECTOR_MODEL_FAILURES, DirectorRequestRejected) as exc:
+                        for request, _ in group:
+                            skipped_request_ids.add(request.request_id)
+                            self.last_warnings.append(DirectorWarning(
+                                code="director_setting_creation_failed",
+                                message=f"{request.skill} ({request.request_id}): {exc}",
+                            ))
+                        continue
+                    names.add(name_key)
                     created_settings.append(setting)
-                    for request, _requirement in missing_groups[futures[future]]:
+                    for request, _requirement in group:
                         created_by_request[request.request_id] = setting
-
-        if not created_by_request:
-            return decision, created_settings
 
         patched_requests = []
         for request in decision.requests:
+            if request.request_id in skipped_request_ids:
+                continue
             created = created_by_request.get(request.request_id)
             if created is None:
                 patched_requests.append(request)
@@ -880,14 +922,18 @@ def _create_missing_setting(
     turn_index: int,
     trace_id: str,
 ):
-    return WorldSettingCreator(gateway).create(
-        kind=requirement.kind,
-        guidance=requirement.setting_description,
-        core_memory=core_memory,
-        existing_settings=available_settings,
-        turn_index=turn_index,
-        trace_id=trace_id,
-    )
+    raise_if_cancelled()
+    try:
+        return WorldSettingCreator(gateway).create(
+            kind=requirement.kind,
+            guidance=requirement.setting_description,
+            core_memory=core_memory,
+            existing_settings=available_settings,
+            turn_index=turn_index,
+            trace_id=trace_id,
+        )
+    except ValidationError as exc:
+        raise DirectorRequestRejected("generated Setting failed domain validation") from exc
 
 
 def _require_event_setting_available(
@@ -900,9 +946,9 @@ def _require_event_setting_available(
     if setting_id is None:
         return
     if setting_id not in known_setting_ids:
-        raise ValueError("create_event references an unknown Setting")
+        raise DirectorRequestRejected("create_event references an unknown Setting")
     if setting_id not in eligible_setting_ids:
-        raise ValueError("create_event Setting has no unused facts")
+        raise DirectorRequestRejected("create_event Setting has no unused facts")
 
 
 def _require_available_prepared_event(
@@ -911,7 +957,7 @@ def _require_available_prepared_event(
     available_template_ids: set[str],
 ) -> None:
     if args.template_id not in available_template_ids:
-        raise ValueError(
+        raise DirectorRequestRejected(
             "activate_prepared_event requires an available prepared Event template_id"
         )
 
@@ -919,7 +965,7 @@ def _require_available_prepared_event(
 def _require_active_event(store, event_id: str) -> None:
     event = store.get_by_id(event_id)
     if event is None or event.stage == "resolved":
-        raise ValueError("director skill requires an active event_id")
+        raise DirectorRequestRejected("director skill requires an active event_id")
 
 
 def _require_npc(director_npc_store, npc_profile_store, npc_id: str) -> None:
@@ -927,7 +973,7 @@ def _require_npc(director_npc_store, npc_profile_store, npc_id: str) -> None:
     if draft is not None and draft.status != "retired":
         return
     if npc_profile_store.get_by_id(npc_id) is None:
-        raise ValueError("director skill references an unknown npc_id")
+        raise DirectorRequestRejected("director skill references an unknown npc_id")
 
 
 def _require_event_actor_binding(

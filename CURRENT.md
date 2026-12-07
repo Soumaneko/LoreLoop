@@ -1283,6 +1283,10 @@ The common layer consists of:
 Generation and confirmation use separate Chinese decision prompts and trace task
 names. Every non-empty skill request requires request-level `guidance`; empty
 request batches are valid. Mutating skills cannot be registered for generation.
+Free-text guidance is capped at 500 characters when parsing a decision, with a
+diagnostic on truncation. Generation materials and derived new-actor inputs use
+the same cap. Generation stage reasoning accepts the decision salvage limit of
+750 characters.
 
 ### Recent Director Log
 
@@ -1296,8 +1300,8 @@ The generation decision is attached to its pending turn variant
 only the confirmed variant reaches the durable log. At confirmation commit the
 confirmed variant's generation entry and the confirmation result are written as
 one `director_log` transaction inside the same `campaign.db` transaction that
-commits the rest of the turn. Generation
-records requested measures; confirmation prefers actual execution results such
+commits the rest of the turn. Generation records requests that produced admitted
+materials. Confirmation prefers actual execution results such
 as created IDs, titles, and actor names. Log persistence retries three times and
 then fails open with a diagnostic rather than invalidating an otherwise committed
 turn. Older turns are pruned.
@@ -1345,9 +1349,14 @@ touched candidates reach Composer only when the Director selects
 `intrude_engaged_event`. This per-turn foreground admission is separate from the
 Event's persistent lifecycle stage.
 
-The request validator checks that named actors of an engaged event belong to
-its registered cast. Invalid names are returned as model retry feedback. An
-empty actor list remains valid.
+The generation Director observes hidden Events even after their Hooks are
+exhausted, so those Events can still inform NPC and disclosure decisions. Each
+observed Hook pool lists only unconsumed Hooks. `present_event` is registered
+when at least one observed hidden Event has an unconsumed Hook. Selection and
+execution both require the Hook ID to belong to the selected Event and remain
+unconsumed. The request validator checks that named actors of an engaged Event
+belong to its registered cast. Invalid names are returned as model retry
+feedback. An empty actor list remains valid.
 
 Each successful request produces one `DirectorStageMaterial`:
 
@@ -1357,6 +1366,9 @@ resource_id
 guidance
 payload
 ```
+
+Recoverable request execution failures emit diagnostics. Successful materials
+continue to composition, and an empty material list is valid.
 
 The material schema accepts these three kinds. Resource references separately
 support Setting references for current Director operations.
@@ -1488,8 +1500,9 @@ Setting requirement attached to each dependent request. A valid turn-start
 Setting creation. Missing requirements with the same `(kind,
 setting_description)` share one Setting Creator call; distinct groups are created
 independently with at most three workers. Each call receives the same compact
-turn-start Setting catalog for deduplication. Generated Settings remain in memory
-while their IDs are injected back into every originating request.
+turn-start Setting catalog. The executor checks generated names in request order
+using the store's normalized name key. A conflicting name or a recoverable
+creation failure drops only requests dependent on that result.
 
 Wave B executes the remaining requests with at most three workers. The event
 receives its original actors plus converted new-actor requests. The original
@@ -1505,18 +1518,18 @@ profiles of earlier creations, including their secrets and abilities.
 The final Event Composer (`director_event_compose`) then receives the design and
 all completed actor profiles and creates the final Event. It can develop the
 initial design using those profiles. Actor references are assembled by the
-backend. No Event or NPC is persisted until the whole request batch succeeds;
-a failure during final composition also discards the staged actors and Settings.
+backend. A failure during final composition discards the Event request and its
+staged actors. A new Setting persists only if a successful request uses it.
 The additional actor requests remain creation metadata, not a persisted Event field.
 `create_npc` and `create_event` receive their resolved Setting,
 including facts, in the same confirmation turn. Request ordering is preserved in
 the execution result. Handlers read through the confirmation's operation-level
-stores and shared SQLite connection, but no Wave worker writes to a store. After
-all requests succeed, the accumulated Settings, NPC drafts, Events, profile
-updates, and actor bindings are committed in deterministic order inside the
-single `campaign.db` Confirmation transaction. A handled failure rolls the whole
-batch back via the surrounding transaction; there is no separate durable
-before-image journal.
+stores and shared SQLite connection. Each handler returns its own pending
+mutations, and the executor gathers successful changes in request order. A
+savepoint protects their writes inside the confirmation transaction. A recoverable
+plan rejection rolls back the Director batch and leaves the other confirmation
+work eligible to commit. Cancellation, storage errors and integrity failures
+propagate to the confirmation boundary.
 
 The first-stage Designer requires exactly one resolved Setting. It receives
 still-unused facts as `{fact_id, content}`, and already-used facts as content-only
@@ -1533,7 +1546,9 @@ The confirmation Director's compact Setting catalog marks
 `event_creation_available`; a dynamic `create_event` argument validator rejects
 an existing Setting whose Facts are all used, while leaving that Setting available
 to other skills. A genuinely missing Setting remains valid and becomes eligible
-after Wave A creates it with concrete Facts.
+after Wave A creates it with concrete Facts. Existing actor references must resolve
+to a non-retired Director NPC draft or an active NPC profile. A decision cannot
+resolve an Event and bind an actor to the same Event in one batch.
 For conflict avoidance it also receives every existing Event's compact causal
 core; resolved Events additionally expose `resolved_reason` and
 `final_world_impact`, so a new Event can respect the actual settled outcome.

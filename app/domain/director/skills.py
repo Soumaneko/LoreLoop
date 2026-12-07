@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import json
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import dataclass
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
+from app.core.cancellation import raise_if_cancelled
+from app.core.llm.errors import LLMOutputParseError, LLMOutputValidationError, LLMProviderError
 from app.core.llm.schema import display_schema_json
 
 from .schemas import (
@@ -17,6 +20,28 @@ from .schemas import (
     DirectorSkillExecutionBatch,
     DirectorSkillSpec,
 )
+
+if TYPE_CHECKING:
+    from app.runtime.director_mutation import DirectorPendingMutationPlan
+
+
+DIRECTOR_MODEL_FAILURES = (LLMOutputParseError, LLMOutputValidationError, LLMProviderError)
+
+
+class DirectorRequestRejected(ValueError):
+    """A skill request or its proposed output cannot be used."""
+
+
+@dataclass(frozen=True)
+class DirectorWarning:
+    code: str
+    message: str
+
+
+@dataclass(frozen=True)
+class DirectorSkillMutation:
+    output: dict
+    plan: DirectorPendingMutationPlan
 
 
 def _guidance_key(guidance) -> str:
@@ -50,7 +75,7 @@ def _guidance_ok(guidance) -> bool:
     return bool(str(guidance).strip())
 
 
-DirectorSkillHandler = Callable[[BaseModel, str | None], BaseModel | dict | None]
+DirectorSkillHandler = Callable[[BaseModel, str | None], BaseModel | dict | DirectorSkillMutation | None]
 DirectorArgumentsValidator = Callable[[BaseModel], None]
 #: Validates the full set of parsed arguments for one skill within a batch.
 DirectorBatchValidator = Callable[[list[BaseModel]], None]
@@ -70,6 +95,8 @@ class DirectorSkillService:
 
     def __init__(self) -> None:
         self._skills: dict[str, _RegisteredSkill] = {}
+        self.last_warnings: list[DirectorWarning] = []
+        self.last_mutations: list[DirectorPendingMutationPlan] = []
 
     def register(
         self,
@@ -138,31 +165,32 @@ class DirectorSkillService:
             for request in batch.requests
         ]
         if len(request_keys) != len(set(request_keys)):
-            raise ValueError("duplicate director skill request in one batch")
+            raise DirectorRequestRejected("duplicate director skill request in one batch")
         request_counts: dict[str, int] = {}
         arguments_by_skill: dict[str, list[BaseModel]] = {}
         for request in batch.requests:
             registered = self._skills.get(request.skill)
             if registered is None:
-                raise ValueError(f"unknown director skill: {request.skill}")
+                raise DirectorRequestRejected(f"unknown director skill: {request.skill}")
             if phase not in registered.spec.phases:
-                raise ValueError(
+                raise DirectorRequestRejected(
                     f"director skill {request.skill} is unavailable in {phase}"
                 )
             if not _guidance_ok(request.guidance):
-                raise ValueError("director skills require guidance")
+                raise DirectorRequestRejected("director skills require guidance")
             request_counts[request.skill] = (
                 request_counts.get(request.skill, 0) + 1
             )
             limit = registered.spec.max_requests_per_batch
             if limit is not None and request_counts[request.skill] > limit:
-                raise ValueError(
+                raise DirectorRequestRejected(
                     f"director skill {request.skill} allows at most "
                     f"{limit} request(s) per batch"
                 )
-            arguments = registered.arguments_model.model_validate(
-                request.arguments
-            )
+            try:
+                arguments = registered.arguments_model.model_validate(request.arguments)
+            except ValidationError as exc:
+                raise DirectorRequestRejected(str(exc)) from exc
             arguments_by_skill.setdefault(request.skill, []).append(arguments)
             if registered.arguments_validator is not None:
                 registered.arguments_validator(arguments)
@@ -170,6 +198,19 @@ class DirectorSkillService:
             batch_validator = self._skills[skill].batch_validator
             if batch_validator is not None:
                 batch_validator(arguments)
+        if phase == "confirmation":
+            maintenance = (
+                getattr(args, "root", args)
+                for args in arguments_by_skill.get("maintain_event", [])
+            )
+            resolved_event_ids = {
+                args.event_id for args in maintenance if "resolve" in args.tasks
+            }
+            if any(
+                args.event_id in resolved_event_ids
+                for args in arguments_by_skill.get("bind_event_actor", [])
+            ):
+                raise DirectorRequestRejected("cannot bind an actor and resolve the same Event in one batch")
 
     def execute_batch(
         self,
@@ -177,34 +218,59 @@ class DirectorSkillService:
         *,
         phase: DirectorPhase,
         max_workers: int = 1,
+        output_model: type[BaseModel] | None = None,
     ) -> DirectorSkillExecutionBatch:
+        self.last_warnings = []
+        self.last_mutations = []
         self.validate_batch(batch, phase=phase)
         if max_workers < 1:
             raise ValueError("director skill max_workers must be >= 1")
+
+        def execute(request):
+            raise_if_cancelled()
+            try:
+                execution, mutation = self._execute_request(request, output_model)
+            except (*DIRECTOR_MODEL_FAILURES, DirectorRequestRejected) as exc:
+                return None, None, DirectorWarning(
+                    code="director_request_execution_failed",
+                    message=f"{request.skill} ({request.request_id}): {exc}",
+                )
+            return execution, mutation, None
+
         if len(batch.requests) < 2 or max_workers == 1:
-            executions = [
-                self._execute_request(request)
-                for request in batch.requests
-            ]
+            results = [execute(request) for request in batch.requests]
         else:
             with ThreadPoolExecutor(
                 max_workers=min(max_workers, len(batch.requests)),
                 thread_name_prefix="director-skill",
             ) as executor:
-                executions = list(
-                    executor.map(self._execute_request, batch.requests)
-                )
+                futures = [
+                    executor.submit(copy_context().run, execute, request)
+                    for request in batch.requests
+                ]
+                results = [future.result() for future in futures]
+        raise_if_cancelled()
+        executions = []
+        for execution, mutation, warning in results:
+            if warning is not None:
+                self.last_warnings.append(warning)
+            if mutation is not None:
+                self.last_mutations.append(mutation)
+            if execution is not None:
+                executions.append(execution)
         return DirectorSkillExecutionBatch(executions=executions)
 
-    def _execute_request(self, request) -> DirectorSkillExecution:
+    def _execute_request(self, request, output_model):
         registered = self._skills[request.skill]
         arguments = registered.arguments_model.model_validate(
             request.arguments
         )
-        raw_output = registered.handler(
-            arguments,
-            _guidance_text(request.guidance),
-        )
+        guidance = _guidance_text(request.guidance)
+        raw_output = registered.handler(arguments, guidance)
+        mutation = None
+        if isinstance(raw_output, DirectorSkillMutation):
+            mutation = raw_output.plan
+            raw_output = raw_output.output
         if raw_output is None:
             output = {}
         elif isinstance(raw_output, BaseModel):
@@ -215,9 +281,17 @@ class DirectorSkillService:
             raise TypeError(
                 "director skill handler must return BaseModel, dict, or None"
             )
-        return DirectorSkillExecution(
-            request_id=request.request_id,
-            skill=request.skill,
-            output=output,
-            guidance=_guidance_text(request.guidance),
+        if output_model is not None:
+            try:
+                output = output_model.model_validate(output).model_dump(mode="json")
+            except ValidationError as exc:
+                raise DirectorRequestRejected(str(exc)) from exc
+        return (
+            DirectorSkillExecution(
+                request_id=request.request_id,
+                skill=request.skill,
+                output=output,
+                guidance=guidance,
+            ),
+            mutation,
         )
