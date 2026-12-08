@@ -2,9 +2,12 @@ import json
 import os
 import threading
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
+from app.core.diagnostics import record_local_failure
 from app.domain.roll.schemas import Difficulty
+from .paths import APP_CONFIG_DIR
 
 
 DICE_DISPLAY_MODES = {"hidden", "outcome", "full"}
@@ -13,6 +16,7 @@ DEFAULT_CANON_VALIDATION_ENABLED = False
 EXPERIENCE_MODES = {"player", "creator"}
 DEFAULT_EXPERIENCE_MODE = "player"
 _SETTINGS_LOCK = threading.RLock()
+CAMPAIGN_SETTINGS_FILE = APP_CONFIG_DIR / "campaign_settings.json"
 
 
 def normalize_dice_display(value: Any) -> str:
@@ -71,57 +75,51 @@ def current_rules(*, difficulty: Any = None, max_chars: Any = None) -> CampaignR
     return CampaignRules.from_settings(settings)
 
 
-def _settings_path():
-    from .session import get_campaign_runtime
-
-    return get_campaign_runtime().paths.settings_json
-
-
 def load_settings() -> dict[str, Any]:
-    with _SETTINGS_LOCK:
-        try:
-            payload = json.loads(_settings_path().read_text(encoding="utf-8"))
-            if not isinstance(payload, dict):
-                return {}
-            return payload
-        except (FileNotFoundError, json.JSONDecodeError, ValueError):
-            return {}
-
-
-def _write_settings(settings: dict[str, Any]) -> None:
-    with _SETTINGS_LOCK:
-        settings_path = _settings_path()
-        settings_path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = settings_path.with_name(f".{settings_path.name}.tmp")
-        try:
-            temporary.write_text(
-                json.dumps(
-                    settings,
-                    ensure_ascii=False,
-                    indent=2,
-                ),
-                encoding="utf-8",
-            )
-            os.replace(temporary, settings_path)
-        finally:
-            temporary.unlink(missing_ok=True)
-
-
-def _update_settings(updates: dict[str, Any]) -> dict[str, Any]:
-    from .session import get_campaign_runtime
-
-    runtime = get_campaign_runtime()
-
-    def merge_and_write() -> dict[str, Any]:
+    try:
         with _SETTINGS_LOCK:
-            settings = load_settings()
-            settings.update(updates)
-            _write_settings(settings)
-            runtime.invalidate_generation_cache()
-            return settings
+            return _read_settings(CAMPAIGN_SETTINGS_FILE)
+    except OSError as exc:
+        from .session import current_campaign_runtime
 
-    with runtime.operation_submission():
-        return merge_and_write()
+        runtime = current_campaign_runtime()
+        record_local_failure(
+            exc, source="campaign_settings_read", logger=runtime.diagnostics if runtime else None,
+        )
+        return {}
+
+
+def _read_settings(path: Path) -> dict[str, Any]:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _write_settings(path: Path, settings: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.tmp")
+    try:
+        temporary.write_text(
+            json.dumps(settings, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _update_settings(updates: dict[str, Any]) -> None:
+    from .session import current_campaign_runtime
+
+    with _SETTINGS_LOCK:
+        settings = _read_settings(CAMPAIGN_SETTINGS_FILE)
+        settings.update(updates)
+        _write_settings(CAMPAIGN_SETTINGS_FILE, settings)
+    runtime = current_campaign_runtime()
+    if runtime is not None:
+        runtime.invalidate_generation_cache()
 
 
 def save_difficulty(payload: dict[str, Any]) -> dict[str, str]:

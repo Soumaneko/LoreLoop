@@ -755,6 +755,9 @@ class PlayerHandler(BaseHTTPRequestHandler):
                 "input_tokens": data.get("input_tokens"),
                 "output_tokens": data.get("output_tokens"),
                 "total_tokens": data.get("total_tokens"),
+                "cached_tokens": data.get("cached_tokens"),
+                "cache_creation_tokens": data.get("cache_creation_tokens"),
+                "cache_hit_rate": data.get("cache_hit_rate"),
                 "reported": bool(data.get("reported", False)),
             }
         elif step in {

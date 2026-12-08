@@ -315,8 +315,9 @@ def test_pending_persistence_failure_keeps_foundation_retryable_without_ghost(
     assert persisted.resources.money == 8
 
 
+@pytest.mark.parametrize("usage", [None, {"input_tokens": 120, "output_tokens": 0, "cached_tokens": 60}])
 def test_initialization_binds_opening_trace_so_generation_usage_is_recorded(
-    configure_runtime_services,
+    configure_runtime_services, usage,
 ):
     runtime = get_campaign_runtime()
 
@@ -328,7 +329,7 @@ def test_initialization_binds_opening_trace_so_generation_usage_is_recorded(
                     call_id="opening-call",
                     task="opening_scene",
                     attempt=1,
-                    token_usage={"input_tokens": 120, "output_tokens": 40},
+                    token_usage=usage,
                     session_type="init",
                 )
             return super().run(task, input_data, output_schema, **kwargs)
@@ -349,5 +350,9 @@ def test_initialization_binds_opening_trace_so_generation_usage_is_recorded(
     token_usage = openings[0].token_usage
     assert token_usage is not None
     assert token_usage["generation"] is not None
-    assert token_usage["generation"]["input_tokens"] == 120
-    assert token_usage["generation"]["output_tokens"] == 40
+    generation = token_usage["generation"]
+    for key in ("input_tokens", "output_tokens", "cached_tokens"):
+        assert generation[key] == (usage or {}).get(key)
+    [call] = generation["calls"]
+    assert call["task"] == "opening_scene"
+    assert call["reported"] is (usage is not None)

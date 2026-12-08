@@ -1,10 +1,11 @@
+import uuid
 from typing import Literal
 from urllib.parse import urlsplit
 
 
 RequestProfile = Literal["deepseek", "opencode_go"]
 REQUEST_PROFILES: tuple[str, ...] = ("deepseek", "opencode_go")
-OPENCODE_GO_SESSION_ID = "794wNhtK"
+_PROCESS_SESSION_ID = uuid.uuid4().hex
 
 
 def request_profile_for_preset(preset_id: str) -> RequestProfile | None:
@@ -21,13 +22,16 @@ def request_profile_for_service(
     profile = request_profile_for_preset(preset_id)
     if profile is not None:
         return profile
-    if urlsplit(base_url).hostname == "api.deepseek.com":
+    url = urlsplit(base_url)
+    if url.hostname == "opencode.ai" and "go" in url.path.split("/"):
+        return "opencode_go"
+    if url.hostname == "api.deepseek.com":
         return "deepseek"
     return None
 
 
 def request_headers(
-    profile: RequestProfile | None, _session_id: str
+    profile: RequestProfile | None, session_id: str
 ) -> dict[str, str]:
     """Return headers required by a provider service, not by its wire protocol."""
     if profile is None:
@@ -36,7 +40,7 @@ def request_headers(
         return {}
     if profile == "opencode_go":
         return {
-            "x-opencode-session": OPENCODE_GO_SESSION_ID,
+            "x-opencode-session": session_id or _PROCESS_SESSION_ID,
             "User-Agent": "LoreLoop/1.0",
         }
     raise ValueError(f"Unsupported request profile: {profile}")

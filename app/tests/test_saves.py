@@ -4,6 +4,7 @@ from app.core.client_error import ClientValidationError
 import json
 import os
 import threading
+import zipfile
 from pathlib import Path
 import pytest
 from app.domain.core_memory import InitConfig, build_initial_current_state
@@ -32,10 +33,12 @@ def test_bundled_opening_is_complete_and_each_creation_is_isolated(
     from app.domain.core_memory import build_core_memory
     from app.runtime.player_state import load_player_state
     from app.runtime.opening_presets import opening_preset
+    from app.runtime.settings import save_difficulty
 
     runtime = campaign_runtime
     manager = SaveManager(tmp_path / "preset#%20saves", runtime=runtime)
     original_id = manager.create("现有旅程").save_id
+    save_difficulty({"difficulty": "简单"})
     preset, _ = opening_preset(preset_id)
     source = json.loads((Path(__file__).resolve().parents[2] / "scripts" / "opening_presets"
                          / f"{preset_id}.json").read_text(encoding="utf-8"))
@@ -46,6 +49,7 @@ def test_bundled_opening_is_complete_and_each_creation_is_isolated(
     assert manager.active_id == original_id
 
     manager.switch(first.save_id)
+    assert load_player_state()["difficulty"] == "简单"
     record = runtime.initialization.load()
     assert record.phase == "completed" and record.foundation is not None
     assert record.config.model_dump() == InitConfig.model_validate(source["config"]).model_dump()
@@ -372,7 +376,9 @@ def test_default_runtime_paths_are_under_user_data_root():
     assert ACTIVE_SAVE_FILE == APP_PATHS.data_root / "config" / "active_save"
 
 
-def test_save_manager_creates_lists_switches_and_isolates_state(tmp_path):
+def test_save_manager_creates_lists_switches_and_isolates_state(tmp_path, monkeypatch):
+    from app.runtime import session, settings
+
     root = tmp_path / "saves"
     runtime = CampaignRuntime(
         "default",
@@ -380,9 +386,18 @@ def test_save_manager_creates_lists_switches_and_isolates_state(tmp_path):
         max_workers=1,
     )
     manager = SaveManager(root, runtime=runtime)
+    monkeypatch.setattr(session, "_default_runtime", runtime)
     try:
         alpha = manager.create("alpha")
         assert alpha.active is True
+        assert settings.current_rules() == CampaignRules()
+        settings.save_difficulty({"difficulty": "普通"})
+        settings.save_dice_display({"dice_display": "full"})
+        settings.save_max_chars({"max_chars": 2400})
+        settings.save_canon_validation({"enabled": True})
+        settings.save_experience_mode({"experience_mode": "creator"})
+        configured = settings.current_rules()
+        assert not (runtime.paths.data_dir / "settings.json").exists()
         with runtime.stores.current_state as store:
             store.save(
                 make_default_state().model_copy(
@@ -392,6 +407,8 @@ def test_save_manager_creates_lists_switches_and_isolates_state(tmp_path):
 
         beta = manager.create("beta")
         assert beta.active is True
+        assert settings.current_rules() == configured
+        assert not (runtime.paths.data_dir / "settings.json").exists()
         with runtime.stores.current_state as store:
             store.save(
                 make_default_state().model_copy(
@@ -400,12 +417,20 @@ def test_save_manager_creates_lists_switches_and_isolates_state(tmp_path):
             )
 
         manager.switch(alpha.save_id)
+        assert settings.current_rules() == configured
+        settings.save_difficulty({"difficulty": "简单"})
+        updated = settings.current_rules()
+        assert updated.difficulty == "简单"
         with runtime.stores.current_state as store:
             assert store.load().player.name == "Alpha"
 
         assert manager.active_file.read_text(encoding="utf-8") == alpha.save_id
         assert [save.name for save in manager.list()] == ["alpha", "beta"]
         assert manager.payload()["active"] == alpha.save_id
+        manager.delete(alpha.save_id, confirmation_name="alpha", replacement_save_id=beta.save_id)
+        assert settings.current_rules() == updated
+        manager.create("gamma")
+        assert settings.current_rules().difficulty == "简单"
     finally:
         runtime.close()
 
@@ -612,6 +637,8 @@ def test_first_import_rolls_back_if_activation_fails_and_can_be_retried(
 
 
 def test_rename_copy_export_import_and_delete_are_identity_safe(tmp_path, monkeypatch):
+    from app.runtime import session, settings
+
     root = tmp_path / "saves"
     runtime = CampaignRuntime(
         "bootstrap",
@@ -619,9 +646,12 @@ def test_rename_copy_export_import_and_delete_are_identity_safe(tmp_path, monkey
         max_workers=1,
     )
     manager = SaveManager(root, runtime=runtime)
+    monkeypatch.setattr(session, "_default_runtime", runtime)
     try:
         original = manager.create("原始旅程")
         original_dir = root / original.save_id
+        (original_dir / "settings.json").write_text('{"difficulty":"简单","dice_display":"full"}')
+        settings.save_difficulty({"difficulty": "普通"})
         with runtime.stores.current_state as store:
             store.save(
                 make_default_state().model_copy(
@@ -642,25 +672,41 @@ def test_rename_copy_export_import_and_delete_are_identity_safe(tmp_path, monkey
         runtime.complete_confirmation(pending)
         runtime.pending_turns.discard_group(pending.group_id)
 
+        settings.save_difficulty({"difficulty": "简单"})
         copied = manager.copy(original.save_id)
         assert copied.name == "原始旅程 - 副本"
         assert copied.save_id != original.save_id
         assert (root / copied.save_id).is_dir()
+        assert not (root / copied.save_id / "settings.json").exists()
         manager.switch(copied.save_id)
+        assert settings.current_rules().difficulty == "简单"
         with runtime.stores.current_state as store:
             assert store.load().player.name == "乙"
 
         archive = tmp_path / "journey.zip"
         manager.export_to(copied.save_id, archive)
+        with zipfile.ZipFile(archive, "a") as bundle:
+            assert "save/settings.json" not in bundle.namelist()
+            bundle.writestr("save/settings.json", '{"difficulty":"普通","dice_display":"full"}')
+        settings.save_difficulty({"difficulty": "困难"})
+        configured = settings.current_rules()
         imported = manager.import_from(archive, "导入旅程")
         assert imported.save_id not in {original.save_id, copied.save_id}
         assert imported.protagonist_name == "乙"
         manager.switch(imported.save_id)
+        assert settings.current_rules() == configured
+        assert not (runtime.paths.data_dir / "settings.json").exists()
+        settings.save_experience_mode({"experience_mode": "creator"})
+        configured = settings.current_rules()
+        assert configured.difficulty == "困难"
+        assert configured.dice_display == "outcome"
         runtime.undo()
         assert runtime.stores.current_state.load().player.name == "甲"
         runtime.redo()
+        assert settings.current_rules() == configured
         assert runtime.stores.current_state.load().player.name == "乙"
         manager.switch(original.save_id)
+        assert settings.current_rules() == configured
         assert runtime.stores.current_state.load().player.name == "乙"
 
         manager.delete(

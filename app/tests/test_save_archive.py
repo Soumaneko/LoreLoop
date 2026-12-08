@@ -93,21 +93,22 @@ def test_export_and_extract_round_trip_allowed_save_files(tmp_path):
     (source / "ignored.txt").write_text("not portable", encoding="utf-8")
     (source / ".snapshots" / "undo-one" / "settings.json").write_text("{}")
 
-    # Valid, highly compressible settings from an optional feature.
-    (source / "settings.json").write_text(json.dumps({"notes": "A" * 65536}))
+    (source / "settings.json").write_text('{"experience_mode":"creator"}')
     archive = tmp_path / "save.zip"
     exported = export_save(source, archive)
     assert "ignored.txt" not in exported.files
+    assert "settings.json" not in exported.files
     assert ".snapshots/undo-one/settings.json" not in exported.files
-    with zipfile.ZipFile(archive) as bundle:
+    with zipfile.ZipFile(archive, "a") as bundle:
         assert "save/campaign.db" in bundle.namelist()
         assert "save/ignored.txt" not in bundle.namelist()
-        member = bundle.getinfo("save/settings.json")
-        assert member.file_size > 200 * member.compress_size
+        assert "save/settings.json" not in bundle.namelist()
+        bundle.writestr("save/settings.json", "{invalid legacy settings")
 
     destination = tmp_path / "imported#%20name"
     extracted = extract_archive(archive, destination)
     assert extracted == exported
+    assert not (destination / "settings.json").exists()
     with CampaignUnitOfWork(CampaignPaths.from_data_dir(destination)) as stores:
         assert stores.event_creative_decks.load() == remaining
         assert stores._get_conn().execute("SELECT value FROM values_for_test").fetchone()[0] == "saved"

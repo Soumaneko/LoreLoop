@@ -89,7 +89,7 @@ def get_trace_token_usage(trace_id: str) -> dict[str, Any] | None:
         has_output = totals.get("has_output") is True
         has_cached = totals.get("has_cached") is True
         has_cache_creation = totals.get("has_cache_creation") is True
-        if not has_input and not has_output and not has_cached and not has_cache_creation:
+        if not totals["calls"]:
             return None
         input_tokens = int(totals["input_tokens"]) if has_input else None
         output_tokens = int(totals["output_tokens"]) if has_output else None
@@ -104,14 +104,17 @@ def get_trace_token_usage(trace_id: str) -> dict[str, Any] | None:
         )
 
         calls = [dict(call) for call in totals["calls"]]
+    reported_totals = [
+        call["total_tokens"] if call["total_tokens"] is not None
+        else call["input_tokens"] + call["output_tokens"]
+        for call in calls
+        if call["total_tokens"] is not None
+        or (call["input_tokens"] is not None and call["output_tokens"] is not None)
+    ]
     return {
         "input_tokens": input_tokens,
         "output_tokens": output_tokens,
-        "total_tokens": (
-            input_tokens + output_tokens
-            if input_tokens is not None and output_tokens is not None
-            else None
-        ),
+        "total_tokens": sum(reported_totals) if reported_totals else None,
         "cached_tokens": cached_tokens,
         "cache_creation_tokens": cache_creation_tokens,
         "cache_hit_rate": cache_hit_rate,

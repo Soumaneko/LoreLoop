@@ -1,6 +1,5 @@
-import pytest
-
 import threading
+import pytest
 from app.runtime import settings as runtime_settings
 from app.runtime.reader_preferences import ReaderPreferencesStore
 from app.runtime.reader_preferences import load_reader_preferences
@@ -12,7 +11,8 @@ from app.runtime.settings import save_dice_display
 from app.runtime.settings import save_experience_mode
 
 
-def test_dice_display_setting_is_per_save_and_normalized(campaign_runtime):
+def test_dice_display_setting_is_global_and_normalized(monkeypatch):
+    monkeypatch.setattr("app.runtime.session._default_runtime", None)
     assert save_dice_display({"dice_display": "full"}) == {
         "dice_display": "full"
     }
@@ -20,20 +20,25 @@ def test_dice_display_setting_is_per_save_and_normalized(campaign_runtime):
     assert save_dice_display({"dice_display": "invalid"}) == {
         "dice_display": "outcome"
     }
+    from app.runtime.session import current_campaign_runtime
+    assert current_campaign_runtime() is None
 
 
-def test_pipeline_settings_have_product_defaults_and_are_persisted_per_save(campaign_runtime):
+def test_pipeline_settings_have_product_defaults_and_are_persisted(campaign_runtime):
     assert save_canon_validation({"enabled": True}) == {
         "canon_validation_enabled": True,
     }
     assert load_settings()["canon_validation_enabled"] is True
 
 
-def test_experience_mode_is_per_save_and_defaults_to_player(campaign_runtime):
+def test_experience_mode_is_global_and_defaults_to_player(campaign_runtime):
     assert current_rules().experience_mode == "player"
-    assert save_experience_mode({"experience_mode": "creator"}) == {
-        "experience_mode": "creator",
-    }
+    epoch = campaign_runtime.generation_cache_epoch
+    with campaign_runtime.save_task():
+        assert save_experience_mode({"experience_mode": "creator"}) == {
+            "experience_mode": "creator",
+        }
+    assert campaign_runtime.generation_cache_epoch > epoch
     assert current_rules().experience_mode == "creator"
     assert load_settings()["experience_mode"] == "creator"
     assert save_experience_mode({"experience_mode": "invalid"}) == {
@@ -43,14 +48,14 @@ def test_experience_mode_is_per_save_and_defaults_to_player(campaign_runtime):
 
 
 def test_public_setting_updates_do_not_lose_each_other(campaign_runtime, monkeypatch):
-    campaign_runtime.paths.settings_json.write_text('{"removed_feature": {"enabled": true}}')
+    runtime_settings.CAMPAIGN_SETTINGS_FILE.write_text('{"removed_feature": {"enabled": true}}')
     original_write = runtime_settings._write_settings
     first_write_started = threading.Event()
     allow_first_write = threading.Event()
     second_call_started = threading.Event()
     errors = []
 
-    def blocking_write(settings):
+    def blocking_write(path, settings):
         if (
             settings.get("experience_mode") == "creator"
             and not first_write_started.is_set()
@@ -58,7 +63,7 @@ def test_public_setting_updates_do_not_lose_each_other(campaign_runtime, monkeyp
             first_write_started.set()
             if not allow_first_write.wait(timeout=2):
                 raise TimeoutError("test did not release first write")
-        original_write(settings)
+        original_write(path, settings)
 
     monkeypatch.setattr(runtime_settings, "_write_settings", blocking_write)
 
@@ -96,7 +101,7 @@ def test_public_setting_updates_do_not_lose_each_other(campaign_runtime, monkeyp
     assert load_settings()["canon_validation_enabled"] is True
 
 
-def test_reader_preferences_are_application_global_and_normalized(tmp_path):
+def test_reader_preferences_are_application_global_and_normalized(tmp_path, campaign_runtime):
     store = ReaderPreferencesStore(tmp_path / ".app" / "reader_preferences.json")
     assert load_reader_preferences(store=store)["font_size"] == "18"
     assert save_reader_preferences({
@@ -134,6 +139,59 @@ def test_reader_preferences_are_application_global_and_normalized(tmp_path):
         "show_token_usage": False,
         "one_click_confirm": False,
     }
+
+
+def test_failed_global_write_preserves_saved_rules(campaign_runtime, monkeypatch):
+    save_dice_display({"dice_display": "hidden"})
+    default_path = runtime_settings.CAMPAIGN_SETTINGS_FILE
+    original_defaults = default_path.read_bytes()
+    replace = runtime_settings.os.replace
+
+    def deny_default_write(source, destination):
+        if destination == default_path:
+            raise PermissionError("injected campaign defaults write failure")
+        replace(source, destination)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime_settings.os, "replace", deny_default_write)
+        with pytest.raises(PermissionError, match="injected"):
+            save_dice_display({"dice_display": "full"})
+
+    assert load_settings()["dice_display"] == "hidden"
+    assert default_path.read_bytes() == original_defaults
+
+
+@pytest.mark.parametrize("malformed", ["{", "[]"])
+def test_malformed_global_rules_rebuild_on_next_edit(malformed):
+    config = runtime_settings.CAMPAIGN_SETTINGS_FILE
+    config.write_text(malformed, encoding="utf-8")
+    assert current_rules() == runtime_settings.CampaignRules()
+    assert save_experience_mode({"experience_mode": "creator"}) == {"experience_mode": "creator"}
+    assert current_rules() == runtime_settings.CampaignRules(experience_mode="creator")
+
+
+def test_unreadable_global_rules_allow_play_but_cannot_be_overwritten(campaign_runtime, monkeypatch):
+    config = runtime_settings.CAMPAIGN_SETTINGS_FILE
+    save_dice_display({"dice_display": "hidden"})
+    original = config.read_bytes()
+    read_text = type(config).read_text
+
+    def unreadable(path, *args, **kwargs):
+        if path == config:
+            raise PermissionError("injected global settings read failure")
+        return read_text(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(type(config), "read_text", unreadable)
+        assert current_rules() == runtime_settings.CampaignRules()
+        with pytest.raises(PermissionError, match="injected"):
+            save_experience_mode({"experience_mode": "creator"})
+
+    assert config.read_bytes() == original
+    assert any(
+        event["source"] == "campaign_settings_read"
+        for event in campaign_runtime.diagnostics.read(severity="error")
+    )
 
 
 def test_one_click_confirm_defaults_to_off(tmp_path):

@@ -16,6 +16,14 @@ from app.runtime import session
 from app.runtime.services import RuntimeServices
 
 
+@pytest.fixture(autouse=True)
+def isolated_campaign_rule_defaults(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "app.runtime.settings.CAMPAIGN_SETTINGS_FILE",
+        tmp_path / "campaign_settings.json",
+    )
+
+
 @pytest.fixture
 def configure_runtime_services(monkeypatch, campaign_runtime):
     """Replace explicit runtime dependencies without patching module globals."""

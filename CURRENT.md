@@ -60,7 +60,6 @@ root data files are:
 
 - `core_memory.json`
 - `initialization.json`
-- `settings.json`
 - `campaign.db`
 
 `campaign.db` holds every canonical domain table (`current_state`, `short_term`,
@@ -1898,9 +1897,11 @@ authorization material, or custom header values. The complete
 Provider-service request requirements are separate from wire protocols. The
 OpenCode Go preset applies its `opencode_go` request profile on all of its
 OpenAI Chat, OpenAI Responses, and Anthropic Messages model routes. It sends a
-LoreLoop User-Agent and currently forces `x-opencode-session=794wNhtK` for
-both formal calls and connection tests. Other provider presets send no custom
-headers by default.
+LoreLoop User-Agent and the active campaign ID as `x-opencode-session`. Custom
+services at `opencode.ai` whose URL path contains a `go` segment use the same
+profile. Without an active campaign, the header uses a process UUID. Each
+connection test instead uses its own temporary UUID. Other provider presets
+send no custom headers by default.
 
 The Provider/model directory is read from models.dev (`GET
 /api/player/model-presets`), normalized to provider rows of
@@ -2017,7 +2018,7 @@ cross-feature reload and recovery, page coordination, and shared action admissio
 `pending_scene.js` owns draft selection and editing, `turn_actions.js` owns
 generation and its live stream, and `confirmation.js` owns confirmation and its
 durable outcome lookup. `initialization.js` owns form stages, drafts, submission,
-and initialization recovery. `campaign_settings.js` owns in-save rule and display
+and initialization recovery. `campaign_settings.js` owns application-level rule and display
 controls. `codex_profile.js` owns story highlights and profile popovers, including
 evidence navigation through the reading controller. Native ES modules use
 explicit callbacks for application coordination. The Windows spec collects the
@@ -2472,7 +2473,10 @@ Token usage is a normal, reader-controlled surface in both modes: the
 projection always carries `token_usage` on confirmed history turns and pending
 variants, and an application-level `show_token_usage` preference stored in the
 local reader-preferences file decides whether the pipeline/token footers are
-displayed. It is not save-scoped or device-identified. Model-service
+displayed. A pipeline with calls but no reported counts shows “模型服务未返回用量”
+and keeps its module details. Cache reads, cache creation and hit rate are
+included in live usage events and retained in the per-call details. The display
+preference is application-level. Model-service
 configuration is infrastructure and is likewise available in both modes. The
 player UI hides creator-only surfaces (`data-creator-only` elements: the Event
 tab and the Core Memory editor) via a `body[data-ui-mode="player"]` rule.
@@ -2517,7 +2521,7 @@ independent switch per capability. Each switch shows a compact one-line hint in
 the drawer; a per-switch "ⓘ" button opens a shared popover with the full impact
 text:
 
-- Canon post-validation (`canon_validation_enabled`, per-save, default off):
+- Canon post-validation (`canon_validation_enabled`, application-level, default off):
   gating the confirmation tail of generation/rephrase/feedback rewrites. The
   full note explains that disabling it can produce content that conflicts with
   the established world or facts while saving tokens.
@@ -2545,7 +2549,17 @@ non-generation recovery never trigger it. A failed auto-confirmation falls
 back to the full pending card (multi-version selection and manual editing), so
 recovery, retry, and rollback remain available; confirmed turns stay undoable.
 
-A new generation takes one immutable snapshot of the save’s difficulty, dice
+The local application keeps difficulty, dice display, character limit, canon
+validation and experience mode in `campaign_settings.json` in its configuration
+directory. New, switched, copied, and imported campaigns use these settings.
+Undo and Redo preserve application preferences. Export excludes legacy
+`settings.json`, and import accepts older ZIPs while skipping that file.
+Global rule edits can be saved during save management. Malformed rules fall back
+to product defaults and the next settings edit replaces the malformed file.
+Read I/O failures fall back to defaults with a diagnostic. A save attempt
+preserves a file it cannot read.
+
+A new generation takes one immutable snapshot of the current difficulty, dice
 display, character limit, canon validation switch, and experience mode. Explicit
 difficulty and character limits on the request take precedence. Pending turns
 and openings store the snapshot in their journal. Rerolls, rephrases, feedback
@@ -2553,7 +2567,7 @@ rewrites, opening rewrites, and confirmation retries inherit the selected
 variant’s rules, including after a restart. Legacy journals use their recorded
 fields and product defaults for missing rules. Dice display and records
 visibility still follow the current UI settings. Saving a known setting
-preserves unrelated keys in `settings.json`. The settings drawer disables
+preserves unrelated keys in `campaign_settings.json`. The settings drawer disables
 difficulty and canon validation while an opening or ordinary scene awaits
 confirmation. Dice display, experience mode and reading preferences remain
 editable during pending review.

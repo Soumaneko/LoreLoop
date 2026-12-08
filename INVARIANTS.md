@@ -21,7 +21,11 @@ and state change only through the confirmation boundary.
   own files and deliberately view backstage information.
 - Current save and configuration formats are supported. An unreadable file
   is preserved and the application explains the failure.
-- Each save is isolated from every other save.
+  Malformed gameplay preferences fall back to defaults and are rebuilt when
+  the player saves a setting.
+- Each save is isolated from every other save. Gameplay rules and reading
+  preferences belong to the local application. Portable saves carry campaign
+  content and the rule snapshots of pending scenes.
 - Generation may produce pending content, diagnostics, and staged changes, but
   it must not mutate canonical campaign state.
 - Confirmation commits only the selected pending variant and the final accepted
@@ -111,8 +115,8 @@ and state change only through the confirmation boundary.
 - After an abnormal exit, the application reopens complete saved progress or
   reports a failure while preserving the saved files. The player can explicitly
   retry unfinished work.
-- Application preferences are not campaign history and must not be rewound by a
-  narrative Undo or Redo.
+- Application preferences, including gameplay rules, persist across save changes
+  and narrative Undo or Redo.
 - Save copy and export produce usable copies of saved progress. External
   archive import confines writes to the destination and preserves existing
   saves on rejection. Validation matches the source and purpose of each file

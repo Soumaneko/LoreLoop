@@ -114,10 +114,6 @@ class CampaignPaths:
         return self.data_dir / "core_memory.json"
 
     @property
-    def settings_json(self) -> Path:
-        return self.data_dir / "settings.json"
-
-    @property
     def initialization_draft_json(self) -> Path:
         return self.data_dir / "initialization_draft.json"
 

@@ -868,3 +868,54 @@ for (const [action, kind, endpoint] of [
 }
 '''
     _run_js(script, (STATIC_DIR / "state.js").as_uri(), (STATIC_DIR / "turn_actions.js").as_uri())
+
+
+def test_pending_token_usage_keeps_unreported_calls_and_cached_counts():
+    script = _PLAYER_DOM + r'''
+const {createTokenUsageController, renderCardTokenFooter, openTokenUsagePipelineDialog} = await import(process.argv[1]);
+const controller = createTokenUsageController({});
+const event = (step, data) => controller.handleEvent({step, data});
+event("operation_started", {operation_id: "op-1", operation_type: "generation"});
+event("llm_usage", {task: "action_extract", attempt: 1, reported: false});
+const unreported = controller.getCurrentPendingUsage();
+const text = node => (node.textContent || "") + node.childNodes.map(text).join(" ");
+const footer = renderCardTokenFooter(unreported, {detailButtons: true});
+assert.ok(text(footer).includes("模型服务未返回用量"));
+assert.ok(text(footer).includes("生成明细"));
+const contentEl = new Element();
+openTokenUsagePipelineDialog({dialog: new Element(), contentEl, usageData: unreported, pipeline: "generation"});
+assert.ok(text(contentEl).includes("行动解析"));
+assert.ok(text(contentEl).includes("模型服务未返回用量"));
+assert.equal(renderCardTokenFooter(unreported, {visible: false}).hidden, true);
+assert.equal(renderCardTokenFooter(null), null);
+
+event("llm_usage", {task: "narrative_compose", input_tokens: 120, output_tokens: 0,
+  cached_tokens: 60, cache_creation_tokens: 0, cache_hit_rate: 0.5, reported: true});
+const mixed = controller.getCurrentPendingUsage();
+assert.equal(mixed.generation.calls.length, 2);
+assert.equal(mixed.generation.calls[1].cache_hit_rate, 0.5);
+const summary = text(renderCardTokenFooter(mixed));
+assert.ok(summary.includes("记录不完整"));
+assert.ok(summary.includes("缓存命中 60 · 50%"));
+assert.ok(summary.includes("缓存写入 0"));
+assert.ok(summary.includes("输出 0"));
+
+event("operation_started", {operation_id: "op-2", operation_type: "opening_rewrite"});
+assert.equal(controller.getCurrentPendingUsage().generation, null);
+event("llm_usage", {task: "narrative_compose", total_tokens: 0, reported: true});
+assert.ok(text(renderCardTokenFooter(controller.getCurrentPendingUsage())).includes("0 tokens"));
+
+event("operation_started", {operation_id: "op-3", operation_type: "generation"});
+event("llm_usage", {task: "action_extract", total_tokens: 30, reported: true});
+event("llm_usage", {task: "narrative_compose", input_tokens: 120, output_tokens: 20, reported: true});
+const totalOnlyMix = text(renderCardTokenFooter(controller.getCurrentPendingUsage()));
+assert.ok(totalOnlyMix.includes("170 tokens"));
+assert.ok(totalOnlyMix.includes("已报输入 120 · 已报输出 20 · 合计 170"));
+
+const cacheOnly = text(renderCardTokenFooter({generation: {cached_tokens: 0}}));
+assert.ok(cacheOnly.includes("缓存命中 0"));
+assert.ok(!cacheOnly.includes("0%"), "an unreported rate must remain unknown");
+const zeroRate = text(renderCardTokenFooter({generation: {input_tokens: 120, cached_tokens: 0}}));
+assert.ok(zeroRate.includes("缓存命中 0 · 0%"));
+'''
+    _run_js(script, (STATIC_DIR / "token_usage.js").as_uri())

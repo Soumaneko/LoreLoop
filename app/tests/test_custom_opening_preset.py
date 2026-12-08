@@ -125,6 +125,8 @@ def preset_manager(campaign_runtime, tmp_path, monkeypatch):
 def test_authored_opening_has_immutable_baseline_and_independent_assets(
     campaign_runtime, preset_manager, monkeypatch, tmp_path,
 ):
+    from app.runtime.settings import save_dice_display
+
     payload = _preset_payload("authored")
     inventory = [{"name": "铜钥匙", "quantity": 2}, {"name": "干粮", "quantity": 1}]
     payload["opening"]["resources"] = {"inventory": inventory}
@@ -147,9 +149,11 @@ def test_authored_opening_has_immutable_baseline_and_independent_assets(
 
     monkeypatch.setattr(preset_compiler, "effective_gateway_factory", unexpected_model)
     campaign_runtime.replace_gateway_factory(unexpected_model)
+    save_dice_display({"dice_display": "hidden"})
     first = preset_manager.create("", user_preset_id=preset_id)
     original = payload["opening"]["scene_text"]
     assert first.initialized and first.active
+    assert load_player_state()["dice_display"] == "hidden"
     assert load_player_state()["history"][0]["turn_index"] == 0
     assert campaign_runtime.history.status()["can_undo"] is False
     assert not campaign_runtime.pending_openings.values()

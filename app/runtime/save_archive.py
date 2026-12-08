@@ -23,6 +23,7 @@ from .turn_history import _validate_control_database
 
 
 ARCHIVE_SAVE_ROOT = "save"
+_LEGACY_SETTINGS_MEMBER = f"{ARCHIVE_SAVE_ROOT}/settings.json"
 _ALLOWED_SUBTREES = {".runtime", ".snapshots"}
 _ROOT_FILES = {
     "campaign.db",
@@ -30,7 +31,6 @@ _ROOT_FILES = {
     "initialization.json",
     "initialization_draft.json",
     "save_manifest.json",
-    "settings.json",
 }
 
 
@@ -134,7 +134,7 @@ def extract_archive(
     _prepare_empty_directory(destination)
     try:
         with zipfile.ZipFile(archive_path) as bundle:
-            infos = _safe_members(bundle, limits)
+            infos = [info for info in _safe_members(bundle, limits) if info.filename != _LEGACY_SETTINGS_MEMBER]
             inspection = _inspection(infos)
             for info in infos:
                 if info.is_dir():
@@ -256,7 +256,7 @@ def _safe_members(bundle: zipfile.ZipFile, limits: ArchiveLimits) -> list[zipfil
         if info.file_size > limits.max_file_size:
             raise InvalidSaveArchive(f"Archive member is too large: {name}")
         if not (
-            name == f"{ARCHIVE_SAVE_ROOT}/"
+            name in {f"{ARCHIVE_SAVE_ROOT}/", _LEGACY_SETTINGS_MEMBER}
             or (name.startswith(f"{ARCHIVE_SAVE_ROOT}/") and (
                 info.is_dir() or _is_allowed_relative_path(name.removeprefix(f"{ARCHIVE_SAVE_ROOT}/"))
             ))
@@ -302,9 +302,6 @@ def validate_save_directory(data_dir: Path) -> None:
     _validate_campaign_payload(data_dir)
     _validate_control_database(data_dir / ".runtime" / "control.db")
     _validate_history_paths(data_dir)
-    settings = data_dir / "settings.json"
-    if settings.is_file() and not isinstance(json.loads(settings.read_text(encoding="utf-8")), dict):
-        raise InvalidSaveArchive("settings.json must contain an object")
     draft_path = data_dir / "initialization_draft.json"
     if draft_path.is_file():
         draft = InitializationDraft.model_validate_json(draft_path.read_text(encoding="utf-8"))

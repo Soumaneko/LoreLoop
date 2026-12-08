@@ -35,6 +35,9 @@ const PIPELINE_LABELS = {
   generation: "生成管线",
   confirmation: "确认管线",
 };
+const GENERATION_OPERATIONS = new Set([
+  "generation", "rephrase", "reroll", "feedback_rewrite", "initialization_opening", "opening_rewrite",
+]);
 
 function tokenCount(value) {
   return Number.isInteger(value) && value >= 0 ? value : null;
@@ -42,6 +45,37 @@ function tokenCount(value) {
 
 function formatted(value) {
   return value == null ? "未提供" : value.toLocaleString("zh-CN");
+}
+
+const COUNT_FIELDS = ["input_tokens", "output_tokens", "total_tokens", "cached_tokens", "cache_creation_tokens"];
+const NO_USAGE = "模型服务未返回用量";
+
+function hasUsage(record) {
+  return COUNT_FIELDS.some(key => tokenCount(record[key]) !== null);
+}
+
+function totalCount(record) {
+  return record.total_tokens ?? (record.input_tokens != null && record.output_tokens != null
+    ? record.input_tokens + record.output_tokens
+    : null);
+}
+
+function renderStageCounts(record) {
+  if (!hasUsage(record)) return NO_USAGE;
+  const partsTotal = record.input_tokens != null && record.output_tokens != null
+    ? record.input_tokens + record.output_tokens
+    : null;
+  const showTotal = record.total_tokens != null && record.total_tokens !== partsTotal;
+  const reportedPrefix = showTotal && partsTotal != null ? "已报" : "";
+  const fields = [
+    `${reportedPrefix}${_formatInputWithCache(record.input_tokens, record.cached_tokens, record.cache_hit_rate)}`,
+    `${reportedPrefix}输出 ${formatted(record.output_tokens)}`,
+  ];
+  if (record.cache_creation_tokens != null) fields.push(`缓存写入 ${formatted(record.cache_creation_tokens)}`);
+  if (showTotal) {
+    fields.push(`合计 ${formatted(record.total_tokens)}`);
+  }
+  return fields.join(" · ");
 }
 
 function _formatInputWithCache(inputTokens, cachedTokens, cacheHitRate) {
@@ -52,8 +86,6 @@ function _formatInputWithCache(inputTokens, cachedTokens, cacheHitRate) {
       rateStr = ` · ${Math.round(cacheHitRate * 100)}%`;
     } else if (inputTokens != null && inputTokens > 0) {
       rateStr = ` · ${Math.round((cachedTokens / inputTokens) * 100)}%`;
-    } else {
-      rateStr = ` · 0%`;
     }
     return `输入 ${inpStr} · 缓存命中 ${formatted(cachedTokens)}${rateStr}`;
   }
@@ -78,9 +110,6 @@ export function renderCardTokenFooter(usageData, { visible = true, detailButtons
   const row = document.createElement("div");
   row.className = "turn-token-row";
 
-  let totalInput = 0;
-  let totalOutput = 0;
-
   if (gen) {
     const item = document.createElement("div");
     item.className = "turn-token-item";
@@ -89,12 +118,9 @@ export function renderCardTokenFooter(usageData, { visible = true, detailButtons
     tag.textContent = "生成";
     const val = document.createElement("span");
     val.className = "token-val";
-    val.textContent = `${_formatInputWithCache(gen.input_tokens, gen.cached_tokens, gen.cache_hit_rate)} · 输出 ${formatted(gen.output_tokens)}`;
+    val.textContent = renderStageCounts(gen);
     item.append(tag, val);
     row.appendChild(item);
-
-    if (gen.input_tokens != null) totalInput += gen.input_tokens;
-    if (gen.output_tokens != null) totalOutput += gen.output_tokens;
 
     if (detailButtons && (gen.calls?.length > 0)) {
       const genBtn = document.createElement("button");
@@ -118,12 +144,9 @@ export function renderCardTokenFooter(usageData, { visible = true, detailButtons
     tag.textContent = "确认";
     const val = document.createElement("span");
     val.className = "token-val";
-    val.textContent = `${_formatInputWithCache(conf.input_tokens, conf.cached_tokens, conf.cache_hit_rate)} · 输出 ${formatted(conf.output_tokens)}`;
+    val.textContent = renderStageCounts(conf);
     item.append(tag, val);
     row.appendChild(item);
-
-    if (conf.input_tokens != null) totalInput += conf.input_tokens;
-    if (conf.output_tokens != null) totalOutput += conf.output_tokens;
 
     if (detailButtons && (conf.calls?.length > 0)) {
       const confBtn = document.createElement("button");
@@ -140,9 +163,13 @@ export function renderCardTokenFooter(usageData, { visible = true, detailButtons
   }
 
   const summary = document.createElement("summary");
-  const complete = [gen, conf].filter(Boolean).every((stage) => stage.input_tokens != null && stage.output_tokens != null);
+  const stages = [gen, conf].filter(Boolean);
+  const complete = stages.every(stage => totalCount(stage) != null
+    && (stage.calls || []).every(call => totalCount(call) != null));
   const count = document.createElement("span");
-  count.textContent = complete ? `${(totalInput + totalOutput).toLocaleString("zh-CN")} tokens` : "记录不完整";
+  count.textContent = !stages.some(hasUsage) ? NO_USAGE
+    : complete ? `${formatted(stages.reduce((total, stage) => total + totalCount(stage), 0))} tokens`
+      : "记录不完整";
   const toggle = document.createElement("span");
   toggle.className = "token-usage-toggle";
   toggle.textContent = "展开详情";
@@ -206,39 +233,32 @@ export function createTokenUsageController({ node }) {
   };
 
   const calculateCurrentSummary = () => {
-    let input = 0;
-    let output = 0;
-    let cached = 0;
-    let cacheCreation = 0;
-    let hasInput = false;
-    let hasOutput = false;
-    let hasCached = false;
-    let hasCacheCreation = false;
+    const counts = Object.fromEntries(COUNT_FIELDS.map(key => [key, null]));
     for (const r of records) {
-      if (r.input !== null) { input += r.input; hasInput = true; }
-      if (r.output !== null) { output += r.output; hasOutput = true; }
-      if (r.cached !== null) { cached += r.cached; hasCached = true; }
-      if (r.cacheCreation !== null) { cacheCreation += r.cacheCreation; hasCacheCreation = true; }
+      for (const key of COUNT_FIELDS) {
+        const value = key === "total_tokens" ? totalCount(r) : r[key];
+        if (value !== null) counts[key] = (counts[key] ?? 0) + value;
+      }
     }
     return {
-      input_tokens: hasInput ? input : null,
-      output_tokens: hasOutput ? output : null,
-      cached_tokens: hasCached ? cached : null,
-      cache_creation_tokens: hasCacheCreation ? cacheCreation : null,
-      cache_hit_rate: (hasCached && hasInput && input > 0)
-        ? Math.min(1.0, Math.max(0.0, Math.round((cached / input) * 10000) / 10000))
+      ...counts,
+      cache_hit_rate: (counts.cached_tokens !== null && counts.input_tokens > 0)
+        ? Math.min(1, Math.round((counts.cached_tokens / counts.input_tokens) * 10000) / 10000)
         : null,
+      calls: [...records],
     };
   };
 
   const handleEvent = (event) => {
     if (event.step === "operation_started") {
       const nextOperationId = event.data?.operation_id || null;
+      operationType = event.data?.operation_type || "";
       if (nextOperationId !== operationId || event.data?.resumed === true) {
         operationId = nextOperationId;
         records = [];
+        if (GENERATION_OPERATIONS.has(operationType)) pendingGenerationUsage = null;
+        if (operationType === "confirmation") pendingConfirmationUsage = null;
       }
-      operationType = event.data?.operation_type || "";
       return;
     }
     if (event.step !== "llm_usage") return;
@@ -247,16 +267,15 @@ export function createTokenUsageController({ node }) {
     if (!task) return;
     records.push({
       task,
-      callIndex: Math.max(1, Number(data.call_index) || 1),
+      call_index: Math.max(1, Number(data.call_index) || 1),
       attempt: Math.max(1, Number(data.attempt) || 1),
-      input: tokenCount(data.input_tokens),
-      output: tokenCount(data.output_tokens),
-      cached: tokenCount(data.cached_tokens),
-      cacheCreation: tokenCount(data.cache_creation_tokens),
+      ...Object.fromEntries(COUNT_FIELDS.map(key => [key, tokenCount(data[key])])),
+      cache_hit_rate: data.cache_hit_rate ?? null,
+      reported: data.reported === true,
     });
 
     const summary = calculateCurrentSummary();
-    if (["generation", "rephrase", "reroll", "feedback_rewrite", "initialization_opening"].includes(operationType)) {
+    if (GENERATION_OPERATIONS.has(operationType)) {
       pendingGenerationUsage = summary;
     } else if (operationType === "confirmation") {
       pendingConfirmationUsage = summary;
@@ -373,30 +392,10 @@ export function openTokenUsagePipelineDialog({ dialog, contentEl, usageData, pip
       _el("div", "token-usage-dialog-empty", "当前凭证无记录调用明细"),
     );
   } else {
-    let totalInput = 0;
-    let totalOutput = 0;
-    let hasInput = false;
-    let hasOutput = false;
-
     for (const call of calls) {
       const task = String(call.task || "").trim();
       const callIndex = Math.max(1, Number(call.call_index) || 1);
       const attempt = Math.max(1, Number(call.attempt) || 1);
-      const inp = tokenCount(call.input_tokens);
-      const out = tokenCount(call.output_tokens);
-      const cached = tokenCount(call.cached_tokens);
-      const hitRate = (call.cache_hit_rate != null)
-        ? `${Math.round(call.cache_hit_rate * 100)}%`
-        : (cached != null && inp != null && inp > 0)
-          ? `${Math.round((cached / inp) * 100)}%`
-          : (cached != null)
-            ? `0%`
-            : null;
-
-      const inputPart = (cached != null)
-        ? `输入 ${formatted(inp)} · 缓存命中 ${formatted(cached)}${hitRate ? ` · ${hitRate}` : ""}`
-        : `输入 ${formatted(inp)}`;
-
       const row = _el("div", "token-usage-dialog-row");
       const name = _el(
         "div",
@@ -406,10 +405,7 @@ export function openTokenUsagePipelineDialog({ dialog, contentEl, usageData, pip
         }${attempt > 1 ? ` · 尝试 ${attempt}` : ""}`,
       );
       const counts = _el("div", "token-usage-dialog-counts");
-      counts.append(
-        _el("span", "", inputPart),
-        _el("span", "", `输出 ${formatted(out)}`),
-      );
+      counts.appendChild(_el("span", "", renderStageCounts(call)));
       row.append(name, counts);
       contentEl.appendChild(row);
     }

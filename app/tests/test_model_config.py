@@ -2,6 +2,7 @@ import json
 import os
 import stat
 import sys
+import uuid
 import pytest
 from app.core.llm.config import SharedGatewayFactory
 from app.core.llm.providers import CONNECTION_TEST_TIMEOUT_SECONDS
@@ -438,6 +439,7 @@ def test_edit_active_service_hot_swaps(tmp_path):
     )
 
     assert runtime.persisted_when_swapped is True
+    assert isinstance(runtime.factory, SharedGatewayFactory)
     assert runtime.factory.config.model == "new-model"
 
 
@@ -585,7 +587,7 @@ def test_opencode_go_non_deepseek_does_not_receive_reasoning_effort():
     assert config.reasoning_effort is None
 
 
-def test_opencode_go_headers_use_forced_session():
+def test_opencode_go_headers_follow_bound_session():
     factory = SharedGatewayFactory(
         config=StoredModelConfig(
             api_key="k", model="mimo-v2.5", preset_id="opencode-go"
@@ -595,13 +597,78 @@ def test_opencode_go_headers_use_forced_session():
     provider = factory._get_components()[0]
 
     assert provider._model_settings(0.0)["extra_headers"] == {
-        "x-opencode-session": "794wNhtK",
+        "x-opencode-session": "save-a",
         "User-Agent": "LoreLoop/1.0",
     }
     factory.set_session_id("save-b")
     assert provider._model_settings(0.0)["extra_headers"][
         "x-opencode-session"
-    ] == "794wNhtK"
+    ] == "save-b"
+
+
+def test_opencode_go_empty_session_shares_process_uuid():
+    config = StoredModelConfig(
+        api_key="k", model="mimo-v2.5", preset_id="opencode-go"
+    ).gateway_config()
+    first = SharedGatewayFactory(config=config)._get_components()[0]
+    second = SharedGatewayFactory(
+        config=config, session_id=""
+    )._get_components()[0]
+
+    first_session = first._model_settings(0.0)["extra_headers"][
+        "x-opencode-session"
+    ]
+    second_session = second._model_settings(0.0)["extra_headers"][
+        "x-opencode-session"
+    ]
+
+    assert first_session
+    assert first_session == second_session
+    uuid.UUID(first_session)
+
+
+def test_custom_opencode_go_url_is_recognized_by_exact_host_and_go_segment():
+    def profile_for(base_url):
+        return StoredModelConfig(
+            api_key="k",
+            model="mimo-v2.5",
+            base_url=base_url,
+            preset_id="custom",
+        ).gateway_config().request_profile
+
+    for base_url in (
+        "https://opencode.ai/zen/go/v1",
+        "https://opencode.ai/inference/go/openai/v1",
+        "https://opencode.ai/go",
+    ):
+        assert profile_for(base_url) == "opencode_go"
+
+    for base_url in (
+        "https://opencode.ai/zen/v1",
+        "https://api.opencode.ai/zen/go/v1",
+        "https://opencode.ai.evil.test/zen/go/v1",
+        "https://notopencode.ai/zen/go/v1",
+    ):
+        assert profile_for(base_url) is None
+
+    assert profile_for("https://api.deepseek.com") == "deepseek"
+
+
+def test_connection_test_uses_independent_session_uuid():
+    config = StoredModelConfig(
+        api_key="k", model="mimo-v2.5", preset_id="opencode-go"
+    )
+
+    first = getattr(
+        _connection_test_provider(config), "_model_settings"
+    )(0.0)["extra_headers"]["x-opencode-session"]
+    second = getattr(
+        _connection_test_provider(config), "_model_settings"
+    )(0.0)["extra_headers"]["x-opencode-session"]
+
+    assert first != second
+    uuid.UUID(first)
+    uuid.UUID(second)
 
 
 def test_formal_gateway_config_defaults_to_project_timeout():
@@ -673,7 +740,7 @@ def test_runtime_hot_swap_rebuilds_services_for_future_work(tmp_path):
         provider = replacement._get_components()[0]
         assert provider._model_settings(0.0)["extra_headers"][
             "x-opencode-session"
-        ] == "794wNhtK"
+        ] == "model-config-test"
     finally:
         runtime.close()
 

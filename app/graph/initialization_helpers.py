@@ -196,33 +196,19 @@ def prepare_initialization_state(payload: dict[str, Any]) -> InitializationState
 
 
 def _combine_token_usage(*usages):
-    """Sum token usage dicts from multiple traces; None-safe.
-
-    Each usage has the shape returned by ``get_trace_token_usage``:
-    ``{input_tokens, output_tokens, total_tokens, calls}``.
-    """
+    """Combine opening trace counts while retaining calls with missing usage."""
     present = [usage for usage in usages if usage]
     if not present:
         return None
-    input_tokens = sum(
-        int(usage["input_tokens"]) for usage in present
-        if usage.get("input_tokens") is not None
-    ) or None
-    output_tokens = sum(
-        int(usage["output_tokens"]) for usage in present
-        if usage.get("output_tokens") is not None
-    ) or None
+    counts = {}
+    for key in ("input_tokens", "output_tokens", "total_tokens", "cached_tokens", "cache_creation_tokens"):
+        values = [usage[key] for usage in present if usage.get(key) is not None]
+        counts[key] = sum(values) if values else None
     calls: list[Any] = []
     for usage in present:
         calls.extend(usage.get("calls") or [])
     return {
-        "input_tokens": input_tokens,
-        "output_tokens": output_tokens,
-        "total_tokens": (
-            input_tokens + output_tokens
-            if input_tokens is not None and output_tokens is not None
-            else None
-        ),
+        **counts,
         "calls": calls,
     }
 
