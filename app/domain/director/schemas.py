@@ -144,6 +144,7 @@ class DirectorSkillSpec(BaseModel):
     mutates: bool
     input_schema: dict[str, Any]
     max_requests_per_batch: int | None = Field(default=None, ge=1)
+    prompt_rules: dict[str, str] = Field(default_factory=dict, exclude=True)
 
 
 class DirectorSkillExecution(BaseModel):

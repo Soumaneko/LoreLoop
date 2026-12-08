@@ -193,6 +193,62 @@ def test_director_agent_uses_registered_skill_and_validates_selection():
     assert result.requests[0].arguments == {"event_id": "event_1"}
 
 
+@pytest.mark.parametrize("phase,available,rejected,historical,shown_rule,hidden_rule", [
+    ("generation", ["introduce_npc", "upgrade_disclosure"], "intrude_engaged_event",
+     "create_event", "Draft-First 优先法则", "绝对不得替主角预设失败"),
+    ("generation", ["intrude_engaged_event"], "present_event",
+     "maintain_event", "绝对不得替主角预设失败", "Draft-First 优先法则"),
+    ("confirmation", ["create_npc", "activate_prepared_event"], "create_event",
+     "present_event", "不要为了用掉模板而强行启用", "事件演员契约"),
+])
+def test_decision_prompt_and_retry_use_current_skill_registry(
+    monkeypatch, phase, available, rejected, historical, shown_rule, hidden_rule,
+):
+    from app.domain.director.skill_specs import register_skill
+
+    service = DirectorSkillService()
+    for name in available:
+        register_skill(service, name, handler=lambda *_: None)
+    mock = MockLLM()
+    mock.set_responses([
+        json.dumps({"reasoning": "尝试调度。", "requests": [{
+            "request_id": "guess", "skill": rejected, "arguments": {}, "guidance": "调度。",
+        }]}),
+        json.dumps({"reasoning": "本轮无需干预。", "requests": []}),
+    ])
+    prompts = []
+    generate = mock.provider.generate
+
+    def capture(prompt, **kwargs):
+        prompts.append(prompt)
+        return generate(prompt, **kwargs)
+
+    monkeypatch.setattr(mock.provider, "generate", capture)
+    history = [{"skill": historical, "reasoning": f"曾调用 {historical}，角色听见市集传闻。"}]
+    observation = make_director_observation().model_copy(update={
+        "phase": phase,
+        "recent_director_log": history,
+    })
+    agent = DirectorAgent(mock.build_gateway(), service)
+    decide = agent.decide_generation if phase == "generation" else agent.decide_confirmation
+    assert decide(observation).requests == []
+
+    first, retry = prompts
+    schema, registered, recorded_history, _ = [
+        json.loads(document.split("```", 1)[0]) for document in first.split("```json\n")[1:]
+    ]
+    field = schema["$defs"][DirectorSkillRequest.__name__]["properties"]["skill"]
+    assert field["enum"] == [spec["name"] for spec in registered] == available
+    assert recorded_history == history
+    assert shown_rule in first.split("# 输出 Schema", 1)[0]
+    assert hidden_rule not in first
+    assert all(shown_rule not in spec["description"] for spec in registered)
+    assert f"unknown director skill: {rejected}; available skills: {available}" in retry
+    if phase == "confirmation":
+        assert "并让 guidance 交付一个可回应的局势" in first
+        assert "绝不用于正文已出场角色" in first
+
+
 
 
 

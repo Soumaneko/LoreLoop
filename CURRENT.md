@@ -1282,6 +1282,10 @@ The common layer consists of:
 Generation and confirmation use separate Chinese decision prompts and trace task
 names. Every non-empty skill request requires request-level `guidance`; empty
 request batches are valid. Mutating skills cannot be registered for generation.
+The stage prompts insert Markdown rules from registered skill specs alongside
+shared rules. The display schema enumerates only currently registered skills,
+and validation feedback lists them when rejecting an unavailable skill. The
+recent director log records original skill names from both phases.
 Free-text guidance is capped at 500 characters when parsing a decision, with a
 diagnostic on truncation. Generation materials and derived new-actor inputs use
 the same cap. Generation stage reasoning accepts the decision salvage limit of

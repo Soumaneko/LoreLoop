@@ -111,6 +111,7 @@ class DirectorSkillService:
         max_requests_per_batch: int | None = None,
         batch_validator: DirectorBatchValidator | None = None,
         input_targets: dict[str | tuple[str, ...], int] | None = None,
+        prompt_rules: dict[str, str] | None = None,
     ) -> None:
         if name in self._skills:
             raise ValueError(f"director skill already registered: {name}")
@@ -130,6 +131,7 @@ class DirectorSkillService:
                 max_lengths=input_targets or {},
             )),
             max_requests_per_batch=max_requests_per_batch,
+            prompt_rules=prompt_rules or {},
         )
         self._skills[name] = _RegisteredSkill(
             spec=spec,
@@ -170,11 +172,14 @@ class DirectorSkillService:
         arguments_by_skill: dict[str, list[BaseModel]] = {}
         for request in batch.requests:
             registered = self._skills.get(request.skill)
-            if registered is None:
-                raise DirectorRequestRejected(f"unknown director skill: {request.skill}")
-            if phase not in registered.spec.phases:
+            if registered is None or phase not in registered.spec.phases:
+                problem = (
+                    f"unknown director skill: {request.skill}" if registered is None
+                    else f"director skill {request.skill} is unavailable in {phase}"
+                )
+                available = [spec.name for spec in self.specs_for_phase(phase)]
                 raise DirectorRequestRejected(
-                    f"director skill {request.skill} is unavailable in {phase}"
+                    f"{problem}; available skills: {available}"
                 )
             if not _guidance_ok(request.guidance):
                 raise DirectorRequestRejected("director skills require guidance")

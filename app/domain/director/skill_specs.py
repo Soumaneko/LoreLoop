@@ -326,10 +326,22 @@ class DirectorSkillSpec:
     arguments_model: type[BaseModel]
     input_targets: dict[str | tuple[str, ...], int] = field(default_factory=dict)
     max_requests_per_batch: int | None = None
+    prompt_rules: dict[str, str] = field(default_factory=dict)
 
 
 _GENERATION: frozenset[DirectorPhase] = frozenset({"generation"})
 _CONFIRMATION: frozenset[DirectorPhase] = frozenset({"confirmation"})
+
+
+_CREATION_SETTING_RULES = {
+    "creation_setting_reference": "\n    - `create_event` 与 `create_npc` 都通过 `setting_requirements` 声明创作所依托的 Setting。",
+    "creation_setting_rules": """\n\n创作目标与 Setting 需求声明：
+    当你试图 `create_event` 或 `create_npc` 时，在 `arguments.setting_requirements` 中声明该创作所依托的 1 个 Setting：
+    - 每一项都填写 `kind` （类型包括 location/faction/item/lore）与该 Setting 本身的 `setting_description`（描述这个 Setting 是什么、为何它是这个人或这个事件的土壤，而非描述 NPC 或事件；必须符合 `kind`）。
+    - 如果这一项能直接命中 `resources.settings` 中已有的某个 Setting，将其 `matched_setting_id` 原样填入；**此时必须填真实的 ID，绝对禁止错填、乱填或编造不存在的 ID**。
+    - 如果设定库中暂时没有合适的 Setting，将这一项的 `matched_setting_id` 留空（`null`）。把留空视为完全正常、正当的创作操作。
+    - `guidance` 有两种形态：`create_event` 等使用自由文本方向说明；`create_npc` 使用结构化 guidance（含 name、purpose、description 三字段），其中 `name` 填角色姓名、`purpose` 填剧情目的、`description` 只填一行以内的简短背景设想。""",
+}
 
 
 _DIRECTOR_SKILL_SPECS: tuple[DirectorSkillSpec, ...] = (
@@ -361,6 +373,12 @@ _DIRECTOR_SKILL_SPECS: tuple[DirectorSkillSpec, ...] = (
         mutates=False,
         arguments_model=IntrudeEngagedEventArguments,
         max_requests_per_batch=1,
+        prompt_rules={
+            "intrude_engaged_event_rules": """\n\n`intrude_engaged_event` 的职责是把事件方正在做的事，以直接影响的形式引入当前场景，让事件方与主角产生直接交汇。
+- “事件方尚未对主角形成直接影响”不是不调用的理由；这正是本 skill 要解决的状态。
+- 只要 engaged 事件到了应介入的时机，就必须调用，并具体写明：事件方正在场景中具体做什么、采取什么行动、带来什么现实影响。
+- 注意：`guidance` 只负责定义事件方的行为与场景现场状态，绝对不得替主角预设失败（如不得直接断定隐蔽潜行/观察的主角必然被发现或必然被近身堵截），具体交互结果由下游 TR 根据骰子成败裁决。""",
+        },
     ),
     DirectorSkillSpec(
         name="introduce_npc",
@@ -382,6 +400,15 @@ _DIRECTOR_SKILL_SPECS: tuple[DirectorSkillSpec, ...] = (
             ("spontaneous", "known_abilities", "name"): 20,
             ("spontaneous", "known_abilities", "description"): 120,
         },
+        prompt_rules={
+            "introduce_npc_rules": """\n\nNPC 引入与资源管理规则：
+- `resources.drafts`：尚未登场的 prepared 导演 NPC 草稿。
+  - Draft-First 优先法则：当本轮需要引入新 NPC 且 `resources.drafts` 中存在能匹配当前情境的草稿时，必须优先使用 `npc_id` 引入草稿！严禁弃用可用草稿而随意捏造同质化即兴角色。
+  - 标有 `authored_prepared` 的作者候场人物仅在适合实际登场时安排。调用 `introduce_npc` 时指导其如何入场，避免只在传闻里提及。
+  - 即兴新建：仅当 `resources.drafts` 为空，或现存草稿的身份/阵营完全无法匹配场景时，才允许填写 `spontaneous` 字段即兴提供轻量人物卡。
+  - `view_mode` 是该 NPC 首次披露授权：起用草稿时可选 `remote`/`face_to_face`/`intimate`；即兴新建（`spontaneous`）必须且只能使用 `face_to_face`（初次当面接触）。
+- `resources.npcs`：已登场的普通 NPC 档案（`source: "npc_profile"`），严禁对已登场 NPC 重复调用 `introduce_npc`；每条携带 `disclosure_level`（`remote` < `face_to_face` < `intimate`）。""",
+        },
     ),
     DirectorSkillSpec(
         name="upgrade_disclosure",
@@ -394,6 +421,13 @@ _DIRECTOR_SKILL_SPECS: tuple[DirectorSkillSpec, ...] = (
         phases=_GENERATION,
         mutates=False,
         arguments_model=UpgradeDisclosureArguments,
+        prompt_rules={
+            "upgrade_disclosure_rules": """\n\n`upgrade_disclosure` 决定下游本轮能看到某 NPC 的哪些字段。披露等级与叙事接触一一对应：
+- `remote`：仅身份与社交风格（传闻、提及、远程/间接接触）。
+- `face_to_face`：外貌、性格、能力、冲突风格（当面见面、当面交谈、引荐会面）。
+- `intimate`：核心动机、隐藏秘密、遭遇潜力（交心、搜魂、读心、深度秘密交换）。
+当本轮 `context_facts`、玩家行动意图或场景安排已确认某 NPC 将发生/已发生更亲密的接触，而该 NPC 的 `disclosure_level` 未达到对应等级时，必须调用 `upgrade_disclosure` 提前授权；不要为了使用技能而随意升级。""",
+        },
     ),
     DirectorSkillSpec(
         name="create_event",
@@ -408,6 +442,13 @@ _DIRECTOR_SKILL_SPECS: tuple[DirectorSkillSpec, ...] = (
         mutates=True,
         arguments_model=CreateEventArguments,
         max_requests_per_batch=1,
+        prompt_rules={
+            **_CREATION_SETTING_RULES,
+            "create_event_rules": """\n\n事件演员契约：
+    `create_event` 的 `actors` 是该事件因果过程的强制参与者清单。
+    - `source=existing` 必须引用上下文中已存在的 npc_id。
+    - `source=new` 必须给出新演员的独立创建方向。""",
+        },
     ),
     DirectorSkillSpec(
         name="activate_prepared_event",
@@ -423,6 +464,14 @@ _DIRECTOR_SKILL_SPECS: tuple[DirectorSkillSpec, ...] = (
         mutates=True,
         arguments_model=ActivatePreparedEventArguments,
         max_requests_per_batch=1,
+        prompt_rules={
+            "activate_prepared_event_rules": """\n\n备用事件优先：
+    当 `resources.prepared_events` 非空且当前没有活动事件时，只能用 `activate_prepared_event` 启用其中一个模板，不要创建新事件。
+    - 从候选中挑选与本轮正文最相关、时机最合适的一个，`template_id` 必须原样使用观察中给出的稳定 ID。
+    - 模板已经写好计划、演员、事实引用、触发线索与预期影响；`guidance` 只说明本轮启用它的时机与落点，不要重写模板内容。
+    - 若无合适模板，返回空 `requests` 略过；不要为了用掉模板而强行启用。
+    - 只有在可用技能中没有 `activate_prepared_event` 时，才使用 `create_event`。""",
+        },
     ),
     DirectorSkillSpec(
         name="create_npc",
@@ -436,6 +485,10 @@ _DIRECTOR_SKILL_SPECS: tuple[DirectorSkillSpec, ...] = (
         phases=_CONFIRMATION,
         mutates=True,
         arguments_model=CreateNPCArguments,
+        prompt_rules={
+            **_CREATION_SETTING_RULES,
+            "create_npc_rules": "\n    - `create_npc` 专用于在幕后凭空招募全新的备用棋子存入 `resources.drafts`，绝不用于正文已出场角色（正文角色已在生成端由 `introduce_npc` 权威引入并由系统自动入库）。",
+        },
     ),
     DirectorSkillSpec(
         name="maintain_event",
@@ -449,6 +502,10 @@ _DIRECTOR_SKILL_SPECS: tuple[DirectorSkillSpec, ...] = (
         phases=_CONFIRMATION,
         mutates=True,
         arguments_model=MaintainEventArguments,
+        prompt_rules={
+            "maintain_event_rules": """\n\n事件维护的事实依据：
+    维护已有事件时，区分已经发生的事实与对事件走向的判断。fact_changes 描述正文确认的重要事实变化，guidance 说明操作选择的原因。以事件为单位说明，省去场景中的零碎动作和日常互动。创作背景与未来安排的权限用于创建任务，维护任务依据已确认剧情，保留事实实际成立的范围。""",
+        },
     ),
     DirectorSkillSpec(
         name="bind_event_actor",
@@ -495,4 +552,5 @@ def register_skill(
         max_requests_per_batch=spec.max_requests_per_batch,
         batch_validator=batch_validator,
         input_targets=spec.input_targets,
+        prompt_rules=spec.prompt_rules,
     )

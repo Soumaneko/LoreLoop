@@ -40,6 +40,7 @@ from .skills import (
     DirectorSkillService,
     DirectorWarning,
 )
+from .skill_specs import get_director_skill_specs
 
 _FALLBACK_REASONING = "Director decision fallback: no usable skill requests."
 
@@ -106,6 +107,24 @@ class DirectorAgent:
             return DirectorDecisionBatch(
                 reasoning="当前阶段没有可用的导演技能。",
             )
+
+        skill_names = [skill.name for skill in available_skills]
+        output_schema = json.loads(display_schema_json(
+            DirectorDecisionBatch,
+            max_lengths={
+                "reasoning": DIRECTOR_REASONING_HARD_LIMIT,
+                ("requests", "guidance", "name"): GUIDANCE_NAME_HARD_LIMIT,
+                ("requests", "guidance", "purpose"): GUIDANCE_PURPOSE_HARD_LIMIT,
+            },
+        ))
+        request_fields = output_schema["$defs"][DirectorSkillRequest.__name__]["properties"]
+        request_fields["skill"]["enum"] = skill_names
+
+        prompt_rules = dict.fromkeys(
+            (slot for spec in get_director_skill_specs() for slot in spec.prompt_rules), ""
+        )
+        for skill in available_skills:
+            prompt_rules.update(skill.prompt_rules)
 
         attempt_records: dict[int, _AttemptRecord] = {}
         current_attempt = 0
@@ -237,6 +256,7 @@ class DirectorAgent:
                 self._llm.run(
                     task=task,
                     input_data={
+                        **prompt_rules,
                         "director_phase": observation.phase,
                         "director_observation_json": observation.model_dump_json(
                             indent=2,
@@ -255,15 +275,8 @@ class DirectorAgent:
                             ensure_ascii=False,
                             indent=2,
                         ),
-                        "output_schema_json": display_schema_json(
-                            DirectorDecisionBatch,
-                            max_lengths={
-                                "reasoning": DIRECTOR_REASONING_HARD_LIMIT,
-                                ("requests", "guidance", "name"):
-                                    GUIDANCE_NAME_HARD_LIMIT,
-                                ("requests", "guidance", "purpose"):
-                                    GUIDANCE_PURPOSE_HARD_LIMIT,
-                            },
+                        "output_schema_json": json.dumps(
+                            output_schema, ensure_ascii=False, separators=(",", ":"),
                         ),
                     },
                     output_schema=DirectorDecisionBatchLoose,
