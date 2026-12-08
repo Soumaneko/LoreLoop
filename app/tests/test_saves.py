@@ -650,7 +650,9 @@ def test_rename_copy_export_import_and_delete_are_identity_safe(tmp_path, monkey
     try:
         original = manager.create("原始旅程")
         original_dir = root / original.save_id
-        (original_dir / "settings.json").write_text('{"difficulty":"简单","dice_display":"full"}')
+        (original_dir / "settings.json").write_text(
+            '{"difficulty":"简单","dice_display":"full"}', encoding="utf-8"
+        )
         settings.save_difficulty({"difficulty": "普通"})
         with runtime.stores.current_state as store:
             store.save(
