@@ -254,6 +254,7 @@ export function createRecordsDrawer({
 
   const SETTING_FIELDS = [
     ["name", "名称", false],
+    ["aliases", "别名", true],
     ["summary", "摘要", false, "textarea"],
     ["public_facts", "公开事实", true, "textarea"],
     ["hidden_facts", "导演事实", true, "textarea"],
@@ -752,9 +753,6 @@ export function createRecordsDrawer({
 
   const SETTING_FIELD_META = _fieldMetaByKey([SETTING_FIELDS]);
 
-  const NPC_HIDDEN_FIELD_KEYS = new Set(["aliases"]);
-
-
   function _editableFieldsFor(data, meta) {
     return Object.keys(data)
       .map((key) => meta.get(key))
@@ -774,8 +772,7 @@ export function createRecordsDrawer({
 
       const details = NPC_ADVANCED_DIRECTOR_FIELDS.filter(([key]) => dir[key]);
 
-      const editableFields = _editableFieldsFor(data, NPC_FIELD_META)
-        .filter(([key]) => !NPC_HIDDEN_FIELD_KEYS.has(key));
+      const editableFields = _editableFieldsFor(data, NPC_FIELD_META);
 
       const builder = buildRecordCard({
         id: profile.id,

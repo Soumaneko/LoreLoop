@@ -316,6 +316,7 @@ class NPCProfileStore:
         profile.alias_hit_counts = json.loads(
             row["alias_hit_counts_json"] or "{}"
         )
+        _reconcile_alias_hits(profile)
         return profile
 
     def upsert(self, profile: NPCProfile) -> str:
@@ -323,8 +324,9 @@ class NPCProfileStore:
         # Store 是最后的持久化防线：任何未经重新校验的内存对象都不得
         # 序列化进 SQLite。
         NPCProfile.model_validate(profile.model_dump(mode="python"))
-        self._ensure_given_name_alias(profile)
-        NPCProfile.model_validate(profile.model_dump(mode="python"))
+        _reconcile_alias_hits(profile)
+        if profile.has_formal_mention:
+            profile.transient_aliases = {}
         now = profile.updated_at or utc_now()
         profile.updated_at = now
         with transaction(self._db):
@@ -737,28 +739,6 @@ class NPCProfileStore:
             for row in rows
         ]
 
-    def _ensure_given_name_alias(self, profile: NPCProfile) -> None:
-        given_name = profile.name.split("·", 1)[0].strip()
-        if given_name == profile.name or not given_name:
-            return
-        known_names = {
-            normalize_key(profile.name),
-            *(normalize_key(alias) for alias in profile.aliases),
-            *(normalize_key(alias) for alias in profile.transient_aliases),
-        }
-        if normalize_key(given_name) in known_names or self._name_conflicts(profile, given_name):
-            return
-        profile.aliases.append(given_name)
-
-    def _name_conflicts(self, profile: NPCProfile, name: str) -> bool:
-        key = normalize_key(name)
-        for other in self.list_all():
-            if other.npc_id == profile.npc_id:
-                continue
-            if key in {normalize_key(other.name), *[normalize_key(alias) for alias in other.aliases]}:
-                return True
-        return False
-
     def close(self) -> None:
         if self._owns_connection:
             self._db.close()
@@ -774,7 +754,7 @@ def _name_matches(term: str, profile: NPCProfile) -> bool:
     return (
         term == normalize_key(profile.name)
         or term in {normalize_key(alias) for alias in profile.aliases}
-        or term in {normalize_key(alias) for alias in profile.transient_aliases}
+        or term in {normalize_key(alias) for alias in profile.recall_aliases}
     )
 
 
@@ -785,3 +765,15 @@ def _find_alias(profile: NPCProfile, surface: str) -> str | None:
         if normalize_compact_key(alias) == key:
             return alias
     return None
+
+
+def _reconcile_alias_hits(profile: NPCProfile) -> None:
+    current_hits: dict[str, int] = {}
+    for old_alias, count in profile.alias_hit_counts.items():
+        alias = _find_alias(profile, old_alias)
+        if alias is None:
+            # Preserve the appearance while dropping its retired formal label.
+            profile.described_in_scene = profile.described_in_scene or count > 0
+        else:
+            current_hits[alias] = max(current_hits.get(alias, count), count)
+    profile.alias_hit_counts = current_hits

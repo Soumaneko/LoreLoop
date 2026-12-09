@@ -214,6 +214,17 @@ class NPCProfile(BaseModel):
     active: bool = True
     name_hit_count: int = Field(default=0, ge=0)
     alias_hit_counts: dict[str, int] = Field(default_factory=dict)
+    described_in_scene: bool = False
+
+    @property
+    def has_formal_mention(self) -> bool:
+        return self.name_hit_count > 0 or any(
+            self.alias_hit_counts.get(alias, 0) > 0 for alias in self.aliases
+        )
+
+    @property
+    def recall_aliases(self) -> list[str]:
+        return [] if self.has_formal_mention else list(self.transient_aliases)
 
     @model_validator(mode="after")
     def _last_scene_fields_mutual_null(self):

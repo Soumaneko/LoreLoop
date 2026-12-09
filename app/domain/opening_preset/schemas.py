@@ -15,7 +15,7 @@ from app.domain.director_event.schemas import EventHookKind
 from app.domain.npc_profile.changes import AcceptedNPCFieldChange, SCALAR_FIELD_LITERAL
 from app.domain.npc_profile.schemas import NPC_LAST_SCENE_SUMMARY_MAX_LENGTH, KnownAbility, NPCDisclosureLevel, discard_legacy_npc_attitude
 from app.domain.opening_foundation.schemas import InitialResources, OpeningLocation
-from app.domain.world_setting.schemas import SettingFact, SettingKind
+from app.domain.world_setting.schemas import SettingFact, SettingKind, clean_setting_aliases
 
 AssetKey = Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[\w.-]+$")]
 Text = Annotated[str, Field(min_length=1, max_length=1200)]
@@ -34,6 +34,7 @@ class PresetSetting(AuthoringModel):
     key: AssetKey
     kind: SettingKind
     name: str = Field(min_length=1, max_length=10)
+    aliases: list[str] = Field(default_factory=list)
     summary: str = Field(min_length=1, max_length=100)
     public_facts: list[PresetFact] = Field(default_factory=list, max_length=5)
     hidden_facts: list[PresetFact] = Field(default_factory=list, max_length=3)
@@ -48,6 +49,7 @@ class PresetSetting(AuthoringModel):
             raise ValueError("Setting 的事实键必须唯一")
         if len({fact.text for fact in facts}) != len(facts):
             raise ValueError("Setting 的事实内容必须唯一")
+        self.aliases = clean_setting_aliases(self.name, self.aliases)
         return self
 
 

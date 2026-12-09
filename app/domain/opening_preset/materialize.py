@@ -8,7 +8,7 @@ from app.domain.director_event.schemas import DirectorActorRef
 from app.domain.director_npc.schemas import DirectorNPCDraft
 from app.domain.npc_profile.schemas import NPCProfile
 from app.domain.opening_foundation.schemas import InitialResources, OpeningFoundation
-from app.domain.world_setting.schemas import WorldSetting, setting_appears_in_text
+from app.domain.world_setting.schemas import WorldSetting, setting_matches_text
 
 from .schemas import OpeningPreset, PresetEvent
 
@@ -119,6 +119,7 @@ class OpeningAssets:
                 setting_id=self.setting_ids[item.key],
                 kind=item.kind,
                 name=item.name,
+                aliases=list(item.aliases),
                 summary=item.summary,
                 public_facts=[fact.text for fact in item.public_facts],
                 hidden_facts=[fact.text for fact in item.hidden_facts],
@@ -188,7 +189,7 @@ class OpeningAssets:
     def record_authored_mentions(self, uow, scene_text: str):
         folded = scene_text.casefold()
         for setting in self.preset.settings:
-            if setting_appears_in_text(setting.name, folded):
+            if setting_matches_text(setting, folded):
                 uow.world_setting.record_mention(self.setting_ids[setting.key])
         self.record_npc_mentions(uow, scene_text)
 

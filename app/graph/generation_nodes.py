@@ -138,7 +138,7 @@ def retrieve_context_node(state: GenerationState) -> GenerationState:
                     ContextNPC(
                         name=profile.name,
                         aliases=profile.aliases,
-                        transient_aliases=list(profile.transient_aliases),
+                        transient_aliases=profile.recall_aliases,
                         source_setting_ids=profile.source_setting_ids,
                         faction=profile.faction,
                     )

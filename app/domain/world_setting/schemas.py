@@ -24,6 +24,41 @@ def setting_appears_in_text(name: str, folded_text: str) -> bool:
     return eligible_highlight_term(term) and term.casefold() in folded_text
 
 
+def clean_setting_aliases(name: str, aliases: list[str]) -> list[str]:
+    cleaned: list[str] = []
+    seen = {name.casefold()}
+    for value in aliases:
+        term = value.strip()
+        key = term.casefold()
+        if not term or key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(term)
+    return cleaned
+
+
+def setting_match_terms(setting) -> list[str]:
+    """Stripped, eligible name and alias terms used for mention matching."""
+    terms: list[str] = []
+    seen: set[str] = set()
+    for raw in [setting.name, *setting.aliases]:
+        term = str(raw).strip()
+        key = term.casefold()
+        if not eligible_highlight_term(term) or key in seen:
+            continue
+        seen.add(key)
+        terms.append(term)
+    return terms
+
+
+def setting_matches_text(setting, folded_text: str) -> bool:
+    """Whether a setting's name or an alias appears in folded body text."""
+    return any(
+        setting_appears_in_text(term, folded_text)
+        for term in setting_match_terms(setting)
+    )
+
+
 class SettingCreateOutput(BaseModel):
     """Creative output produced by the dedicated Setting creator."""
 
@@ -60,6 +95,7 @@ class WorldSetting(BaseModel):
     setting_id: SettingID = Field(default_factory=_new_setting_id)
     kind: SettingKind
     name: str = Field(min_length=1, max_length=10)
+    aliases: list[str] = Field(default_factory=list)
     summary: str = Field(min_length=1, max_length=100)
     public_facts: list[SettingFact] = Field(default_factory=list, max_length=5)
     hidden_facts: list[SettingFact] = Field(default_factory=list, max_length=3)
@@ -85,12 +121,13 @@ class WorldSetting(BaseModel):
             raise ValueError("a setting fact cannot be both public and hidden")
         if self.setting_id in self.related_setting_ids:
             raise ValueError("setting cannot relate to itself")
+        self.aliases = clean_setting_aliases(self.name, self.aliases)
         return self
 
     def director_view(self) -> dict:
         return self.model_dump(
             mode="json",
-            exclude={"created_at", "updated_at", "hit_count"},
+            exclude={"created_at", "updated_at", "hit_count", "aliases"},
         )
 
     def reference_view(self) -> dict:
@@ -123,6 +160,7 @@ class WorldSetting(BaseModel):
                 "setting_id",
                 "kind",
                 "name",
+                "aliases",
                 "summary",
                 "public_facts",
                 "related_setting_ids",

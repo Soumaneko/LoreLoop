@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.core.text import eligible_highlight_term
+from app.domain.world_setting.schemas import setting_match_terms
 from .current_state_access import load_effective_current_state
 from .serialization import model_data
 from .session import CampaignRuntime, get_campaign_runtime
@@ -85,17 +85,21 @@ def _project_text_highlights(
     with runtime.uow() as uow:
         with uow.world_setting as store:
             for setting in store.list_all():
-                if not eligible_highlight_term(setting.name):
+                terms = setting_match_terms(setting)
+                if not terms:
                     continue
                 public_profile = {
                     "kind": "setting",
                     "setting_kind": setting.kind,
                     "setting_id": setting.setting_id,
                     "name": setting.name,
+                    "aliases": list(setting.aliases),
                     "summary": setting.summary,
                     "public_facts": list(setting.public_facts),
                 }
-                candidates.append((setting.name, "setting", public_profile))
+                candidates.extend(
+                    (term, "setting", public_profile) for term in terms
+                )
     projected: list[dict[str, Any]] = []
     seen: set[str] = set()
     player_key = player_name.strip().casefold()

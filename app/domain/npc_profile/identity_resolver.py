@@ -1,7 +1,9 @@
 """Associate Composer's archive names with profiles and Scene Facts evidence."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+
 from app.core.text import normalize_compact_key
 from app.domain.npc_profile.schemas import NPCProfile
 from app.domain.scene_facts.schemas import NpcPresence, SceneNpcMention
@@ -113,4 +115,14 @@ def surface_is_known(surface: str, profile: NPCProfile) -> bool:
     key = normalize_compact_key(surface)
     return key == normalize_compact_key(profile.name) or any(
         normalize_compact_key(alias) == key for alias in profile.aliases
+    )
+
+
+def is_name_fragment(surface: str, name: str) -> bool:
+    fragment = normalize_compact_key(surface)
+    return (
+        len(surface.strip()) >= 2
+        and len(fragment) >= 2
+        and fragment != normalize_compact_key(name)
+        and any(fragment in normalize_compact_key(part) for part in re.split(r"[·・•‧]", name))
     )

@@ -32,7 +32,7 @@ from app.domain.scene_facts import (
 )
 from app.domain.scene_summary.summarizer import SceneSummarizer
 from app.domain.views import project_scene_facts
-from app.domain.world_setting.schemas import setting_appears_in_text
+from app.domain.world_setting.schemas import setting_matches_text
 from app.runtime.serialization import model_data
 
 from .confirmation_cache import ConfirmationCache
@@ -186,11 +186,11 @@ def state_update_node(state: ConfirmationState) -> ConfirmationState:
         npc_aliases = {
             profile.name: [
                 *profile.aliases,
-                *list(profile.transient_aliases.keys()),
+                *profile.recall_aliases,
             ]
             for profile in state["existing_npc_profiles"]
             if profile.name
-            and (profile.aliases or profile.transient_aliases)
+            and (profile.aliases or profile.recall_aliases)
         }
         profiles_by_name = {
             normalize_compact_key(profile.name): profile for profile in state["existing_npc_profiles"]
@@ -506,7 +506,7 @@ def setting_appearance_update_node(state: ConfirmationState) -> ConfirmationStat
     if folded_text:
         with state["runtime_services"].stores.world_setting as setting_store:
             for setting in setting_store.list_all():
-                if setting_appears_in_text(setting.name, folded_text):
+                if setting_matches_text(setting, folded_text):
                     if setting_store.record_mention(setting.setting_id):
                         recorded_ids.append(setting.setting_id)
     return {

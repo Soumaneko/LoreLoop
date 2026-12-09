@@ -181,6 +181,7 @@ export function createEmptySetting(existingSettings) {
     key: nextUniqueKey("setting", (existingSettings || []).map((s) => s.key)),
     kind: "location",
     name: "",
+    aliases: [],
     summary: "",
     public_facts: [createEmptyFact([])],
     hidden_facts: [],
@@ -455,6 +456,7 @@ export function serializePresetForSave(draft) {
     key: s.key,
     kind: s.kind,
     name: String(s.name || "").trim(),
+    aliases: cleanLines(Array.isArray(s.aliases) ? s.aliases : String(s.aliases || "").split(/[，,]/)),
     summary: String(s.summary || "").trim(),
     public_facts: (s.public_facts || [])
       .map((f) => ({ key: f.key, text: String(f.text || "").trim() }))

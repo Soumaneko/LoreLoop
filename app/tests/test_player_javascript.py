@@ -537,6 +537,7 @@ const draft = m.createEmptyPreset();
 const s1 = m.createEmptySetting(draft.settings);
 s1.name = "潮汐码头";
 s1.summary = "旧码头";
+s1.aliases = ["潮码头"];
 s1.public_facts[0].text = "亥时允许私船停靠";
 draft.settings.push(s1);
 
@@ -579,6 +580,7 @@ draft.opening.participant_keys = [];
 m.setNpcStatus(draft, 0, "active");
 assert.deepEqual(draft.opening.participant_keys, []);
 const reopened = m.normalizeLoadedPreset(m.serializePresetForSave(draft));
+assert.deepEqual(reopened.settings[0].aliases, ["潮码头"]);
 assert.equal(reopened.npcs[0].status, "active");
 assert.deepEqual(reopened.opening.participant_keys, []);
 m.setNpcStatus(draft, 0, "prepared");

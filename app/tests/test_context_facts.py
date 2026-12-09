@@ -680,6 +680,38 @@ def test_setting_retriever_limits_and_never_exposes_hidden_facts():
     assert all("hidden_facts" not in item for item in payload)
 
 
+@pytest.mark.parametrize("route", ["input", "location", "entity", "topic"])
+def test_setting_retrieval_matches_alias_by_route(route):
+    state = _state()
+    plan = ContextSearchPlan()
+    if route == "location":
+        state.scene.location = "暴风城"
+    elif route == "entity":
+        plan.intents = [ContextSearchIntent(
+            intent_id="i1", focus="entity", entities=[ContextSearchEntity(name="暴风城")],
+        )]
+    elif route == "topic":
+        plan.intents = [ContextSearchIntent(intent_id="i1", focus="topic", topics=["暴风城"])]
+    with open_world_setting_store() as store:
+        setting = WorldSetting(
+            kind="faction", name="暴风王国", aliases=["暴风城", "城"],
+            summary="王国的政务由王庭主持。", public_facts=["王庭设有书记官。"],
+            created_turn=0,
+        )
+        store.save(setting)
+        result = SettingRetriever(store).retrieve(
+            user_input="去暴风城" if route == "input" else "城里有什么？",
+            current_state=state,
+            search_plan=plan,
+        )
+    match, = result.settings
+    assert match.setting_id == setting.setting_id
+    assert match.matched_location == (route == "location")
+    assert match.matched_name_in_input == (route == "input")
+    assert match.matched_entities == (["暴风城"] if route == "entity" else [])
+    assert match.matched_topics == (["暴风城"] if route == "topic" else [])
+
+
 @pytest.mark.parametrize(("link", "mentioned", "expected_score"), [
     ("id", True, 0.35),
     ("faction", True, 0.35),

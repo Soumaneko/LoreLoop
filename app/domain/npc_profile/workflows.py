@@ -106,7 +106,7 @@ def prune_expired_transient_aliases(
     expired = [
         alias
         for alias, expiry in profile.transient_aliases.items()
-        if expiry < turn_index
+        if profile.has_formal_mention or expiry < turn_index
     ]
     for alias in expired:
         profile.transient_aliases.pop(alias, None)

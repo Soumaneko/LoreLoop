@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 from app.graph import confirmation_nodes
-from app.domain.npc_profile.workflows import NPCConfirmedTurnResult
+from app.domain.npc_profile.workflows import NPCConfirmedTurnResult, apply_confirmed_npc_turn
 from app.domain.core_memory import CoreMemory
 from app.tests.factories.director import make_current_state
 from app.tests.factories.stores import open_npc_profile_store
@@ -29,6 +29,7 @@ from app.domain.npc_profile.change_admission import admit_npc_batch_update
 from app.domain.npc_profile.changes import NPCBatchCoverage
 from app.domain.npc_profile.identity_resolver import ResolvedNpc
 from app.domain.npc_profile.schemas import NPCProfile
+from app.domain.npc_profile.selection import select_context_profiles
 from app.domain.npc_profile.turn_contract import NPCBatchUpdateEntry, NPCSceneSummaryDraft, ScalarStableChange
 from app.domain.scene_writer.schemas import NPCUsage
 from app.domain.scene_facts.schemas import (
@@ -216,7 +217,7 @@ def test_workflow_resolves_and_applies_to_store():
             gateway=gateway,  # type: ignore[arg-type]
             scene_facts=_facts(mentions=mentions),
             npc_usages=[NPCUsage(name="沈孤鸿", surfaces=["沈孤鸿", "沈二爷", "他"], presence=mentions[0].presence)],
-            evidence_documents=_evidence(),
+            evidence_documents=_evidence(_SCENE_TEXT.replace("沈二在", "沈二爷在")),
             current_state=_state(),
             turn_index=_TURN_INDEX,
             admitted_at=_ADMITTED_AT,
@@ -252,7 +253,7 @@ def test_mentioned_only_npc_excluded_from_batch_and_field_output():
             gateway=gateway,  # type: ignore[arg-type]
             scene_facts=_facts(mentions=mentions),
             npc_usages=[NPCUsage(name="沈孤鸿", surfaces=["沈孤鸿", "沈二爷", "他"], presence=mentions[0].presence)],
-            evidence_documents=_evidence(),
+            evidence_documents=_evidence(_SCENE_TEXT.replace("沈二在", "沈二爷在")),
             current_state=_state(),
             turn_index=_TURN_INDEX,
             admitted_at=_ADMITTED_AT,
@@ -264,9 +265,56 @@ def test_mentioned_only_npc_excluded_from_batch_and_field_output():
         profile = store.get_by_id("npc_001")
         assert profile is not None
         assert profile.role is None
-        assert "沈二爷" in profile.aliases
-        assert "他" not in profile.aliases
+        assert profile.aliases == []
+        assert profile.transient_aliases == {}
         assert result.saved_ids == [profile.npc_id]
+
+
+@pytest.mark.parametrize("reveal", ["治安官杜汉", "杜汉", None])
+def test_descriptive_recall_ends_on_first_formal_mention_or_expiry(reveal):
+    state = _state(participants=())
+    with open_npc_profile_store() as store:
+        profile = _profile(name="治安官杜汉")
+        store.upsert(profile)
+
+        def confirm(turn, text, surfaces):
+            usages = [
+                NPCUsage(name=profile.name, surfaces=surfaces, presence="appeared")
+            ] if surfaces else []
+            apply_confirmed_npc_turn(
+                npc_store=store, gateway=_gateway({"updates": []}), scene_facts=_facts(),
+                npc_usages=usages, current_state=state, user_input="", scene_text=text,
+                turn_index=turn, scene_id=_SCENE_ID,
+            )
+            return store.get_by_id(profile.npc_id)
+
+        def recall(text):
+            return select_context_profiles(
+                user_input=text, current_state=state, npc_store=store,
+            ).npc_profiles
+
+        hidden = confirm(2, "扛着镐的矿工点了点头。有人经过，他没有回头。",
+                         ["扛着镐的矿工", "有人", "他", "治安官杜汉"])
+        assert hidden.described_in_scene
+        assert not hidden.has_formal_mention
+        assert hidden.aliases == []
+        assert hidden.transient_aliases == {"扛着镐的矿工": 3, "有人": 3}
+        assert [npc.npc_id for npc in recall("去盯住那个矿工")] == [profile.npc_id]
+
+        if reveal is None:
+            assert confirm(3, "雨停了。", []).transient_aliases
+            visible = confirm(4, "天亮了。", [])
+            assert not visible.has_formal_mention
+        else:
+            visible = confirm(3, f"来人自称{reveal}。", ["来人", reveal])
+            assert visible.has_formal_mention
+            assert visible.aliases == (["杜汉"] if reveal == "杜汉" else [])
+            assert confirm(4, "来人又出现了。", ["来人"]).transient_aliases == {}
+            assert recall(reveal)
+        assert visible.described_in_scene
+        assert visible.transient_aliases == {}
+        assert not recall("去盯住那个矿工")
+        assert not recall("有人来了")
 
 
 def test_no_usage_never_scans_prose_into_batch():

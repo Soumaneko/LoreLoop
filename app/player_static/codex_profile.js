@@ -307,6 +307,8 @@ export function createCodexProfile({
     if (!setting) {
       appendCodexField(overview, "身份", profile.role);
       appendCodexField(overview, "所属", profile.faction);
+    } else {
+      appendCodexField(overview, "别名", profile.aliases?.join("、"));
     }
     const recent = !setting && (profile.last_scene_summary || profile.last_scene_turn != null);
     const text = setting ? profile.summary : recent ? profile.last_scene_summary : profile.appearance;

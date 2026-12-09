@@ -44,6 +44,7 @@ def _request(method, path, body=None, *, handler_class=player_server.DesktopPlay
 
 def test_user_preset_crud_and_export_import_round_trip(repository):
     payload = _preset_payload("auto")
+    payload["settings"][0]["aliases"] = [" 铜钟门 ", "铜钟门", "东门", ""]
     created = _body(_request("POST", BASE, payload))["data"]
     preset_id = created["id"]
     assert str(UUID(preset_id)) == preset_id
@@ -58,6 +59,7 @@ def test_user_preset_crud_and_export_import_round_trip(repository):
     export = _request("GET", f"{item}/export")
     assert export.recorded_headers["Content-Disposition"] == f'attachment; filename="opening-preset-{preset_id}.json"'
     document = _body(export)
+    assert document["settings"][0]["aliases"] == ["铜钟门"]
     assert document["npcs"][1]["hidden_secret"] == "夜里离队"
     assert _body(_request("POST", f"{BASE}/import", document))["data"]["preset"] == document
 

@@ -819,6 +819,7 @@ export function createPresetEditor({
       }, { placeholder: "最多 10 字" }), { required: true, note: "最多 10 字", errorPath: `${sp}.name` }),
       boundField("类型", selectInput(SETTING_KINDS, current.kind, (v) => { current.kind = v; render(); }), { required: true }),
       boundField("概要", textareaInput(current.summary, (v) => { current.summary = v; }, { rows: 2, placeholder: "用一两句话概括这项设定（最多 100 字）" }), { required: true, wide: true, note: "最多 100 字", errorPath: `${sp}.summary` }),
+      boundField("别名", textInput((current.aliases || []).join("，"), (v) => { current.aliases = v.split(/[，,]/); }, { placeholder: "正文中可能出现的别称，用逗号分隔" }), { wide: true, note: "用于别名曝光与正文高亮" }),
     );
 
     const renderFactList = (title, listKey, max) => {

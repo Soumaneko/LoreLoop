@@ -98,7 +98,12 @@ def initialization_fingerprint(
 ) -> str:
     payload = {"config": model_data(config), "campaign_setup": model_data(proposal)}
     if opening_preset is not None:
-        payload["opening_preset"] = opening_preset.model_dump(mode="json", exclude={"compiled_opening"})
+        preset_data = opening_preset.model_dump(mode="json", exclude={"compiled_opening"})
+        for setting in preset_data["settings"]:
+            if not setting["aliases"]:
+                # Preserve fingerprints made before the optional field existed.
+                del setting["aliases"]
+        payload["opening_preset"] = preset_data
     canonical = json.dumps(
         payload,
         ensure_ascii=False,

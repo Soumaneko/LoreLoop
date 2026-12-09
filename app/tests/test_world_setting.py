@@ -280,3 +280,60 @@ def test_setting_appears_in_text_preserves_unicode_single_char_rule():
     assert setting_appears_in_text("ß", "大桥下出现 SS 字样。".casefold()) is False
     assert setting_appears_in_text("ss", "大桥下出现 SS 字样。".casefold()) is True
     assert setting_appears_in_text("道", "知道大道说道。".casefold()) is False
+
+
+def test_setting_aliases_normalize_and_round_trip_through_store():
+    setting = _setting(aliases=[" 暴风城 ", "听潮院", "暴风城", "", " 闪金镇 "])
+    assert setting.aliases == ["暴风城", "闪金镇"]
+
+    store = open_world_setting_store()
+    store.save(setting)
+
+    loaded = store.get_by_id(setting.setting_id)
+    assert loaded == setting
+    assert loaded.aliases == ["暴风城", "闪金镇"]
+    store.close()
+
+
+@pytest.mark.parametrize("aliases", ["旧书库", [23]])
+def test_setting_aliases_require_a_list_of_strings(aliases):
+    with pytest.raises(ValueError, match="aliases"):
+        _setting(aliases=aliases)
+
+
+def test_setting_aliases_default_to_empty_for_legacy_payloads():
+    setting = WorldSetting.model_validate({
+        "kind": "location",
+        "name": "暴风王国",
+        "summary": "东部王国的王城。",
+        "public_facts": ["王城由石墙环绕。"],
+        "created_turn": 0,
+    })
+    assert setting.aliases == []
+
+
+def test_setting_matches_text_uses_stripped_name_and_aliases():
+    from app.domain.world_setting.schemas import (
+        setting_match_terms,
+        setting_matches_text,
+    )
+
+    setting = _setting(
+        name="暴风王国",
+        aliases=["暴风城", " 闪金镇 ", "城"],
+    )
+    assert setting_match_terms(setting) == ["暴风王国", "暴风城", "闪金镇"]
+    assert setting_matches_text(setting, "旅人从暴风城前往闪金镇。".casefold()) is True
+    assert setting_matches_text(setting, "王城守卫拦住了旅人。".casefold()) is False
+    assert setting_matches_text(setting, "进城的人很多。".casefold()) is False
+
+
+def test_setting_public_view_exposes_aliases_without_hidden_facts():
+    setting = _setting(aliases=["暴风城"])
+
+    view = setting.public_view()
+
+    assert view["aliases"] == ["暴风城"]
+    assert view["public_facts"] == setting.public_facts
+    assert "hidden_facts" not in view
+    assert "aliases" not in setting.director_view()

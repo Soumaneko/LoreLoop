@@ -45,7 +45,7 @@ def _seed_records():
             last_scene_summary="他在灰烬图书馆当众修好了被窃的木偶。",
             transient_aliases={"戴面具的旅人": 3},
             last_scene_turn=3,
-            name_hit_count=2,
+            described_in_scene=True,
         ))
     with runtime.stores.world_setting as store:
         store.save(WorldSetting(
@@ -165,9 +165,10 @@ def test_update_npc_public_fields_preserves_last_scene_record(campaign_runtime):
     result = update_player_record(
         "npc",
         npc_id,
-        {"role": "巡回木偶师"},
+        {"role": "巡回木偶师", "aliases": [" 木偶匠 ", "木偶匠", "埃利奥", ""]},
     )
     assert result["public"]["role"] == "巡回木偶师"
+    assert result["public"]["aliases"] == ["木偶匠"]
     assert result["public"]["last_scene_summary"] == "他在灰烬图书馆当众修好了被窃的木偶。"
     assert result["public"]["last_scene_turn"] == 3
     # 提交 last-scene pair 属于未知字段，被拒绝。
@@ -203,9 +204,49 @@ def test_update_npc_rejects_director_fields_in_general_and_blank_name(campaign_r
     with pytest.raises(ClientValidationError, match="名称不能为空"):
         update_player_record("npc", npc_id, {"name": "  "})
 
+
+@pytest.mark.parametrize("retained_hits", [0, 2])
+def test_removing_legacy_npc_alias_clears_its_formal_hits(campaign_runtime, retained_hits):
+    with campaign_runtime.uow() as uow:
+        npc_id = uow.npc_profile.upsert(NPCProfile(
+            name="加里克", aliases=["有人", "Garrick"],
+            alias_hit_counts={"有人": 5, "Garrick": retained_hits},
+        ))
+
+    update_player_record("npc", npc_id, {"aliases": ["GARRICK"]})
+
+    with campaign_runtime.uow() as uow, uow.transaction(immediate=False) as conn:
+        saved = uow.npc_profile.get_by_id(npc_id)
+        assert saved.has_formal_mention == bool(retained_hits)
+        raw_counts, = conn.execute(
+            "SELECT alias_hit_counts_json FROM npc_profiles WHERE id = ?", (npc_id,),
+        ).fetchone()
+        assert json.loads(raw_counts) == {"GARRICK": retained_hits}
+    assert load_player_records()["npc_profiles"][0]["id"] == npc_id
+
+
+def test_legacy_orphaned_hit_does_not_block_npc_description_recall(campaign_runtime):
+    with campaign_runtime.uow() as uow, uow.transaction() as conn:
+        npc_id = uow.npc_profile.upsert(NPCProfile(
+            name="加里克", transient_aliases={"扛着镐的矿工": 3},
+        ))
+        conn.execute(
+            "UPDATE npc_profiles SET alias_hit_counts_json = ? WHERE id = ?",
+            (json.dumps({"有人": 5}), npc_id),
+        )
+        saved = uow.npc_profile.get_by_id(npc_id)
+        assert saved.recall_aliases == ["扛着镐的矿工"]
+    assert load_player_records()["npc_profiles"][0]["id"] == npc_id
+
+
 def test_update_setting_rejects_hidden_facts_in_general_and_unknown_fields(campaign_runtime):
     _seed_records()
     setting_id = load_player_records(view="advanced")["world_settings"][0]["id"]
+    updated = update_player_record("setting", setting_id, {
+        "aliases": [" 旧书库 ", "旧书库", "灰烬图书馆", ""],
+    })
+    assert updated["fields"]["aliases"] == ["旧书库"]
+    assert load_player_records()["world_settings"][0]["fields"]["aliases"] == ["旧书库"]
     with pytest.raises(ValueError, match="Setting general fields only"):
         update_player_record("setting", setting_id, {"hidden_facts": ["机密"]})
     with pytest.raises(ValueError, match="Setting advanced fields only"):

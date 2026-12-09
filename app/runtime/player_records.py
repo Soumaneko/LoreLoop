@@ -5,6 +5,7 @@ from pydantic import ValidationError
 from typing import Any
 
 from app.core.client_error import ClientValidationError
+from app.core.text import normalize_compact_key
 from app.core.time import utc_now
 from app.domain.npc_profile.schemas import NPCProfile
 from app.domain.world_setting.schemas import WorldSetting
@@ -19,6 +20,7 @@ _CONTINUITY_EDITABLE_FIELDS = {
 _CONTINUITY_NULLABLE_FIELDS = {"location"}
 _NPC_PUBLIC_FIELDS = {
     "name",
+    "aliases",
     "role",
     "appearance",
     "personality_trait",
@@ -33,7 +35,7 @@ _NPC_NULLABLE_FIELDS = {
     "faction",
     "last_known_location",
 }
-_NPC_LIST_FIELDS = {"known_abilities"}
+_NPC_LIST_FIELDS = {"aliases", "known_abilities"}
 _NPC_ADVANCED_DIRECTOR_FIELDS = {
     "core_motivation",
     "hidden_secret",
@@ -50,16 +52,19 @@ _NPC_ADVANCED_NULLABLE_FIELDS = {
 }
 _SETTING_GENERAL_FIELDS = {
     "name",
+    "aliases",
     "summary",
     "public_facts",
 }
 _SETTING_ADVANCED_FIELDS = {
     "name",
+    "aliases",
     "summary",
     "public_facts",
     "hidden_facts",
 }
 _SETTING_LIST_FIELDS = {
+    "aliases",
     "public_facts",
     "hidden_facts",
     "related_setting_ids",
@@ -208,9 +213,7 @@ def load_player_events() -> dict[str, Any]:
 
 
 def _npc_has_appeared(profile) -> bool:
-    if profile.name_hit_count > 0:
-        return True
-    return any(count > 0 for count in profile.alias_hit_counts.values())
+    return profile.has_formal_mention or profile.described_in_scene
 
 
 def _npc_profile_record(profile, *, view: str) -> dict[str, Any]:
@@ -372,6 +375,16 @@ def _update_npc_profile(
             })
         except ValidationError as exc:
             raise ClientValidationError("人物档案字段格式不合法，请检查名称、列表和字段长度。") from exc
+        if "aliases" in payload or "name" in payload:
+            seen = {normalize_compact_key(merged.name)}
+            aliases = []
+            for alias in merged.aliases:
+                clean = alias.strip()
+                key = normalize_compact_key(clean)
+                if key and key not in seen:
+                    aliases.append(clean)
+                    seen.add(key)
+            merged.aliases = aliases
         _validate_npc_name_conflicts(store, npc_id, merged)
         store.upsert(merged)
         saved = store.get_by_id(npc_id)
@@ -384,15 +397,15 @@ def _update_npc_profile(
 
 def _validate_npc_name_conflicts(store, npc_id: str, update: NPCProfile) -> None:
     keys = {
-        update.name.strip().casefold(),
-        *[alias.strip().casefold() for alias in update.aliases],
+        normalize_compact_key(update.name),
+        *(normalize_compact_key(alias) for alias in update.aliases),
     }
     for other in store.list_all(active_only=False):
         if other.npc_id == npc_id:
             continue
         other_keys = {
-            other.name.strip().casefold(),
-            *[alias.strip().casefold() for alias in other.aliases],
+            normalize_compact_key(other.name),
+            *(normalize_compact_key(alias) for alias in other.aliases),
         }
         if keys & other_keys:
             raise ClientValidationError(

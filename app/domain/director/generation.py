@@ -532,7 +532,7 @@ def _validate_introduce_npc(
                 )
             alias_keys = {
                 normalize_compact_key(a)
-                for a in [*p.aliases, *p.transient_aliases.keys()]
+                for a in [*p.aliases, *p.recall_aliases]
             }
             if compact_name in alias_keys:
                 raise DirectorRequestRejected(

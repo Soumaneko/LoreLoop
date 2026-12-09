@@ -1,3 +1,4 @@
+import hashlib
 import json
 
 import pytest
@@ -130,6 +131,8 @@ def test_authored_opening_has_immutable_baseline_and_independent_assets(
     payload = _preset_payload("authored")
     inventory = [{"name": "铜钥匙", "quantity": 2}, {"name": "干粮", "quantity": 1}]
     payload["opening"]["resources"] = {"inventory": inventory}
+    payload["settings"][0]["aliases"] = ["铜钟门"]
+    payload["opening"]["scene_text"] = payload["opening"]["scene_text"].replace("东门", "铜钟门")
     payload["opening"]["scene_text"] = payload["opening"]["scene_text"].replace("敲了敲铜钟", "说自己刚成为城门队长，随后敲了敲铜钟")
     active = {**payload["events"][0], "key": "watch", "status": "hidden", "opening_hook_ids": ["steps"]}
     payload["events"].append(active)
@@ -161,6 +164,8 @@ def test_authored_opening_has_immutable_baseline_and_independent_assets(
     with campaign_runtime.uow() as uow:
         event, = uow.prepared_event.list_available()
         first_setting, = uow.world_setting.list_all()
+        assert first_setting.aliases == ["铜钟门"]
+        assert first_setting.hit_count == 1
         draft, = uow.director_npc.list_prepared()
         active_event, = uow.director_event.list_all()
         consumed, = active_event.hook_pool
@@ -267,6 +272,17 @@ def test_generated_opening_reuses_frozen_context_and_installs_only_on_confirmati
     with pytest.raises(RuntimeError, match="opening failed"):
         list(initialization_graph.initialization_stream({}))
     assert campaign_runtime.initialization.load().opening_preset.settings[0].public_facts[0].text == "门前挂铜钟。"
+    record_path = campaign_runtime.paths.initialization_json
+    legacy = json.loads(record_path.read_text(encoding="utf-8"))
+    for setting in legacy["opening_preset"]["settings"]:
+        del setting["aliases"]
+    frozen = {key: legacy[key] for key in ("config", "campaign_setup", "opening_preset")}
+    frozen["opening_preset"] = {
+        key: value for key, value in frozen["opening_preset"].items() if key != "compiled_opening"
+    }
+    legacy_bytes = json.dumps(frozen, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    assert legacy["fingerprint"] == hashlib.sha256(legacy_bytes).hexdigest()
+    record_path.write_text(json.dumps(legacy, ensure_ascii=False), encoding="utf-8")
     preset_manager.switch(other_save.save_id)
     assert campaign_runtime.initialization.load() is None
     preset_manager.switch(saved.save_id)

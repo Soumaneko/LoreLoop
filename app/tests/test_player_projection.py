@@ -201,11 +201,13 @@ def test_text_highlights_exclude_single_char_settings_and_prefer_npc_on_collisio
         store.upsert(NPCProfile(
             name="商会",
             role="行商首领",
+            transient_aliases={"扛着镐的矿工": 2},
         ))
     with runtime.stores.world_setting as store:
-        store.save(WorldSetting(
+        setting_id = store.save(WorldSetting(
             kind="lore",
             name="道",
+            aliases=["大道遗训", "法"],
             summary="修行之途。",
             public_facts=["道法自然。"],
             created_turn=1,
@@ -220,12 +222,15 @@ def test_text_highlights_exclude_single_char_settings_and_prefer_npc_on_collisio
 
     items = _project_text_highlights(
         runtime,
-        texts=["他知晓商会收税的规矩，也听闻道法自然的道理。"],
+        texts=["扛着镐的矿工听说了商会的规矩，也听闻道法自然与大道遗训。"],
         player_name="莱尔",
     )
 
     surfaces = {item["surface"]: item for item in items}
     assert "道" not in surfaces
+    assert "法" not in surfaces
+    assert "扛着镐的矿工" not in surfaces
+    assert surfaces["大道遗训"]["profile"]["setting_id"] == setting_id
     assert surfaces["商会"]["kind"] == "npc"
     assert not any(
         item["kind"] == "setting"
@@ -235,7 +240,7 @@ def test_text_highlights_exclude_single_char_settings_and_prefer_npc_on_collisio
 
     again = _project_text_highlights(
         runtime,
-        texts=["他知晓商会收税的规矩，也听闻道法自然的道理。"],
+        texts=["扛着镐的矿工听说了商会的规矩，也听闻道法自然与大道遗训。"],
         player_name="莱尔",
     )
     assert [item["surface"] for item in again] == [item["surface"] for item in items]

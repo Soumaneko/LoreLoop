@@ -35,14 +35,16 @@ def select_context_profiles(
     action_profiles: list[NPCProfile] = []
     profiles: list[NPCProfile] = []
     for profile in npc_store.list_all():
-        aliases = [*profile.aliases, *profile.transient_aliases]
+        aliases = [*profile.aliases, *profile.recall_aliases]
         if _profile_in_names(action_keys, profile.name, aliases):
             action_profiles.append(profile)
         matched = _profile_in_names(
             explicit_names,
             profile.name,
             aliases,
-        ) or _profile_mentioned(text, profile.name, aliases)
+        ) or _profile_mentioned(text, profile.name, aliases) or any(
+            _points_to_description(text, alias) for alias in profile.recall_aliases
+        )
         if not matched:
             continue
         profiles.append(profile)
@@ -72,10 +74,18 @@ def _profile_mentioned(user_input: str, name: str, aliases: list[str]) -> bool:
     )
 
 
+def _points_to_description(user_input: str, alias: str) -> bool:
+    # Match abbreviated player references like “那个矿工” for “扛着镐的矿工”.
+    _, separator, noun = normalize_compact_key(alias).rpartition("的")
+    return bool(separator and len(noun) >= 2 and any(
+        f"{prefix}{noun}" in user_input for prefix in ("那个", "这个", "那位", "这位")
+    ))
+
+
 def _profile_texts(profile: NPCProfile) -> list[str]:
     return [
         normalize_compact_key(value)
-        for value in [profile.name, *profile.aliases, *profile.transient_aliases]
+        for value in [profile.name, *profile.aliases, *profile.recall_aliases]
         if normalize_compact_key(value)
     ]
 

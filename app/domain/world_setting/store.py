@@ -5,6 +5,9 @@ import sqlite3
 
 from app.core.text import normalize_compact_key
 from app.runtime.sqlite import (
+    LEGACY_WORLD_SETTING_SCHEMA_VERSION,
+    WORLD_SETTING_SCHEMA_VERSION,
+    ensure_column,
     ensure_schema_version,
     transaction,
 )
@@ -17,15 +20,41 @@ class WorldSettingStore:
         self._conn = conn
         self._owns_connection = owns_connection
         if initialize:
-            self._init_tables()
+            with transaction(self._conn):
+                self._init_tables()
+
+    def _current_schema_version(self) -> int | None:
+        versions_table = self._conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            ("schema_versions",),
+        ).fetchone()
+        if versions_table is None:
+            return None
+        row = self._conn.execute(
+            "SELECT version FROM schema_versions WHERE component = ?",
+            ("world_setting",),
+        ).fetchone()
+        return int(row["version"]) if row is not None else None
 
     def _init_tables(self) -> None:
+        persisted_version = self._current_schema_version()
+        if persisted_version not in {None, LEGACY_WORLD_SETTING_SCHEMA_VERSION, WORLD_SETTING_SCHEMA_VERSION}:
+            raise RuntimeError(
+                "Unsupported world_setting database schema: "
+                f"expected {WORLD_SETTING_SCHEMA_VERSION}, got {persisted_version}"
+            )
+        migrating = persisted_version == LEGACY_WORLD_SETTING_SCHEMA_VERSION
+        if migrating and self._conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='world_settings'"
+        ).fetchone() is None:
+            raise RuntimeError("campaign.db is missing the world_settings table")
         self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS world_settings (
                 setting_id TEXT PRIMARY KEY,
                 kind TEXT NOT NULL,
                 name TEXT NOT NULL,
+                aliases_json TEXT NOT NULL DEFAULT '[]',
                 normalized_name TEXT NOT NULL UNIQUE,
                 summary TEXT NOT NULL,
                 public_facts_json TEXT NOT NULL,
@@ -38,10 +67,18 @@ class WorldSettingStore:
             )
             """
         )
+        if migrating:
+            ensure_column(
+                self._conn,
+                "world_settings",
+                "aliases_json",
+                "TEXT NOT NULL DEFAULT '[]'",
+            )
         expected_columns = {
             "setting_id",
             "kind",
             "name",
+            "aliases_json",
             "normalized_name",
             "summary",
             "public_facts_json",
@@ -68,8 +105,12 @@ class WorldSettingStore:
             ON world_settings(kind, created_turn, setting_id)
             """
         )
-        ensure_schema_version(self._conn, "world_setting", 12)
-        self._conn.commit()
+        ensure_schema_version(
+            self._conn,
+            "world_setting",
+            WORLD_SETTING_SCHEMA_VERSION,
+            exact=not migrating,
+        )
 
     def save(self, setting: WorldSetting) -> str:
         self._require_related_settings(setting.related_setting_ids)
@@ -93,17 +134,18 @@ class WorldSettingStore:
             self._conn.execute(
                 """
                 INSERT INTO world_settings (
-                    setting_id, kind, name, normalized_name, summary,
+                    setting_id, kind, name, aliases_json, normalized_name, summary,
                     public_facts_json, hidden_facts_json,
                     related_setting_ids_json, created_turn, created_at, updated_at,
                     hit_count
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     setting.setting_id,
                     setting.kind,
                     setting.name,
+                    json.dumps(setting.aliases, ensure_ascii=False),
                     normalize_compact_key(setting.name),
                     setting.summary,
                     json.dumps(setting.public_facts, ensure_ascii=False),
@@ -128,14 +170,15 @@ class WorldSettingStore:
                 self._conn.execute(
                     """
                     UPDATE world_settings
-                    SET kind = ?, name = ?, normalized_name = ?, summary = ?,
-                        public_facts_json = ?, hidden_facts_json = ?,
+                    SET kind = ?, name = ?, aliases_json = ?, normalized_name = ?,
+                        summary = ?, public_facts_json = ?, hidden_facts_json = ?,
                         related_setting_ids_json = ?, updated_at = ?
                     WHERE setting_id = ?
                     """,
                     (
                         updated.kind,
                         updated.name,
+                        json.dumps(updated.aliases, ensure_ascii=False),
                         normalize_compact_key(updated.name),
                         updated.summary,
                         json.dumps(updated.public_facts, ensure_ascii=False),
@@ -204,6 +247,7 @@ class WorldSettingStore:
             setting_id=row["setting_id"],
             kind=row["kind"],
             name=row["name"],
+            aliases=json.loads(row["aliases_json"] or "[]"),
             summary=row["summary"],
             public_facts=json.loads(row["public_facts_json"] or "[]"),
             hidden_facts=json.loads(row["hidden_facts_json"] or "[]"),

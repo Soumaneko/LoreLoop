@@ -8,6 +8,8 @@ from typing import Iterator
 
 
 DEFAULT_BUSY_TIMEOUT_MS = 5_000
+LEGACY_WORLD_SETTING_SCHEMA_VERSION = 12
+WORLD_SETTING_SCHEMA_VERSION = 13
 SUPPORTED_SCHEMA_VERSIONS = {
     "confirmation": 1,
     "confirmed_history": 1,
@@ -21,7 +23,7 @@ SUPPORTED_SCHEMA_VERSIONS = {
     "event_creative_decks": 1,
     "scene_summary": 1,
     "short_term_memory": 5,
-    "world_setting": 12,
+    "world_setting": WORLD_SETTING_SCHEMA_VERSION,
 }
 
 _savepoint_counter = 0

@@ -1088,8 +1088,11 @@ no longer discovers people, classifies aliases, or decides participation.
 `resolve_npc_identities` associates archive names directly with formal profiles
 and attaches the extracted evidence. It does not match surfaces to other profiles,
 scan prose for additional people, or create unmatched candidates. The NPC updater
-merges reported surfaces into profile aliases for both presence types (common
-pronouns remain in the receipt but are excluded from the archive name index).
+archives reported surfaces found in accepted prose for both presence types.
+Confirmed fragments of the formal name, at least two characters within a name
+segment, may become permanent aliases. Authored and player-edited aliases remain
+permanent. Other surfaces, excluding common pronouns, may be retained only while
+the character has no confirmed formal-name or permanent-alias hit.
 The batch model's existing npc_id/name/current/facts/evidence projection is retained,
 with `surfaces` added to make the identity mapping explicit. Only appeared people
 enter the existing field-update call; its output and paragraph evidence rules are
@@ -1253,10 +1256,17 @@ claiming a delta; relation ranking
 uses node-evidence support before trigger tier and recency (recency only as an
 equal-quality tie-break), per the §8.1 contract.
 
-CurrentState participant matching, canonical names, aliases, and transient
-aliases drive profile selection. `name_hit_count` and per-alias hit counters mark
-whether a profile has appeared in confirmed prose; transient aliases left behind
-by renames are pruned automatically after a few turns.
+CurrentState participants, canonical names and permanent aliases drive profile
+selection. Until a formal name or permanent alias is first confirmed in prose,
+temporary descriptions can also select the profile, including abbreviated player
+references such as “那个矿工” for “扛着镐的矿工”. Entries written at T expire
+after confirmation of T+2 unless refreshed. The first formal hit clears them
+immediately and disables subsequent writes and recall through temporary aliases.
+A description-only appearance can make the profile visible in the records drawer
+after its temporary terms expire. The name and permanent-alias counters continue
+to track formal mentions, and only permanent terms are eligible for highlighting.
+Only current permanent aliases can count as formal mentions. Removing an alias
+drops its count and preserves the NPC's recorded appearance.
 
 Every profile has a persistent disclosure level
 `remote < face_to_face < intimate`. Remote exposes identity plus the
@@ -1717,18 +1727,21 @@ Setting.
 
 - kind: `faction | location | item | lore`;
 - unique name (at most 10 characters) and summary (at most 100 characters);
+- optional aliases supplied by an opening preset or configured in the records
+  drawer;
 - public and Director-visible hidden facts, each at most 100 characters;
 - optional explicit relationships to existing Settings;
-- creation turn, timestamps, and a persistent exact-name `hit_count`.
+- creation turn, timestamps, and a persistent `hit_count`.
 
 Settings are static in the current contract. They are created by the Opening
 Setting flow or confirmation Director through the same specialist Setting
 Creator; ordinary scene text never semantically extracts, creates, or evolves a
-Setting. Confirmation does perform one deterministic appearance operation: when
-an eligible Setting name occurs in accepted scene text, its `hit_count` is
-incremented once for that turn. A Setting created later in the same confirmation
-is initialized with `hit_count=1` if its generated name already occurs in the
-accepted text.
+Setting. When an eligible Setting name or alias occurs in accepted scene text,
+its `hit_count` is incremented once for that turn. A Setting created later in the
+same confirmation starts with `hit_count=1` if its generated name already occurs
+in the accepted text. The Setting Creator leaves aliases empty. Old saves load
+with empty Setting aliases and retain their existing counts. The same eligible
+terms link current and historical prose to the public Setting card.
 
 Static Fact strings remain the canonical Setting storage format. Event selection
 assigns IDs only in its input projection. Before a later Event is instantiated,
@@ -1738,11 +1751,13 @@ their `fact_id`; unused Facts remain `{fact_id, content}`. This preserves factua
 context while preventing the same Setting Fact from grounding multiple Events.
 
 During generation, a deterministic SettingRetriever may admit at most four
-relevant Settings into retrieved context as public views only. An organization's
-public text may omit its individual agents. Retrieval therefore follows exact
+relevant Settings into retrieved context as public views only. Authored aliases
+can match the player's text, current location, search entities, or search topics.
+An organization's public text may omit its individual agents. Retrieval follows exact
 NPC source Setting IDs or full faction names in addition to its text routes.
 Both retrieval paths share one internal NPC input. The history search plan uses
-permanent aliases, and the Setting lookup also matches transient aliases.
+permanent NPC aliases, and Setting lookup can also match the temporary NPC
+aliases of a character without a formal hit.
 A focus NPC named in the input, a retrieval topic, or a parsed action gives a
 linked Setting a single 0.35 bonus. Links from bystanders share the existing
 0.15-per-person presence channel, capped at two people and deduplicated across
@@ -2456,9 +2471,9 @@ API accepts the requested view, defaulting to `general`, and validates the
 view and editable fields. The shared Director generation/confirmation quality
 flow runs in both modes:
 
-- general lists only NPCs with a positive name/alias hit count and Settings with
-  `hit_count>0`; it exposes editable NPC public content and Setting
-  `name/summary/public_facts`;
+- general lists NPCs with a recorded appearance and Settings with
+  `hit_count>0`; it exposes editable NPC public content including aliases, and
+  Setting `name/aliases/summary/public_facts`;
 - advanced lists all NPCs and Settings, additionally exposing editable NPC
   motivation/secret/behavior/note fields and Setting `hidden_facts`;
 - the `last_scene_summary`/`last_scene_turn` pair is a program + evidence driven

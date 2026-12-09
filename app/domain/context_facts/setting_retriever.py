@@ -11,6 +11,7 @@ from app.domain.context_facts.schemas import (
 )
 from app.domain.current_state import CurrentState
 from app.domain.world_setting import WorldSettingStore
+from app.domain.world_setting.schemas import setting_match_terms
 
 
 class SettingRetriever:
@@ -82,10 +83,11 @@ class SettingRetriever:
         for setting in settings:
             name = setting.name.strip().casefold()
             public_text = " ".join(
-                [setting.name, setting.summary, *setting.public_facts]
+                [setting.name, *setting.aliases, setting.summary, *setting.public_facts]
             ).casefold()
-            matched_location = bool(name == location)
-            matched_name_in_input = bool(name and name in user_text)
+            names = {name, *(term.casefold() for term in setting_match_terms(setting))}
+            matched_location = location in names
+            matched_name_in_input = any(term and term in user_text for term in names)
             matched_entities = sorted({
                 term for term in entity_terms
                 if term and term in public_text

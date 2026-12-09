@@ -44,6 +44,7 @@ from app.domain.npc_profile.identity_resolver import (
     NpcIdentityResolution,
     ResolvedNpc,
     archive_alias_surfaces,
+    is_name_fragment,
     resolve_npc_identities,
     surface_is_known,
 )
@@ -626,17 +627,50 @@ def apply_npc_batch_update(
 
     saved_ids: list[str] = []
     by_id = {profile.npc_id: profile for profile in profiles}
+    paragraphs = [document.text.casefold() for document in current_evidence.values()]
+    confirmed_surfaces = {
+        item.npc_id: [
+            surface.strip() for surface in item.primary_surfaces
+            if surface.strip() and any(surface.strip().casefold() in text for text in paragraphs)
+        ]
+        for item in resolution.resolved
+    }
     for item in resolution.resolved:
         profile = by_id[item.npc_id]
         aliases = list(profile.aliases)
         known = {normalize_compact_key(value) for value in [profile.name, *aliases]}
-        for surface in archive_alias_surfaces(item.primary_surfaces):
+        surfaces = archive_alias_surfaces(confirmed_surfaces[item.npc_id])
+        for surface in surfaces:
             key = normalize_compact_key(surface)
-            if key and key not in known:
-                aliases.append(surface.strip())
+            if key not in known and is_name_fragment(surface, profile.name):
+                aliases.append(surface)
                 known.add(key)
-        if aliases != profile.aliases:
-            profile = profile.model_copy(update={"aliases": aliases})
+        formal_mention = profile.has_formal_mention or any(
+            normalize_compact_key(surface) in known
+            for surface in confirmed_surfaces[item.npc_id]
+        )
+        transient = {}
+        if not formal_mention:
+            by_key = {
+                normalize_compact_key(alias): (alias, expiry)
+                for alias, expiry in profile.transient_aliases.items()
+            }
+            for surface in surfaces:
+                key = normalize_compact_key(surface)
+                _, expiry = by_key.get(key, (surface, turn_index + 1))
+                by_key[key] = (surface, max(expiry, turn_index + 1))
+            transient = dict(by_key.values())
+        described = profile.described_in_scene or bool(transient and surfaces)
+        if (
+            aliases != profile.aliases
+            or transient != profile.transient_aliases
+            or described != profile.described_in_scene
+        ):
+            profile = profile.model_copy(update={
+                "aliases": aliases,
+                "transient_aliases": transient,
+                "described_in_scene": described,
+            })
             saved_ids.append(npc_store.upsert(profile))
             by_id[item.npc_id] = profile
     profiles = list(by_id.values())
@@ -682,9 +716,7 @@ def apply_npc_batch_update(
         if profile is None:
             continue
         seen_surfaces: set[str] = set()
-        for surface in [
-            *item.primary_surfaces,
-        ]:
+        for surface in confirmed_surfaces[item.npc_id]:
             surface_key = normalize_compact_key(surface)
             if not surface_key or surface_key in seen_surfaces:
                 continue

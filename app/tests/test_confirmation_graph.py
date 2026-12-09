@@ -144,7 +144,8 @@ def test_only_selection_summaries_append_current_turn_summary():
     assert prepared["active_continuity_items"] == []
 
 
-def test_setting_appearance_node_dry_run_and_prevents_double_count(tmp_path):
+@pytest.mark.parametrize("name_in_prose", ["", "灰烬图书馆"])
+def test_setting_appearance_node_dry_run_and_prevents_double_count(tmp_path, name_in_prose):
     from app.domain.world_setting import WorldSetting
 
     db_path = tmp_path / "world_settings.db"
@@ -152,6 +153,7 @@ def test_setting_appearance_node_dry_run_and_prevents_double_count(tmp_path):
         library = WorldSetting(
             kind="location",
             name="灰烬图书馆",
+            aliases=["旧书库"],
             summary="一座石砌图书馆。",
             public_facts=["对登记学者开放。"],
             created_turn=1,
@@ -169,7 +171,7 @@ def test_setting_appearance_node_dry_run_and_prevents_double_count(tmp_path):
     connection = connect_sqlite(db_path)
     state = {
         "write_db": True,
-        "effective_scene_text": "莱尔走进了灰烬图书馆的借阅室。",
+        "effective_scene_text": f"莱尔走进了旧书库。旧书库开放。{name_in_prose}",
         "cache": {},
         "runtime_services": SimpleNamespace(
             stores=SimpleNamespace(

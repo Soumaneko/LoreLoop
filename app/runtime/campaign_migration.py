@@ -19,6 +19,7 @@ from app.domain.scene_summary.store import SceneSummaryStore
 from app.domain.short_term_memory.schemas import ShortTermMemoryStore
 from app.domain.world_setting.store import WorldSettingStore
 from app.runtime.sqlite import (
+    LEGACY_WORLD_SETTING_SCHEMA_VERSION,
     SUPPORTED_SCHEMA_VERSIONS,
     connect_sqlite,
 )
@@ -95,24 +96,33 @@ _OPTIONAL_STORES = {
 
 
 def prepare_existing_database(path: Path, *, check_foreign_keys: bool = True) -> None:
-    missing = _validate_database(path, check_foreign_keys=check_foreign_keys)
-    if missing:
+    missing, migrate_setting = _validate_database(path, check_foreign_keys=check_foreign_keys)
+    if not missing and not migrate_setting:
+        return
+    try:
         with closing(connect_sqlite(path)) as conn:
+            if migrate_setting:
+                with conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    WorldSettingStore(conn)
             for component in missing:
                 conn.execute("BEGIN IMMEDIATE")
                 _OPTIONAL_STORES[component][1](conn)
+    except sqlite3.Error as exc:
+        raise RuntimeError(str(exc)) from exc
 
 
 def validate_campaign_database(path: Path) -> None:
     _validate_database(path, check_foreign_keys=True)
 
 
-def _validate_database(path: Path, *, check_foreign_keys: bool) -> set[str]:
+def _validate_database(path: Path, *, check_foreign_keys: bool) -> tuple[set[str], bool]:
     """Inspect without initializing or repairing the database under validation."""
     conn = None
     try:
         conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
         versions = dict(conn.execute("SELECT component, version FROM schema_versions"))
+        migrate_setting = False
         for component, expected in SUPPORTED_SCHEMA_VERSIONS.items():
             if component not in versions:
                 if component in _OPTIONAL_STORES:
@@ -120,7 +130,10 @@ def _validate_database(path: Path, *, check_foreign_keys: bool) -> set[str]:
                 raise RuntimeError(
                     f"campaign.db is missing schema version for {component!r}"
                 )
-            if int(versions[component]) != expected:
+            version = int(versions[component])
+            if component == "world_setting" and version == LEGACY_WORLD_SETTING_SCHEMA_VERSION:
+                migrate_setting = True
+            elif version != expected:
                 raise RuntimeError(
                     f"campaign.db schema version for {component!r} is "
                     f"{versions[component]}, expected {expected}"
@@ -138,7 +151,7 @@ def _validate_database(path: Path, *, check_foreign_keys: bool) -> set[str]:
             raise RuntimeError(
                 f"campaign.db failed quick_check: {quick[0] if quick else 'no result'}"
             )
-        return _OPTIONAL_STORES.keys() - versions.keys()
+        return _OPTIONAL_STORES.keys() - versions.keys(), migrate_setting
     except Exception as exc:
         # Normalize to RuntimeError for callers expecting it
         if isinstance(exc, RuntimeError):

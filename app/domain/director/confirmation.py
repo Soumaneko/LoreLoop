@@ -75,7 +75,7 @@ from app.domain.npc_profile.selection import (
 )
 from app.domain.scene_summary.schemas import SceneSummary
 from app.domain.world_setting.creator import WorldSettingCreator
-from app.domain.world_setting.schemas import WorldSetting, setting_appears_in_text
+from app.domain.world_setting.schemas import WorldSetting, setting_matches_text
 from app.runtime.director_mutation import (
     DirectorPendingActorBinding,
     DirectorPendingMutationPlan,
@@ -235,7 +235,7 @@ class DirectorConfirmationExecutor:
             # The appearance node has already run for this scene.
             folded_text = self._scene_text.casefold()
             for setting in plan.settings:
-                if setting_appears_in_text(setting.name, folded_text):
+                if setting_matches_text(setting, folded_text):
                     setting.hit_count = 1
             if executions.executions:
                 apply_director_mutations(plan, self._stores)

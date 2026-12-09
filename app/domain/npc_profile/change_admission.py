@@ -424,10 +424,10 @@ def _resolve_participants(
     for profile in identities:
         if any(
             normalize_compact_key(value) == player
-            for value in [profile.name, *profile.aliases, *profile.transient_aliases]
+            for value in [profile.name, *profile.aliases, *profile.recall_aliases]
         ):
             continue
-        for value in [profile.name, *profile.aliases, *profile.transient_aliases]:
+        for value in [profile.name, *profile.aliases, *profile.recall_aliases]:
             key = normalize_compact_key(value)
             if key:
                 index.setdefault(key, {})[profile.npc_id] = profile
