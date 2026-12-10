@@ -282,6 +282,9 @@ def _validate_operation(
     valid_evidence_ids: set[str],
     active_item_ids: set[str],
 ) -> list[str]:
+    if operation.operation == "cancel":
+        return ["cancel is unsupported in projection output. Use resolve to close an item."]
+
     errors: list[str] = []
     unknown_evidence = set(operation.evidence_ids) - valid_evidence_ids
     if unknown_evidence:

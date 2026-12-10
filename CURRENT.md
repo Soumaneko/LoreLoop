@@ -1015,8 +1015,10 @@ accumulating new entities across valid updates. A null update location or
 deadline means unchanged; only a non-null value replaces the stored value. The
 Projector sees the complete active snapshot
 including premise and current state; it does not receive old lifecycle logs or
-old raw evidence. If the confirmed turn is unrelated or makes no substantive
-change, the correct projection is `operations=[]`.
+old raw evidence. Each turn, the Projector checks the active ledger for items
+whose tracking purpose has ended, including items superseded by later events.
+Creation and updates require a substantive change in the confirmed scene. If
+no operation is warranted, it returns an empty array.
 
 Creation remains evidence-gated and additionally requires bounded scope: an
 item tracks one concrete matter with an observable completion, release, or
@@ -1025,14 +1027,17 @@ and indefinitely recurring duties are not Continuity. The Projector must not
 invent smaller phase items by decomposing such a goal; a phase item is created
 only when the confirmed turn itself explicitly establishes it and it
 independently meets the normal creation threshold.
+Routine transitions and temporary tactics stay in scene history. New leads,
+targets, and steps in the same causal thread update the active item and add any
+new entities to it.
 
 On confirmation, one `ContinuityProjector` call receives the current turn's
 deterministically prepared history documents and the complete active ledger,
-then outputs a top-level JSON array of `create`, `update`, `resolve`, or `cancel`
-operations. The wire contract has no single-field object envelope; after the
-array and every discriminated-union item pass schema validation, the Projector
-places the validated operations in the internal projection value used by the
-confirmation pipeline. Finalization first writes those documents to Confirmed
+then outputs a top-level JSON array of `create`, `update`, or `resolve`
+operations. The Projector validates each operation before passing it to
+confirmation. Internal projections still support legacy `cancel` operations,
+and old `cancelled` items and their closing evidence remain accessible in
+records and history retrieval. Finalization writes the documents to Confirmed
 History, then `ContinuityService`
 validates every referenced evidence ID against that turn's persisted
 scene-paragraph documents before applying the operations. Each applied
@@ -2627,10 +2632,12 @@ the world-state update phase, after `scene_summarized` the parallel tail
 phase). The confirmation second wave runs three nodes concurrently, so the UI
 tracks their completions and always names what is still pending instead of
 leaving a stale sibling label on screen. After
-confirmation, the already-saved per-turn summary is maintained asynchronously:
-each group of ten uncondensed summaries at one level is condensed into the next
-level until no level reaches the threshold. Maintenance failure is diagnostic
-and does not undo the confirmed turn. The debug surface additionally exposes
+confirmation, the already-saved per-turn summary is maintained asynchronously.
+At 13 active level-one summaries, maintenance condenses the oldest 10 and
+keeps the newest three available for detailed recall alongside the recent
+verbatim scene. Each higher level can condense into the next once it has 10
+active summaries. Maintenance failure is diagnostic and does not undo the
+confirmed turn. The debug surface additionally exposes
 graph-step payloads, trace inputs/outputs, Context search/evidence, Continuity
 lifecycle operations, state changes, maintenance jobs, pending variants, and all
 Director/Setting stores. The retrieval debug card shows both relation

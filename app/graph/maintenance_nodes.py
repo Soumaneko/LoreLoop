@@ -8,6 +8,8 @@ from app.runtime.serialization import model_data
 from .maintenance_helpers import maintenance_gateway
 from .maintenance_state import SceneSummaryMaintenanceState
 
+_L1_KEEP_RECENT = 3
+
 
 def _services(state):
     return state["runtime_services"]
@@ -28,7 +30,10 @@ def scene_summary_condense_node(
     # Preserve the original lock scope across recursive levels and their LLM calls.
     with _CONDENSE_LOCK, _services(state).stores.scene_summary as store:
         level = 1
-        while store.should_condense(level, threshold=threshold):
+        while store.should_condense(
+            level,
+            threshold=threshold + (_L1_KEEP_RECENT if level == 1 else 0),
+        ):
             sources = store.list_uncondensed(level, limit=threshold)
             if len(sources) < threshold:
                 break

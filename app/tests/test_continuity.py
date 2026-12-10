@@ -126,6 +126,9 @@ def test_projector_sends_complete_active_ledger_in_one_llm_call():
         gateway.calls[0]["input_data"]["output_schema_json"]
     )
     assert output_schema["type"] == "array"
+    assert set(output_schema["items"]["discriminator"]["mapping"]) == {
+        "create", "update", "resolve",
+    }
     projected = json.loads(
         gateway.calls[0]["input_data"]["active_continuity_json"]
     )
@@ -403,3 +406,25 @@ def test_projector_retries_invalid_operation_and_uses_second():
     assert len(result.operations) == 1
     assert result.operations[0].item_id == "item-1"
     assert projector.last_warnings == []
+
+
+def test_projector_drops_cancel_and_keeps_valid_operation_after_retry():
+    cancel = _operation("cancel", item_id="item-1")
+    resolve = _operation("resolve", item_id="item-2")
+    mock = MockLLM()
+    mock.set_responses([
+        json.dumps([cancel], ensure_ascii=False),
+        json.dumps([cancel, resolve], ensure_ascii=False),
+    ])
+
+    result, projector = _run_projector(
+        mock, active=[_item("item-1"), _item("item-2")],
+    )
+
+    assert [(op.operation, op.item_id) for op in result.operations] == [
+        ("resolve", "item-2"),
+    ]
+    assert [warning.code for warning in projector.last_warnings] == [
+        "continuity_operation_dropped",
+    ]
+    assert "cancel" in projector.last_warnings[0].message

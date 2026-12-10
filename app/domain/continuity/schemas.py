@@ -241,22 +241,16 @@ class ContinuityResolveOperationHard(_OperationBaseHard):
     item_id: str = Field(min_length=1)
 
 
-class ContinuityCancelOperationHard(_OperationBaseHard):
-    operation: Literal["cancel"]
-    item_id: str = Field(min_length=1)
-
-
 ContinuityOperationHard = Annotated[
     ContinuityCreateOperationHard
     | ContinuityUpdateOperationHard
-    | ContinuityResolveOperationHard
-    | ContinuityCancelOperationHard,
+    | ContinuityResolveOperationHard,
     Field(discriminator="operation"),
 ]
 
 
 class ContinuityProjectionOutput(RootModel[list[ContinuityOperationHard]]):
-    """prompt 展示 / 第一轮硬校验用的 operation 数组 schema。"""
+    """供提示词展示的 operation 数组 schema。"""
 
 
 class ContinuityProjectionOutputLoose(RootModel[list[Any]]):

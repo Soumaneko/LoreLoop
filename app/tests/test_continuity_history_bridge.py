@@ -71,7 +71,13 @@ def _explicit_entity_plan(name="苏念薇"):
     )])
 
 
-def test_bridge_selects_create_and_latest_update_for_active_item():
+@pytest.mark.parametrize(("status", "latest_operation"), [
+    ("active", "update"),
+    ("cancelled", "cancel"),
+])
+def test_bridge_selects_create_and_latest_update_or_legacy_cancel(
+    status, latest_operation,
+):
     with open_continuity_store() as store:
         store.insert(_item("thread"))
         _add_log(
@@ -93,23 +99,26 @@ def test_bridge_selects_create_and_latest_update_for_active_item():
         _add_log(
             store,
             item_id="thread",
-            operation="update",
+            operation=latest_operation,
             turn=3,
             evidence_id="turn_3_p001",
             text="最新确认探子姓周。",
         )
+        if status == "cancelled":
+            store.close_item("thread", status=status, turn_index=3)
 
         result = ContinuityHistoryBridge(store).retrieve(
             _explicit_entity_plan()
         )
 
     assert result.matched_continuity_ids == ["thread"]
-    assert result.matched_active_continuities == 1
-    assert result.matched_archived_continuities == 0
+    assert result.matched_active_continuities == int(status == "active")
+    assert result.matched_archived_continuities == int(status == "cancelled")
     assert [(link.operation, link.evidence_id) for link in result.links] == [
-        ("update", "turn_3_p001"),
+        (latest_operation, "turn_3_p001"),
         ("create", "turn_1_p001"),
     ]
+    assert result.links[0].continuity_status == status
     assert result.links[0].triggering_intent_ids == ["explicit_npc"]
     assert "exact_entity_match" in result.links[0].match_reasons
 
