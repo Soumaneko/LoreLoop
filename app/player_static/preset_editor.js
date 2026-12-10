@@ -11,6 +11,8 @@ import {
 import {
   CLOCK_PHASES,
   HOOK_KINDS,
+  MAX_INITIAL_EVENT_FACTS,
+  MAX_PINNED_INITIAL_EVENT_FACTS,
   MAX_OPENING_PARTICIPANTS,
   SETTING_KINDS,
   SETTING_KIND_LABELS,
@@ -18,12 +20,14 @@ import {
   addNpc,
   campaignSetupForEditor,
   createEmptyEvent,
+  createEmptyEventFact,
   createEmptyFact,
   createEmptyHook,
   createEmptyPreset,
   createEmptySetting,
   ensureImportedKeys,
   findAssetReferences,
+  initialEventFactError,
   normalizeLoadedPreset,
   presetSummaryCounts,
   removeEvent,
@@ -1149,9 +1153,73 @@ export function createPresetEditor({
       boundField("推进目标", textInput(current.intent, (v) => { current.intent = v; }, { placeholder: "事件主导方想达成什么" }), { required: true, errorPath: `${ep}.intent` }),
       boundField("执行手段", textInput(current.plan, (v) => { current.plan = v; }, { placeholder: "准备通过什么方式推进" }), { required: true, errorPath: `${ep}.plan` }),
       boundField("深层意图", textInput(current.macro_intent, (v) => { current.macro_intent = v; }, { placeholder: "这件事在更大局势中的意义" }), { required: true, wide: true, errorPath: `${ep}.macro_intent` }),
-      boundField("初始局势", textareaInput((current.current_situation || []).join("\n"), (v) => { current.current_situation = v.split(/\r?\n/); }, { rows: 2, placeholder: "每行一条当前已发生的背景事实" }), { required: true, wide: true, note: "每行一条", errorPath: `${ep}.current_situation` }),
       boundField("若无人干预的后果", textareaInput(current.world_impact?.description || "", (v) => { current.world_impact = { description: v }; }, { rows: 2, placeholder: "事件到期仍未解决时，会对世界造成什么变化" }), { required: true, wide: true, errorPath: `${ep}.world_impact` }),
     );
+
+    const situationPath = `${ep}.current_situation`;
+    const situationWrap = node("div", "wide");
+    const refreshSituationError = () => {
+      if (!fieldErrors[situationPath]) return;
+      const message = initialEventFactError(current.current_situation);
+      const error = situationWrap.querySelector(".preset-field-error");
+      if (message) {
+        fieldErrors[situationPath] = message;
+        if (error) error.textContent = message;
+      } else {
+        delete fieldErrors[situationPath];
+        situationWrap.querySelector('[aria-invalid="true"]')?.removeAttribute("aria-invalid");
+        error?.remove();
+      }
+    };
+    const situationBar = node("div", "preset-sub-head");
+    const addSituation = button("＋ 添加一条", "text-button", () => {
+      current.current_situation.push(createEmptyEventFact());
+      render();
+      document.getElementById(`preset-event-fact-${selectedEventIdx}-${current.current_situation.length - 1}`)?.focus();
+    });
+    addSituation.disabled = current.current_situation.length >= MAX_INITIAL_EVENT_FACTS;
+    situationBar.append(
+      node("span", "", `初始局势（最多 ${MAX_INITIAL_EVENT_FACTS} 条，其中长期事实最多 ${MAX_PINNED_INITIAL_EVENT_FACTS} 条）`),
+      addSituation,
+    );
+    situationWrap.append(situationBar);
+    const situationList = node("div", "sub-list");
+    current.current_situation.forEach((row, fIdx) => {
+      const factRow = node("div", "sub-row");
+      const input = textInput(row.fact || "", (v) => {
+        row.fact = v;
+        refreshSituationError();
+      }, { placeholder: "填写一条当前已发生的背景事实" });
+      input.id = `preset-event-fact-${selectedEventIdx}-${fIdx}`;
+      input.setAttribute("aria-label", `初始事实 ${fIdx + 1}`);
+      input.dataset.errorPath = situationPath;
+      if (fieldErrors[situationPath] && fIdx === 0) {
+        input.setAttribute("aria-invalid", "true");
+      }
+      const actions = node("div", "preset-hook-actions");
+      actions.append(choiceChip("长期事实", Boolean(row.pinned), (next) => {
+        row.pinned = next;
+        refreshSituationError();
+        render();
+      }, { inline: true }));
+      if (current.current_situation.length > 1) {
+        actions.append(button("×", "journey-quiet journey-danger", () => {
+          current.current_situation.splice(fIdx, 1);
+          refreshSituationError();
+          render();
+        }));
+      }
+      factRow.append(input, actions);
+      situationList.append(factRow);
+    });
+    if (fieldErrors[situationPath]) {
+      const msg = node("small", "preset-field-error", fieldErrors[situationPath]);
+      msg.setAttribute("role", "alert");
+      msg.dataset.errorPath = situationPath;
+      situationWrap.append(msg);
+    }
+    situationWrap.append(situationList);
+    fields.append(situationWrap);
 
     if (current.status === "prepared") {
       fields.append(

@@ -5,9 +5,13 @@ from pydantic import ValidationError
 from app.core.llm import MockLLM
 from app.core.llm.errors import LLMOutputValidationError
 from app.domain.core_memory import CoreMemory
-from app.domain.current_state import WorldClock
+from app.domain.current_state import ParticipantState, WorldClock
 from app.domain.director.confirmation import DirectorConfirmationExecutor
-from app.domain.director_event.schemas import DirectorEventFact
+from app.domain.director.log import assemble_director_log_entry, summarize_decision
+from app.domain.director.schemas import DirectorResourceRef
+from app.domain.director_event.schemas import MAX_ACTIVE_EVENT_FACTS, DirectorActorRef, DirectorEventFact
+from app.domain.director_event.updater import DirectorEventFactUpdate
+from app.domain.npc_profile.schemas import NPCProfile
 from app.graph import confirmation_nodes
 from app.runtime.paths import CampaignPaths
 from app.runtime.uow import CampaignUnitOfWork
@@ -16,10 +20,12 @@ from app.tests.factories.director import (
 )
 
 
-def _executor(stores, gateway):
+def _executor(stores, gateway, *, participants=()):
+    state = make_current_state()
+    state.scene.participants.extend(ParticipantState(name=name) for name in participants)
     return DirectorConfirmationExecutor(
         gateway=gateway, stores=stores, core_memory=CoreMemory(items=[]),
-        current_state=make_current_state(), user_input="烧毁渡船。",
+        current_state=state, user_input="烧毁渡船。",
         scene_facts={"scene_focus": "接应渡船被烧毁。", "facts": [{"fact": "玩家烧毁了渡船。"}]},
         recent_summaries=[], selection_summaries=[], turn_index=3,
         trace_id="event-maintenance", scene_text="玩家烧毁了接应用的渡船。",
@@ -126,38 +132,106 @@ def test_maintenance_schema_binds_tasks_to_each_active_event(tmp_path):
 
 
 @pytest.mark.parametrize("resolve", [False, True])
-def test_confirmation_handles_failed_maintenance_or_conflicting_binding(tmp_path, resolve):
-    from app.domain.npc_profile.schemas import NPCProfile
+def test_confirmation_binds_only_unbound_scene_actors_during_maintenance(tmp_path, resolve):
+    stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
+    event = make_review_selection("接应").to_event(turn_index=1, current_clock=WorldClock())
+    promoted = NPCProfile(name="加里克", source_director_npc_id="draft_garrick")
+    npc = NPCProfile(name="莉娅娜·风痕", aliases=["莉娅娜"], role="接应者")
+    absent = NPCProfile(name="老板娘法雷")
+    inactive = NPCProfile(name="旧线人", active=False)
+    for profile in (promoted, npc, absent, inactive):
+        stores.npc_profile.upsert(profile)
+    event.actors = [DirectorActorRef(
+        name=promoted.name, ref=DirectorResourceRef(kind="npc", resource_id="draft_garrick"),
+    )]
+    stores.director_event.save(event)
+    tasks = ["update_situation", "resolve" if resolve else "engage"]
+    decision = _decision(event.event_id, tasks)
+    update = {"reason": "接应有了新进展。", "add_facts": ["渡船已烧毁。"], "invalidate_fact_ids": []}
+    mock = MockLLM()
+    mock.set_responses([json.dumps(payload, ensure_ascii=False) for payload in (
+        decision,
+        {**update, "add_facts": ["错误尝试。"], "add_actor_npc_ids": [npc.npc_id if resolve else absent.npc_id]},
+        {**update, "add_actor_npc_ids": [] if resolve else [npc.npc_id, npc.npc_id]},
+    )])
+    gateway = mock.build_gateway()
+    run = gateway.run
+    def capture(**kwargs):
+        if kwargs["task"] == "director_event_update":
+            candidates = json.loads(kwargs["input_data"]["actor_candidates_json"])
+            assert candidates == ([] if resolve else [
+                {"npc_id": npc.npc_id, "name": npc.name, "role": npc.role},
+            ])
+        return run(**kwargs)
+    gateway.run = capture
+    result, executions = _executor(
+        stores, gateway, participants=(promoted.name, "莉娅娜", inactive.name),
+    ).run()
+    saved = stores.director_event.get_by_id(event.event_id)
+    assert saved.stage == ("resolved" if resolve else "engaged")
+    assert [actor.name for actor in saved.actors] == ([promoted.name] if resolve else [promoted.name, npc.name])
+    assert saved.current_situation[-1].fact == "渡船已烧毁。"
+    assert all(fact.fact != "错误尝试。" for fact in saved.current_situation)
+    suffix = "了结" if resolve else "介入"
+    assert summarize_decision(result, stores) == f"维护事件「接应」（更新现状、{suffix}）"
+    entry = assemble_director_log_entry(
+        turn_index=3, phase="confirmation", decision=result, executions=executions, stores=stores,
+    )
+    if not resolve:
+        suffix += f"、绑定演员：{npc.name}"
+    assert entry["measures"] == f"维护事件「接应」（更新现状、{suffix}）"
+
+
+def test_failed_maintenance_preserves_the_event(tmp_path):
     stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
     event = make_review_selection("接应").to_event(turn_index=1, current_clock=WorldClock())
     stores.director_event.save(event)
     event = stores.director_event.get_by_id(event.event_id)
-    npc = NPCProfile(name="林澈", role="接应者")
-    stores.npc_profile.upsert(npc)
-    decision = _decision(event.event_id, ["resolve"] if resolve else ["update_situation", "engage"])
-    decision["requests"].append({"request_id": "bind", "skill": "bind_event_actor",
-        "arguments": {"event_id": event.event_id, "npc_id": npc.npc_id}, "guidance": "分配接应者。"})
+    decision = _decision(event.event_id, ["update_situation", "engage"])
+
     class Gateway(ScriptedDirectorGateway):
         def run(self, **kwargs):
             if kwargs["task"] == "director_event_update":
                 raise LLMOutputValidationError("invalid fact update")
             kwargs["on_attempt_start"](1)
             return super().run(**kwargs)
+
     executor = _executor(stores, Gateway(decision=decision))
     result, executions = executor.run()
-    expected = ["maintain"] if resolve else ["bind"]
-    assert [request.request_id for request in result.requests] == expected
-    assert [execution.request_id for execution in executions.executions] == expected
+    assert not result.requests and not executions.executions
+    assert stores.director_event.get_by_id(event.event_id) == event
+    assert executor.last_warnings[-1].code == "director_request_execution_failed"
+
+
+@pytest.mark.parametrize("additions", [["重复"] * 4, ["字" * 81]])
+def test_fact_update_limits_model_additions(additions):
+    with pytest.raises(ValidationError, match="add_facts"):
+        DirectorEventFactUpdate(reason="补充事实。", add_facts=additions, invalidate_fact_ids=[])
+
+
+@pytest.mark.parametrize("initial_count", [MAX_ACTIVE_EVENT_FACTS, 31])
+def test_fact_maintenance_retries_before_fifo_and_preserves_pinned_facts(tmp_path, initial_count):
+    stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
+    event = make_review_selection().to_event(turn_index=1, current_clock=WorldClock())
+    pinned = DirectorEventFact(fact="始终有效的通行约定。", pinned=True)
+    ordinary = [DirectorEventFact(fact=f"阶段记录 {index}") for index in range(initial_count - 1)]
+    event.current_situation = [pinned, *ordinary]
+    stores.director_event.save(event)
+    invalidated = ordinary[:1 if initial_count == MAX_ACTIVE_EVENT_FACTS else 2]
+    mock = MockLLM()
+    mock.set_responses([json.dumps(payload, ensure_ascii=False) for payload in (
+        _decision(event.event_id, ["update_situation"]),
+        {"reason": "记录。", "add_facts": ["不应入库。"], "invalidate_fact_ids": []},
+        {"reason": "已覆盖。", "add_facts": ["最新进展。"], "invalidate_fact_ids": [f.fact_id for f in invalidated]},
+    )])
+    _, executions = _executor(stores, mock.build_gateway()).run()
+    assert len(executions.executions) == 1
     saved = stores.director_event.get_by_id(event.event_id)
-    assert saved.stage == ("resolved" if resolve else event.stage)
-    assert saved.current_situation == event.current_situation
-    bound = any(actor.ref.resource_id == npc.npc_id for actor in saved.actors if actor.ref)
-    assert bound is not resolve
-    if resolve:
-        assert executor.last_warnings[-1].code == "director_request_dropped"
-        assert "resolve the same Event" in executor.last_warnings[-1].message
-    else:
-        assert executor.last_warnings[-1].code == "director_request_execution_failed"
+    assert [fact.fact_id for fact in saved.current_situation[:-1]] == [pinned.fact_id, *(f.fact_id for f in ordinary)]
+    assert [fact.fact for fact in saved.current_situation if fact.active] == [
+        pinned.fact, *(fact.fact for fact in ordinary[-8:]), "最新进展。",
+    ]
+    assert saved.semantic_view()["current_situation"][0]["pinned"] is True
 
 
 @pytest.mark.parametrize("stage", ["hidden", "engaged"])

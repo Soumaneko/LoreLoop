@@ -203,19 +203,6 @@ class DirectorSkillService:
             batch_validator = self._skills[skill].batch_validator
             if batch_validator is not None:
                 batch_validator(arguments)
-        if phase == "confirmation":
-            maintenance = (
-                getattr(args, "root", args)
-                for args in arguments_by_skill.get("maintain_event", [])
-            )
-            resolved_event_ids = {
-                args.event_id for args in maintenance if "resolve" in args.tasks
-            }
-            if any(
-                args.event_id in resolved_event_ids
-                for args in arguments_by_skill.get("bind_event_actor", [])
-            ):
-                raise DirectorRequestRejected("cannot bind an actor and resolve the same Event in one batch")
 
     def execute_batch(
         self,

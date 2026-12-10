@@ -5,6 +5,8 @@ import pytest
 
 from app.core.client_error import ClientValidationError
 from app.core.llm import MockLLM
+from app.domain.current_state import WorldClock
+from app.domain.opening_preset.materialize import OpeningAssets
 from app.domain.opening_preset.schemas import OpeningPreset
 from app.domain.scene_writer.schemas import SceneWriterResult
 from app.graph import confirmation_graph, initialization_graph
@@ -379,3 +381,70 @@ def test_stable_keys_reject_dangling_and_undisclosed_participant():
     payload["settings"][0]["hidden_facts"] = []
     with pytest.raises(ValueError, match=r"events.0.source_facts.0"):
         OpeningPreset.model_validate(payload)
+
+
+def test_structured_event_facts_carry_pins_and_use_initial_fact_budget():
+    payload = _preset_payload("auto")
+    payload["events"][0]["current_situation"] = [
+        {"fact": "守卫已调班。", "pinned": True},
+        {"fact": "门锁夜里换过。", "pinned": False},
+    ]
+    preset = OpeningPreset.model_validate(payload, context={"authoring": True})
+    event = preset.events[0]
+    assert event.fact_texts() == ["守卫已调班。", "门锁夜里换过。"]
+    assert event.pinned_fact_indices() == [0]
+    assert event.composition().current_situation == ["守卫已调班。", "门锁夜里换过。"]
+
+    second = {**payload["events"][0], "key": "second"}
+    payload["events"].append(second)
+    OpeningPreset.model_validate(payload, context={"authoring": True})
+
+    payload["events"][0]["current_situation"] = [
+        {"fact": f"新事实{index}。"} for index in range(11)
+    ]
+    with pytest.raises(ValueError, match="不能超过 10 条"):
+        OpeningPreset.model_validate(payload, context={"authoring": True})
+
+
+def test_legacy_string_event_facts_stay_strings_and_bypass_new_fact_budget():
+    payload = _preset_payload("auto")
+    facts = [f"旧事实{index}。" for index in range(11)]
+    payload["events"][0]["current_situation"] = facts
+
+    preset = OpeningPreset.model_validate(payload)
+
+    assert preset.model_dump(mode="json")["events"][0]["current_situation"] == facts
+    assert preset.events[0].pinned_fact_indices() == []
+    assert preset.events[0].composition().current_situation == facts
+
+
+def test_opening_assets_install_pinned_facts_for_active_and_prepared_events(campaign_runtime):
+    payload = _preset_payload("auto")
+    payload["events"][0]["current_situation"] = [
+        {"fact": "暗桩仍在。", "pinned": False},
+        {"fact": "渡口封了。", "pinned": True},
+    ]
+    active = {
+        **payload["events"][0],
+        "key": "watch",
+        "status": "hidden",
+        "opening_hook_ids": ["steps"],
+        "current_situation": [
+            {"fact": "守卫已调班。", "pinned": True},
+            {"fact": "门锁夜里换过。", "pinned": False},
+        ],
+    }
+    payload["events"].append(active)
+    preset = OpeningPreset.model_validate(payload)
+    assets = OpeningAssets.resolve(preset, save_id="opening-assets")
+
+    with campaign_runtime.uow(write=True) as uow:
+        assets.install_events(uow, clock=WorldClock(day=1, phase="黄昏"))
+        prepared, = uow.prepared_event.list_available()
+        active_event, = uow.director_event.list_all()
+
+    assert prepared.pinned_fact_indices == [1]
+    assert [fact.fact for fact in active_event.current_situation] == [
+        "守卫已调班。", "门锁夜里换过。",
+    ]
+    assert [fact.pinned for fact in active_event.current_situation] == [True, False]

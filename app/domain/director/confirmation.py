@@ -39,7 +39,6 @@ from app.domain.director.skills import (
 )
 from app.domain.director.skill_specs import (
     ActivatePreparedEventArguments,
-    BindEventActorArguments,
     CreateEventArguments,
     CreateNPCArguments,
     NewEventActorInput,
@@ -47,10 +46,7 @@ from app.domain.director.skill_specs import (
     get_director_skill_specs,
     register_skill,
 )
-from app.domain.director_event.schemas import (
-    DirectorActorRef,
-    utc_now,
-)
+from app.domain.director_event.schemas import DirectorActorRef, DirectorEvent, utc_now
 from app.domain.director_event.prepared import PreparedEvent
 from app.domain.director_event.selector import (
     build_event_creation_inputs,
@@ -70,6 +66,7 @@ from app.domain.director_npc.schemas import NPCCreationContext
 from app.domain.npc_profile.schemas import NPCProfile
 from app.domain.npc_profile.selection import (
     merge_profile_selections,
+    resolve_actor_profiles,
     select_profiles_by_active_events,
     select_profiles_by_fact_texts,
 )
@@ -324,18 +321,6 @@ class DirectorConfirmationExecutor:
                 description=description,
                 batch_validator=_require_unique_maintenance_events,
             )
-        register_skill(
-            self._service,
-            "bind_event_actor",
-            handler=self._bind_actor,
-            arguments_validator=lambda args: _require_event_actor_binding(
-                self._event_store,
-                self._director_npc_store,
-                self._npc_profile_store,
-                event_id=args.event_id,
-                npc_id=args.npc_id,
-            ),
-        )
 
     def _validate_create_event(self, args, eligible_setting_ids):
         _require_event_setting_available(
@@ -354,14 +339,18 @@ class DirectorConfirmationExecutor:
             raise DirectorRequestRejected("maintenance references an unknown active Event")
         stage_before = event.stage
         changes = {"updated_turn": self._turn_index, "updated_at": utc_now()}
+        selected_actors = []
         if "update_situation" in args.tasks:
+            candidates = self._unbound_scene_actors(event) if "resolve" not in args.tasks else []
             update = DirectorEventFactUpdater(self._gateway).update(
                 event=event, scene_text=self._scene_text, scene_facts=self._scene_facts,
                 user_input=self._user_input, current_state=self._current_state,
                 core_memory=self._core_memory, fact_changes=args.fact_changes,
-                trace_id=self._trace_id,
+                actor_candidates=candidates, trace_id=self._trace_id,
             )
             changes["current_situation"] = update.apply(event)
+            selected_ids = set(update.add_actor_npc_ids)
+            selected_actors = [profile for profile in candidates if profile.npc_id in selected_ids]
         if "engage" in args.tasks:
             changes["stage"] = "engaged"
         if "resolve" in args.tasks:
@@ -370,9 +359,44 @@ class DirectorConfirmationExecutor:
         updated = event.model_copy(update=changes)
         return DirectorSkillMutation(
             output={"event_id": event.event_id, "tasks": args.tasks,
-                    "stage_before": stage_before, "stage_after": updated.stage},
-            plan=DirectorPendingMutationPlan(event_updates=[updated]),
+                    "stage_before": stage_before, "stage_after": updated.stage,
+                    "bound_actor_names": [profile.name for profile in selected_actors]},
+            plan=DirectorPendingMutationPlan(
+                event_updates=[updated],
+                actor_bindings=[
+                    DirectorPendingActorBinding(
+                        event_id=event.event_id,
+                        actor_name=profile.name,
+                        actor_ref=DirectorResourceRef(kind="npc", resource_id=profile.npc_id),
+                        turn_index=self._turn_index,
+                    )
+                    for profile in selected_actors
+                ],
+            ),
         )
+
+    def _unbound_scene_actors(self, event: DirectorEvent) -> list[NPCProfile]:
+        profiles = self._npc_profile_store.list_all()
+        bound_ids = {profile.npc_id for profile in resolve_actor_profiles(
+            event.actors, self._npc_profile_store, limit=len(event.actors),
+        )}
+        protagonist = normalize_compact_key(self._current_state.player.name)
+        candidates: dict[str, NPCProfile] = {}
+        for participant in self._current_state.scene.participant_names:
+            key = normalize_compact_key(participant)
+            if not key or key == protagonist:
+                continue
+            matches = [profile for profile in profiles if normalize_compact_key(profile.name) == key]
+            if not matches:
+                matches = [
+                    profile for profile in profiles
+                    if any(normalize_compact_key(alias) == key for alias in profile.aliases)
+                ]
+            if len(matches) == 1 and matches[0].npc_id not in bound_ids:
+                profile = matches[0]
+                if normalize_compact_key(profile.name) != protagonist:
+                    candidates[profile.npc_id] = profile
+        return list(candidates.values())
 
     def _dispatch_setting_requirements(self, requirements) -> list:
         """Resolve the requirement from available + Wave-A in-memory Settings."""
@@ -676,34 +700,6 @@ class DirectorConfirmationExecutor:
         ]
 
 
-    def _bind_actor(
-        self,
-        args: BindEventActorArguments,
-        guidance: str | None = None,
-    ):
-        draft = self._director_npc_store.get_by_id(args.npc_id)
-        profile = self._npc_profile_store.get_by_id(args.npc_id)
-        if draft is not None and draft.status != "retired":
-            actor_name = draft.name
-        elif profile is not None:
-            actor_name = profile.name
-        else:
-            raise DirectorRequestRejected("bind_event_actor references an unknown NPC")
-        return DirectorSkillMutation(
-            output={"event_id": args.event_id, "npc_id": args.npc_id},
-            plan=DirectorPendingMutationPlan(actor_bindings=[
-                DirectorPendingActorBinding(
-                    event_id=args.event_id,
-                    actor_name=actor_name,
-                    actor_ref=DirectorResourceRef(
-                        kind="npc",
-                        resource_id=args.npc_id,
-                    ),
-                    turn_index=self._turn_index,
-                )
-            ]),
-        )
-
     def _build_observation(
         self,
         *,
@@ -960,29 +956,3 @@ def _require_available_prepared_event(
         raise DirectorRequestRejected(
             "activate_prepared_event requires an available prepared Event template_id"
         )
-
-
-def _require_active_event(store, event_id: str) -> None:
-    event = store.get_by_id(event_id)
-    if event is None or event.stage == "resolved":
-        raise DirectorRequestRejected("director skill requires an active event_id")
-
-
-def _require_npc(director_npc_store, npc_profile_store, npc_id: str) -> None:
-    draft = director_npc_store.get_by_id(npc_id)
-    if draft is not None and draft.status != "retired":
-        return
-    if npc_profile_store.get_by_id(npc_id) is None:
-        raise DirectorRequestRejected("director skill references an unknown npc_id")
-
-
-def _require_event_actor_binding(
-    event_store,
-    director_npc_store,
-    npc_profile_store,
-    *,
-    event_id: str,
-    npc_id: str,
-) -> None:
-    _require_active_event(event_store, event_id)
-    _require_npc(director_npc_store, npc_profile_store, npc_id)

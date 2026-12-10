@@ -12,6 +12,7 @@ from app.domain.director_event.prepared import PreparedEvent
 from app.domain.director_event.prepared_store import PreparedEventStore
 from app.domain.director.schemas import DirectorResourceRef
 from app.domain.director_event.schemas import (
+    MAX_ACTIVE_EVENT_FACTS,
     DirectorActorRef,
     EventHook,
     WorldImpact,
@@ -79,6 +80,7 @@ def seed_template(
     source_setting_ids=None,
     source_setting_fact_ids=None,
     source_fact_texts=None,
+    pinned_fact_indices=None,
     activation_hint="玩家调查夜间异动时启用。",
     **composition_changes,
 ) -> PreparedEvent:
@@ -92,6 +94,7 @@ def seed_template(
         ),
         source_setting_fact_ids=list(source_setting_fact_ids or []),
         source_fact_texts=source_fact_texts or {},
+        pinned_fact_indices=list(pinned_fact_indices or []),
         activation_hint=activation_hint,
     )
     with stores.prepared_event as store:
@@ -455,3 +458,33 @@ def test_activation_event_and_template_state_commit_in_one_transaction(
     assert saved is not None
     assert saved.used_event_id == event.event_id
     assert saved.used_turn == 2
+
+
+def test_activation_clamps_legacy_initial_facts_and_keeps_old_templates_readable(tmp_path):
+    stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
+    facts = [f"旧事实{i}。" for i in range(MAX_ACTIVE_EVENT_FACTS + 2)]
+    template = seed_template(stores, current_situation=facts)
+    legacy_payload = template.model_dump(mode="json")
+    legacy_payload.pop("pinned_fact_indices")
+    legacy = PreparedEvent.model_validate(legacy_payload)
+    assert legacy.pinned_fact_indices == []
+
+    event = legacy.to_event(turn_index=2, current_clock=WorldClock())
+
+    assert [fact.fact for fact in event.current_situation] == facts
+    assert sum(fact.active for fact in event.current_situation) == MAX_ACTIVE_EVENT_FACTS
+
+
+def test_prepared_event_carries_pinned_fact_indices_through_activation(tmp_path):
+    stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
+    template = seed_template(
+        stores,
+        current_situation=["旧盐仓仍有人出入。", "账目仍不完整。", "货车夜里停靠。"],
+        pinned_fact_indices=[2, 0],
+    )
+    reloaded = PreparedEvent.model_validate_json(template.model_dump_json())
+    assert reloaded.pinned_fact_indices == [0, 2]
+
+    event = reloaded.to_event(turn_index=2, current_clock=WorldClock())
+
+    assert [fact.pinned for fact in event.current_situation] == [True, False, True]

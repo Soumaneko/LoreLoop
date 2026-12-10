@@ -635,6 +635,69 @@ assert.deepEqual(authoredPayload.opening.resources.inventory, autoPayload.openin
     _run_js(script, (STATIC_DIR / "preset_draft.js").resolve().as_uri())
 
 
+def test_preset_event_fact_pins_round_trip_and_initial_limit():
+    from app.tests.test_custom_opening_preset import _preset_payload
+
+    payload = _preset_payload("auto")
+    script = r'''
+import assert from "node:assert/strict";
+const m = await import(process.argv[1]);
+const draft = m.normalizeLoadedPreset(JSON.parse(process.argv[2]));
+assert.deepEqual(draft.events[0].current_situation, [{fact: "守卫已调班。", pinned: false}]);
+
+draft.events[0].current_situation = [
+  {fact: "守卫已调班。", pinned: false},
+  {fact: "门锁夜里换过。", pinned: true},
+];
+const payload = m.serializePresetForSave(draft);
+assert.deepEqual(payload.events[0].current_situation, [
+  "守卫已调班。",
+  {fact: "门锁夜里换过。", pinned: true},
+]);
+assert.equal(m.validatePresetDraft(payload, draft).valid, true);
+assert.deepEqual(
+  m.normalizeLoadedPreset(payload).events[0].current_situation,
+  draft.events[0].current_situation,
+);
+
+const withinBudget = m.clonePreset(draft);
+withinBudget.events[0].current_situation = Array.from(
+  {length: m.MAX_INITIAL_EVENT_FACTS - 4},
+  (_, index) => ({fact: `事实${index}。`, pinned: false}),
+);
+withinBudget.events.push({...withinBudget.events[0], key: "event_2", title: "第二事件"});
+assert.equal(
+  m.validatePresetDraft(m.serializePresetForSave(withinBudget), withinBudget).valid,
+  true,
+);
+
+const crowded = m.clonePreset(draft);
+crowded.events[0].current_situation = Array.from(
+  {length: m.MAX_INITIAL_EVENT_FACTS + 1},
+  (_, index) => ({fact: `事实${index}。`, pinned: false}),
+);
+const check = m.validatePresetDraft(m.serializePresetForSave(crowded), crowded);
+assert.equal(check.valid, false);
+assert.equal(check.first.path, "events.0.current_situation");
+crowded.events[0].current_situation = Array.from(
+  {length: 10}, (_, index) => ({fact: `事实${index}。`, pinned: index < 5}),
+);
+const validatePins = () => m.validatePresetDraft(m.serializePresetForSave(crowded), crowded);
+assert.equal(validatePins().valid, true);
+crowded.events[0].current_situation[5].pinned = true;
+assert.match(validatePins().errors["events.0.current_situation"], /长期事实最多 5 条/);
+console.log(JSON.stringify({payload, check}));
+'''
+    result = json.loads(_run_js(
+        script, (STATIC_DIR / "preset_draft.js").resolve().as_uri(), json.dumps(payload),
+    ))
+    assert result["payload"]["events"][0]["current_situation"] == [
+        "守卫已调班。",
+        {"fact": "门锁夜里换过。", "pinned": True},
+    ]
+    assert result["check"]["valid"] is False
+
+
 def test_preset_editor_round_trip_matches_backend_contract():
     from typing import get_args
 

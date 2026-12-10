@@ -252,13 +252,6 @@ class CreateEventArguments(BaseModel):
         return self
 
 
-class BindEventActorArguments(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    event_id: str = Field(min_length=1)
-    npc_id: str = Field(min_length=1)
-
-
 class ActivatePreparedEventArguments(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -506,15 +499,6 @@ _DIRECTOR_SKILL_SPECS: tuple[DirectorSkillSpec, ...] = (
             "maintain_event_rules": """\n\n事件维护的事实依据：
     维护已有事件时，区分已经发生的事实与对事件走向的判断。fact_changes 描述正文确认的重要事实变化，guidance 说明操作选择的原因。以事件为单位说明，省去场景中的零碎动作和日常互动。创作背景与未来安排的权限用于创建任务，维护任务依据已确认剧情，保留事实实际成立的范围。""",
         },
-    ),
-    DirectorSkillSpec(
-        name="bind_event_actor",
-        description=(
-            "为活跃事件分配具体的‘演员’。通过将现有 NPC 绑定到某事件中，使其成为该事件的执行者、受害者或关键人物。"
-        ),
-        phases=_CONFIRMATION,
-        mutates=True,
-        arguments_model=BindEventActorArguments,
     ),
 )
 

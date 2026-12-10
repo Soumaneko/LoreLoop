@@ -69,6 +69,47 @@ def test_user_preset_crud_and_export_import_round_trip(repository):
     assert _request("GET", item).recorded_status == 400
 
 
+def test_preset_fact_budget_is_per_event_and_legacy_imports_keep_their_rows(repository):
+    payload = _preset_payload("auto")
+    first, = payload["events"]
+    first["current_situation"] = [
+        {"fact": "通行承诺仍然有效。", "pinned": True},
+        *[f"初始事实 {index}" for index in range(5)],
+    ]
+    payload["events"].append({**first, "key": "second", "title": "河口事件"})
+    assert _body(_request("POST", BASE, payload))["data"]["preset"]["events"][1]["current_situation"] == first["current_situation"]
+
+    first["current_situation"] = [f"历史事实 {index}" for index in range(11)]
+    assert _request("POST", BASE, payload).recorded_status == 400
+    validated = _body(_request("POST", f"{BASE}/import", payload))["data"]["preset"]
+    assert validated["events"][0]["current_situation"] == first["current_situation"]
+
+
+def test_preset_authoring_and_import_reserve_room_for_dynamic_facts(repository):
+    payload = _preset_payload("auto")
+    event, = payload["events"]
+    facts = [{"fact": f"长期约定 {index}", "pinned": True} for index in range(5)]
+    event["current_situation"] = facts + [f"普通事实 {index}" for index in range(5)]
+    created = _request("POST", BASE, payload)
+    assert created.recorded_status == 200
+    preset_id = _body(created)["data"]["id"]
+
+    event["current_situation"][-1] = {"fact": "第六条约定", "pinned": True}
+    for path in (BASE, f"{BASE}/import", f"{BASE}/import/save"):
+        response = _request("POST", path, payload)
+        assert response.recorded_status == 400
+        assert "长期事实最多 5 条" in json.dumps(_body(response), ensure_ascii=False)
+    with pytest.raises(ClientValidationError, match="长期事实最多 5 条"):
+        user_opening_presets._save_user_opening_preset(
+            str(uuid4()), payload, must_exist=False, importing=True,
+        )
+    assert {path.name for path in repository.glob("*.json")} == {f"{preset_id}.json"}
+
+    (repository / f"{preset_id}.json").write_text(json.dumps(payload), encoding="utf-8")
+    loaded = _body(_request("GET", f"{BASE}/{preset_id}"))["data"]["preset"]
+    assert loaded["events"][0]["current_situation"] == event["current_situation"]
+
+
 @pytest.mark.parametrize("kind", ["auto", "compiled", "draft"])
 def test_confirmed_preset_import_persists_the_requested_version(repository, kind):
     payload = (

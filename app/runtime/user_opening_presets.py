@@ -47,9 +47,9 @@ def _preset_paths(preset_id: object) -> tuple[Path, Path]:
     return paths
 
 
-def _validated(payload: dict) -> OpeningPreset:
+def _validated(payload: dict, *, authoring: bool = False, importing: bool = False) -> OpeningPreset:
     try:
-        return OpeningPreset.model_validate(payload)
+        return OpeningPreset.model_validate(payload, context={"authoring": authoring, "importing": importing})
     except ValidationError as exc:
         messages = []
         for error in exc.errors(include_url=False, include_context=False, include_input=False):
@@ -77,7 +77,7 @@ def validate_user_opening_preset_import(payload: dict) -> dict:
     document = _document(payload, label="preset")
     if "schema_version" not in document:
         raise ClientValidationError("完整预设必须声明 schema_version。")
-    return {"preset": _validated(document).model_dump(mode="json")}
+    return {"preset": _validated(document, importing=True).model_dump(mode="json")}
 
 
 def _read(path: Path) -> OpeningPreset | None:
@@ -205,7 +205,7 @@ def _save_user_opening_preset(preset_id, payload, *, must_exist, importing=False
     document = _document(payload, label="preset")
     if not importing and isinstance(document.get("opening"), dict) and document["opening"].get("mode") == "authored":
         document = {key: value for key, value in document.items() if key != "compiled_opening"}
-    preset = _validated(document)
+    preset = _validated(document, authoring=not importing, importing=importing)
     with _PRESET_LOCK:
         paths = _preset_paths(preset_id)
         published, draft = _versions(paths, must_exist=must_exist)
@@ -255,7 +255,10 @@ def _write(path: Path, preset: OpeningPreset | bytes) -> None:
 
 def prepare_user_opening_preset_compile(preset_id, payload):
     document = _document(payload, label="preset")
-    preset = _validated({key: value for key, value in document.items() if key != "compiled_opening"})
+    preset = _validated(
+        {key: value for key, value in document.items() if key != "compiled_opening"},
+        authoring=True,
+    )
     if preset.opening.mode != "authored":
         raise ClientValidationError("只有固定序章预设需要解析。")
     with _PRESET_LOCK:

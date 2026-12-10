@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationInfo, field_validator, model_validator
 
 from app.core.text import normalize_compact_key
 from app.domain.action_preview import ActionPreviewResult
@@ -11,7 +11,7 @@ from app.domain.continuity.schemas import ContinuityCreateOperation, ContinuityI
 from app.domain.core_memory import CampaignSetupProposal, InitConfig
 from app.domain.current_state.schemas import WorldClock
 from app.domain.director_event.composition import DirectorEventComposition
-from app.domain.director_event.schemas import EventHookKind
+from app.domain.director_event.schemas import MAX_ACTIVE_EVENT_FACTS, MAX_PINNED_INITIAL_EVENT_FACTS, EventHookKind
 from app.domain.npc_profile.changes import AcceptedNPCFieldChange, SCALAR_FIELD_LITERAL
 from app.domain.npc_profile.schemas import NPC_LAST_SCENE_SUMMARY_MAX_LENGTH, KnownAbility, NPCDisclosureLevel, discard_legacy_npc_attitude
 from app.domain.opening_foundation.schemas import InitialResources, OpeningLocation
@@ -79,6 +79,11 @@ class PresetNPC(AuthoringModel):
     source_setting_keys: list[AssetKey] = Field(default_factory=list, max_length=4)
 
 
+class PresetEventFact(AuthoringModel):
+    fact: Text
+    pinned: bool = Field(default=False, strict=True)
+
+
 class PresetHook(AuthoringModel):
     hook_id: AssetKey
     kind: EventHookKind
@@ -94,6 +99,7 @@ class PresetFactReference(AuthoringModel):
 class PresetEvent(DirectorEventComposition, AuthoringModel):
     key: AssetKey
     status: Literal["hidden", "prepared"] = "hidden"
+    current_situation: list[Annotated[str, Field(min_length=1)] | PresetEventFact] = Field(min_length=1)
     hook_pool: list[PresetHook] = Field(min_length=1, max_length=20)
     duration_phases: int = Field(ge=1, le=140, strict=True)
     actors: list[AssetKey] = Field(default_factory=list, max_length=20)
@@ -103,18 +109,37 @@ class PresetEvent(DirectorEventComposition, AuthoringModel):
     opening_hook_ids: list[AssetKey] = Field(default_factory=list, max_length=20)
 
     @model_validator(mode="after")
-    def validate_opening(self):
+    def validate_opening(self, info: ValidationInfo):
         hooks = [item.hook_id for item in self.hook_pool]
         if len(set(hooks)) != len(hooks) or not set(self.opening_hook_ids).issubset(hooks):
             raise ValueError("Event 钩子键重复或开场钩子引用无效")
         if self.status == "prepared" and self.opening_hook_ids:
             raise ValueError("备用 Event 不能安排开场钩子")
+        context = info.context or {}
+        if len(self.current_situation) > MAX_ACTIVE_EVENT_FACTS and (
+            context.get("authoring")
+            or any(isinstance(item, PresetEventFact) for item in self.current_situation)
+        ):
+            raise ValueError(f"每个事件的初始事实不能超过 {MAX_ACTIVE_EVENT_FACTS} 条")
+        if (context.get("authoring") or context.get("importing")) and (
+            len(self.pinned_fact_indices()) > MAX_PINNED_INITIAL_EVENT_FACTS
+        ):
+            raise ValueError(f"每个事件的长期事实最多 {MAX_PINNED_INITIAL_EVENT_FACTS} 条")
         return self
 
+    def fact_texts(self) -> list[str]:
+        return [row if isinstance(row, str) else row.fact for row in self.current_situation]
+
+    def pinned_fact_indices(self) -> list[int]:
+        return [
+            index for index, row in enumerate(self.current_situation)
+            if isinstance(row, PresetEventFact) and row.pinned
+        ]
+
     def composition(self) -> DirectorEventComposition:
-        return DirectorEventComposition.model_validate(
-            self.model_dump(include=set(DirectorEventComposition.model_fields))
-        )
+        values = self.model_dump(include=set(DirectorEventComposition.model_fields))
+        values["current_situation"] = self.fact_texts()
+        return DirectorEventComposition.model_validate(values)
 
 
 class OpeningOptions(AuthoringModel):

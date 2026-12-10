@@ -55,10 +55,8 @@ def summarize_executions(executions, stores) -> str:
                 if new_level
                 else f"披露升级「{name}」"
             )
-        elif skill == "bind_event_actor":
-            event = _event_title(stores, output.get("event_id"))
-            npc = _npc_name(stores, output.get("npc_id"))
-            lines.append(f"绑定演员「{event}←{npc}」")
+        elif skill == "maintain_event":
+            lines.append(_summarize_maintenance(output, stores))
         else:
             lines.append(skill)
     return "\n".join(lines) if lines else "无措施"
@@ -113,11 +111,20 @@ def _summarize_request(request, stores) -> str:
     if skill == "activate_prepared_event":
         title = _prepared_event_title(stores, arguments.get("template_id"))
         return f"启用备用事件「{title}」"
-    if skill == "bind_event_actor":
-        event = _event_title(stores, arguments.get("event_id"))
-        npc = _npc_name(stores, arguments.get("npc_id"))
-        return f"绑定演员「{event}←{npc}」"
+    if skill == "maintain_event":
+        return _summarize_maintenance(arguments, stores)
     return skill
+
+
+def _summarize_maintenance(details, stores) -> str:
+    title = _event_title(stores, details.get("event_id"))
+    labels = {"update_situation": "更新现状", "engage": "介入", "resolve": "了结"}
+    actions = [labels[task] for task in details.get("tasks", []) if task in labels]
+    actors = details.get("bound_actor_names") or []
+    if actors:
+        actions.append(f"绑定演员：{'、'.join(actors)}")
+    summary = f"维护事件「{title}」"
+    return f"{summary}（{'、'.join(actions)}）" if actions else summary
 
 
 def _structured_name(guidance) -> str:

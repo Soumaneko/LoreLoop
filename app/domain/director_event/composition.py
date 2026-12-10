@@ -1,6 +1,7 @@
 """Final Event composition from its design and completed actor profiles."""
 
 import json
+from collections.abc import Sequence
 from typing import Annotated, cast
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -12,7 +13,7 @@ from app.domain.director_npc.schemas import DirectorNPCDraft
 from .design import DirectorEventDesign
 from app.domain.current_state.schemas import WorldClock
 
-from .schemas import DirectorActorRef, DirectorEvent, DirectorEventFact, EventHook, WorldImpact
+from .schemas import MAX_ACTIVE_EVENT_FACTS, DirectorActorRef, DirectorEvent, DirectorEventFact, EventHook, WorldImpact, limit_active_event_facts
 from .views import project_creation_settings
 
 
@@ -35,10 +36,16 @@ class DirectorEventComposition(BaseModel):
         self, *, turn_index: int, current_clock: WorldClock,
         actors: list[DirectorActorRef], source_setting_ids: list[str],
         source_setting_fact_ids: list[str],
+        pinned_fact_indices: Sequence[int] = (),
     ) -> DirectorEvent:
+        pinned = set(pinned_fact_indices)
+        facts = [
+            DirectorEventFact(fact=fact, pinned=index in pinned)
+            for index, fact in enumerate(self.current_situation)
+        ]
         return DirectorEvent(
             **self.model_dump(exclude={"current_situation", "duration_phases"}),
-            current_situation=[DirectorEventFact(fact=fact) for fact in self.current_situation],
+            current_situation=limit_active_event_facts(facts),
             actors=actors,
             source_setting_ids=source_setting_ids,
             source_setting_fact_ids=source_setting_fact_ids,
@@ -87,6 +94,11 @@ class DirectorEventComposer:
             }
             for role in design.additional_npcs
         )
+
+        def validate_fact_count(result: DirectorEventComposition) -> None:
+            if len(result.current_situation) > MAX_ACTIVE_EVENT_FACTS:
+                raise ValueError(f"current_situation may contain at most {MAX_ACTIVE_EVENT_FACTS} facts")
+
         return cast(
             DirectorEventComposition,
             self.llm.run(
@@ -105,6 +117,7 @@ class DirectorEventComposer:
                     "output_schema_json": schema_json(DirectorEventComposition),
                 },
                 output_schema=DirectorEventComposition,
+                output_validator=validate_fact_count,
                 temperature=0.3,
                 trace_id=trace_id,
             ),

@@ -49,7 +49,7 @@ class AuthoredOpening:
 def save_authored_assets(uow, content, state, scene_text):
     from app.core.text import normalize_compact_key
     from app.domain.director.schemas import DirectorResourceRef
-    from app.domain.director_event.schemas import DirectorActorRef, DirectorEvent
+    from app.domain.director_event.schemas import MAX_ACTIVE_EVENT_FACTS, MAX_PINNED_INITIAL_EVENT_FACTS, DirectorActorRef, DirectorEvent
     from app.domain.director_npc.schemas import DirectorNPCDraft
     from app.domain.npc_profile.schemas import NPCProfile
     from app.domain.world_setting.schemas import setting_appears_in_text
@@ -116,6 +116,10 @@ def save_authored_assets(uow, content, state, scene_text):
                 raise ValueError("Specify either deadline_clock or an integer duration_phases in 1–140")
             event_data["deadline_clock"] = state.world_clock.advance_phase(duration)
         event = DirectorEvent.model_validate(event_data)
+        if sum(fact.active for fact in event.current_situation) > MAX_ACTIVE_EVENT_FACTS:
+            raise ValueError(f"Initial Event {event.title!r} exceeds {MAX_ACTIVE_EVENT_FACTS} active facts")
+        if sum(fact.active and fact.pinned for fact in event.current_situation) > MAX_PINNED_INITIAL_EVENT_FACTS:
+            raise ValueError(f"Initial Event {event.title!r} exceeds {MAX_PINNED_INITIAL_EVENT_FACTS} pinned facts")
         if event.stage not in ("hidden", "engaged"):
             raise ValueError("An initial Event must be hidden or engaged")
         if event.event_id in event_ids:

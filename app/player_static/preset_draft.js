@@ -23,6 +23,8 @@ export const HOOK_KINDS = [
 
 export const CLOCK_PHASES = ["凌晨", "清晨", "上午", "下午", "黄昏", "晚上", "深夜"];
 export const MAX_OPENING_PARTICIPANTS = 20;
+export const MAX_INITIAL_EVENT_FACTS = 10;
+export const MAX_PINNED_INITIAL_EVENT_FACTS = 5;
 export const WORLD_STYLES = ["古典奇幻", "现代都市", "科幻未来", "武侠", "仙侠", "末日废土", "自定义"];
 
 export const SETTING_KIND_LABELS = Object.fromEntries(
@@ -165,8 +167,47 @@ export function normalizeLoadedPreset(raw) {
     },
     settings: Array.isArray(copy.settings) ? copy.settings : [],
     npcs: Array.isArray(copy.npcs) ? copy.npcs : [],
-    events: Array.isArray(copy.events) ? copy.events : [],
+    events: Array.isArray(copy.events)
+      ? copy.events.map((event) => {
+        if (!event || typeof event !== "object") return event;
+        return {
+          ...event,
+          current_situation: normalizeEventFacts(event.current_situation),
+        };
+      })
+      : [],
   };
+}
+
+export function createEmptyEventFact() {
+  return { fact: "", pinned: false };
+}
+
+function normalizeEventFact(item) {
+  if (typeof item === "string") return { fact: item, pinned: false };
+  if (item && typeof item === "object") {
+    return {
+      fact: String(item.fact ?? ""),
+      pinned: item.pinned === true,
+    };
+  }
+  return createEmptyEventFact();
+}
+
+function normalizeEventFacts(value) {
+  return Array.isArray(value) ? value.map(normalizeEventFact) : [];
+}
+
+export function initialEventFactError(value) {
+  const facts = normalizeEventFacts(value).filter((row) => row.fact.trim());
+  if (!facts.length) return "请至少填写一条初始局势";
+  if (facts.length > MAX_INITIAL_EVENT_FACTS) {
+    return `每个事件的初始局势最多 ${MAX_INITIAL_EVENT_FACTS} 条`;
+  }
+  if (facts.filter((row) => row.pinned).length > MAX_PINNED_INITIAL_EVENT_FACTS) {
+    return `每个事件的长期事实最多 ${MAX_PINNED_INITIAL_EVENT_FACTS} 条`;
+  }
+  return "";
 }
 
 export function createEmptyFact(existingFacts) {
@@ -239,7 +280,7 @@ export function createEmptyEvent(existingEvents) {
     intent: "",
     plan: "",
     macro_intent: "",
-    current_situation: [""],
+    current_situation: [createEmptyEventFact()],
     world_impact: { description: "" },
     duration_phases: 12,
     hook_pool: [createEmptyHook([])],
@@ -513,7 +554,10 @@ export function serializePresetForSave(draft) {
       intent: String(e.intent || "").trim(),
       plan: String(e.plan || "").trim(),
       macro_intent: String(e.macro_intent || "").trim(),
-      current_situation: cleanLines(e.current_situation),
+      current_situation: normalizeEventFacts(e.current_situation)
+        .map(({ fact, pinned }) => ({ fact: fact.trim(), pinned }))
+        .filter((row) => row.fact)
+        .map(({ fact, pinned }) => pinned ? { fact, pinned } : fact),
       world_impact: { description: String(e.world_impact?.description || "").trim() },
       duration_phases: Number.isNaN(parsedDuration) ? 12 : parsedDuration,
       hook_pool: hooks,
@@ -696,7 +740,10 @@ export function validatePresetDraft(payload, rawDraft = null) {
     if (!e.intent) fail("events", `events.${i}.intent`, "请填写推进目标", i);
     if (!e.plan) fail("events", `events.${i}.plan`, "请填写执行手段", i);
     if (!e.macro_intent) fail("events", `events.${i}.macro_intent`, "请填写深层意图", i);
-    if (!e.current_situation?.length) fail("events", `events.${i}.current_situation`, "请至少填写一条初始局势", i);
+    const factError = initialEventFactError(e.current_situation);
+    if (factError) {
+      fail("events", `events.${i}.current_situation`, factError, i);
+    }
     if (!e.world_impact?.description) fail("events", `events.${i}.world_impact`, "请填写若无人干预的后果", i);
     if (!e.hook_pool?.length) {
       fail("events", `events.${i}.hooks`, "请至少添加一条事件线索", i);

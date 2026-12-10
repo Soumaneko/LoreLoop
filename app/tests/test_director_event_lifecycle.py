@@ -547,7 +547,8 @@ def test_design_actor_creation_keeps_existing_actors_and_shares_full_profiles(mo
     output["current_situation"] = ["逃亡者持有账本，藏在码头。"]
     output["plan"] = "先与逃亡者确认身份，取到账本后安排渡船离开码头。"
     mock = MockLLM()
-    mock.set_responses([json.dumps(output, ensure_ascii=False)])
+    over_limit = {**output, "current_situation": [f"事实 {index}" for index in range(11)]}
+    mock.set_responses([json.dumps(item, ensure_ascii=False) for item in (over_limit, output)])
     gateway = mock.build_gateway()
     composition_calls = []
     original_run = gateway.run

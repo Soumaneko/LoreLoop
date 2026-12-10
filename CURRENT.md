@@ -1406,11 +1406,11 @@ disclosure upgrades, or alter Setting state.
 
 ## 13. Director Agent Confirmation Skills
 
-Confirmation exposes four mutating skills:
+Confirmation exposes these mutating skills when applicable:
 
 - `create_npc(setting_requirements[1])`
 - `create_event(role, setting_requirements[1], actors)`
-- `bind_event_actor(event_id, npc_id)`
+- `activate_prepared_event(template_id)`
 - `maintain_event(event_id, tasks, fact_changes)`
 
 `maintain_event` is exposed for active Events. Its runtime input schema binds
@@ -1422,16 +1422,26 @@ important confirmed fact changes in `fact_changes` (empty when none);
 free-text `guidance` explains the operation choices.
 Only `update_situation` invokes an additional model (`director_event_update`). It
 receives the accepted prose, Scene Facts, current Event, player input, CoreMemory,
-and updated CurrentState, plus `fact_changes` instead of request guidance,
-and returns `reason`, `add_facts` and `invalidate_fact_ids` in that order.
+and updated CurrentState, plus `fact_changes` and the active NPC profiles still
+present at scene end that are absent from the Event's cast. Cast lookup resolves
+Director draft references to promoted profile identities. The updater returns
+`reason`, `add_facts`, `invalidate_fact_ids`, and optional
+`add_actor_npc_ids` for candidates materially involved in the confirmed Event
+progress. A maintenance request that resolves the Event receives no candidates.
 The leading reason explains the evidence for additions and each invalidation;
 it remains in the model output trace, not in the Event fact list.
-Invalidation references must belong to this Event's active facts. Old text and
-IDs remain unchanged; new facts receive program IDs, and inactive facts remain
-stored. `intent` and `plan` are read-only context. There is no backstage simulation.
+Invalidation references must belong to this Event's active facts. Each update
+can add at most three facts of at most 80 characters each. Before FIFO runs,
+validation checks the deduplicated projected count against the ten-fact limit
+or requires a net decrease for an already over-limit Event. The oldest active
+unpinned entries are then deactivated until the Event fits. Old text and IDs
+remain stored, and new facts receive program IDs. `intent` and `plan` are
+read-only context. There is no backstage simulation.
 `engage` and `resolve` use the Director's decision directly; normal resolution
 stores its reason and turn without automatic final impact. All changes join the
-existing deferred mutation plan and confirmation transaction. Event creation
+existing deferred mutation plan and confirmation transaction. The recent Director
+log summarizes successful maintenance with the Event title, tasks, and newly
+bound actors. Event creation
 availability uses the decision-entry snapshot, so a slot closed by maintenance
 becomes available to the next confirmation Director decision.
 
@@ -1577,12 +1587,19 @@ decides the player's action or reverses adjudicated results. It carries:
 - an event overview `conception`, core acting `subject`, goal `intent`, current
   action `plan`, and one-line `macro_intent`;
 - `current_situation`: established backstage facts with program-assigned stable
-  `fact_id`, text `fact`, and an `active` flag. Creation and updates select
+  `fact_id`, text `fact`, an `active` flag, and optional `pinned` status. Creation and updates select
   established facts later Event handling must rely on, retaining their concrete
   scope rather than inferring progress or feasibility. Momentary actions,
   dialogue, or positions stay in scene history. Creation initializes these facts;
   confirmation Director maintenance records subsequent confirmed changes through
-  additions and invalidations. Semantic views include only active facts. IDs survive store round-trips,
+  additions and invalidations. Opening preset authors can pin facts for direct
+  opening Events and for prepared Events. Each new or edited preset Event can
+  pin up to five initial facts, leaving five slots for ordinary facts.
+  Pinned facts count toward the ten-fact limit, survive FIFO, and can be
+  explicitly invalidated when the story contradicts them. New model compositions
+  exceeding ten facts are retried before the Event is created. Model-created
+  facts are unpinned. Semantic views include
+  only active facts. IDs survive store round-trips,
   actor binding, and snapshots. Existing event JSON using `method` loads as
   `plan`, and records without facts load with an empty fact list; no historical
   facts are synthesized. This extends the JSON record without changing SQLite

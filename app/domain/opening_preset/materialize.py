@@ -163,10 +163,16 @@ class OpeningAssets:
                     activation_hint=item.activation_hint or "",
                     event=composition,
                     source_fact_texts=source_facts,
+                    pinned_fact_indices=item.pinned_fact_indices(),
                     **values,
                 ))
             else:
-                event = composition.to_event(turn_index=0, current_clock=clock, **values)
+                event = composition.to_event(
+                    pinned_fact_indices=item.pinned_fact_indices(),
+                    turn_index=0,
+                    current_clock=clock,
+                    **values,
+                )
                 uow.director_event.save(event.model_copy(update={
                     "event_id": self.event_ids[item.key],
                     "hook_pool": [

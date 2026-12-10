@@ -52,6 +52,27 @@ class DirectorEventFact(BaseModel):
     fact_id: str = Field(default_factory=partial(new_hex_id, prefix="event_fact", length=12))
     fact: str = Field(min_length=1)
     active: bool = True
+    pinned: bool = False
+
+
+MAX_ACTIVE_EVENT_FACTS = 10
+MAX_PINNED_INITIAL_EVENT_FACTS = 5
+
+
+def limit_active_event_facts(facts: list[DirectorEventFact]) -> list[DirectorEventFact]:
+    excess = sum(fact.active for fact in facts) - MAX_ACTIVE_EVENT_FACTS
+    if excess <= 0:
+        return facts
+    if sum(fact.active and fact.pinned for fact in facts) > MAX_ACTIVE_EVENT_FACTS:
+        raise ValueError("too many pinned Event facts")
+    limited = list(facts)
+    for index, fact in enumerate(facts):
+        if fact.active and not fact.pinned:
+            limited[index] = fact.model_copy(update={"active": False})
+            excess -= 1
+            if excess == 0:
+                break
+    return limited
 
 
 class DirectorEvent(BaseModel):
@@ -117,7 +138,7 @@ class DirectorEvent(BaseModel):
             "intent": self.intent,
             "plan": self.plan,
             "current_situation": [
-                {"fact_id": fact.fact_id, "fact": fact.fact}
+                {"fact_id": fact.fact_id, "fact": fact.fact, **({"pinned": True} if fact.pinned else {})}
                 for fact in self.current_situation if fact.active
             ],
             "macro_intent": self.macro_intent,
