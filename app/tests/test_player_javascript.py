@@ -707,11 +707,13 @@ def test_preset_editor_round_trip_matches_backend_contract():
 
     payload = _preset_payload("authored")
     payload["config"]["world_style"] = "雾港的机械与民俗"
+    payload["opening"]["temporary_assets"] = ["旧临时资产"]
     payload["npcs"][0]["known_abilities"] = [{"name": "听声辨位", "description": "通过脚步声判断方位。"}]
     script = '''
 import assert from "node:assert/strict";
 const m = await import(process.argv[1]);
 const draft = m.normalizeLoadedPreset(JSON.parse(process.argv[2]));
+assert.ok(!("temporary_assets" in draft.opening), "legacy temporary assets must not survive load");
 draft.npcs[0].known_abilities.unshift({name: "  ", description: ""});
 const serialized = m.serializePresetForSave(draft);
 const validCheck = m.validatePresetDraft(serialized, draft);
@@ -738,6 +740,7 @@ const brokenCheck = m.validatePresetDraft(m.serializePresetForSave(broken), brok
 console.log(JSON.stringify({payload: serialized, phases: m.CLOCK_PHASES, validCheck, brokenCheck}));
 '''
     result = json.loads(_run_js(script, (STATIC_DIR / "preset_draft.js").resolve().as_uri(), json.dumps(payload)))
+    assert "temporary_assets" not in result["payload"]["opening"]
     assert result["payload"]["opening"]["world_clock"] == {"day": 1, "phase": "黄昏"}
     payload["opening"]["world_clock"]["day"] = 1
     assert OpeningPreset.model_validate(result["payload"]) == OpeningPreset.model_validate(payload)

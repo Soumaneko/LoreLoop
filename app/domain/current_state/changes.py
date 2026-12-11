@@ -107,14 +107,14 @@ class FixedAssetRemove(_Operation):
     asset: str = Field(min_length=1)
 
 
-class TemporaryAssetAdd(_Operation):
-    type: Literal["temporary_asset_add"]
-    asset: str = Field(min_length=1)
-
-
-class TemporaryAssetRemove(_Operation):
-    type: Literal["temporary_asset_remove"]
-    asset: str = Field(min_length=1)
+_ResourceOperation = Union[
+    PlayerVisibleStatusChange,
+    InventoryDelta,
+    MoneyDelta,
+    FixedAssetAdd,
+    FixedAssetRemove,
+]
+ResolutionOperation = Annotated[_ResourceOperation, Field(discriminator="type")]
 
 
 StateOperation = Annotated[
@@ -123,13 +123,7 @@ StateOperation = Annotated[
         ParticipantAdd,
         ParticipantRemove,
         WorldClockAdvance,
-        PlayerVisibleStatusChange,
-        InventoryDelta,
-        MoneyDelta,
-        FixedAssetAdd,
-        FixedAssetRemove,
-        TemporaryAssetAdd,
-        TemporaryAssetRemove,
+        _ResourceOperation,
     ],
     Field(discriminator="type"),
 ]
@@ -167,8 +161,6 @@ RESOLUTION_OPERATION_TYPES: frozenset[str] = frozenset({
     "money_delta",
     "fixed_asset_add",
     "fixed_asset_remove",
-    "temporary_asset_add",
-    "temporary_asset_remove",
 })
 
 
@@ -179,7 +171,7 @@ class StateResolutionOutput(BaseModel):
 
     decision: str = Field(min_length=1)
     frame: FinalSceneFrame
-    operations: list[StateOperation] = Field(default_factory=list, max_length=30)
+    operations: list[ResolutionOperation] = Field(default_factory=list, max_length=30)
 
 
 class StateResolutionOutputLoose(BaseModel):
@@ -507,22 +499,6 @@ def _apply_state_operation(
             operation,
             warnings,
             "fixed asset",
-        )
-    elif isinstance(operation, TemporaryAssetAdd):
-        _add_unique(
-            state.resources.temporary_assets,
-            operation.asset,
-            operation,
-            warnings,
-            "temporary asset",
-        )
-    elif isinstance(operation, TemporaryAssetRemove):
-        _remove_existing(
-            state.resources.temporary_assets,
-            operation.asset,
-            operation,
-            warnings,
-            "temporary asset",
         )
     return 0
 

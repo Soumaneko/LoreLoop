@@ -37,7 +37,6 @@ def build_opening_state(config, proposal, foundation, preset=None):
             state.world_clock = opening.world_clock
         if opening.visible_status is not None:
             state.player.visible_status = opening.visible_status
-        state.resources.temporary_assets = list(opening.temporary_assets)
         npcs = {npc.key: npc for npc in preset.npcs}
         state.scene.participants.extend(
             ParticipantState(name=npcs[key].name)

@@ -101,7 +101,6 @@ class ResourcesState(BaseModel):
     money: int | None = None
     money_unit: str | None = None
     fixed_assets: list[str] = Field(default_factory=list)
-    temporary_assets: list[str] = Field(default_factory=list)
 
 
 class CurrentState(BaseModel):

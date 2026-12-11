@@ -179,7 +179,6 @@ export function createRecordsDrawer({
       moneyCard,
       resourceGroup("物品", resources.inventory || [], "inventory"),
       resourceGroup("固定资产", resources.fixed_assets || [], "fixed"),
-      resourceGroup("临时资产", resources.temporary_assets || [], "temporary"),
     );
   }
 

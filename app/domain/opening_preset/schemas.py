@@ -147,13 +147,19 @@ class OpeningOptions(AuthoringModel):
     location: OpeningLocation
     situation: str | None = Field(default=None, min_length=1, max_length=800)
     resources: InitialResources | None = None
-    temporary_assets: list[Text] = Field(default_factory=list, max_length=12)
     world_clock: WorldClock | None = None
     participant_keys: list[AssetKey] = Field(default_factory=list, max_length=20)
     visible_status: Text | None = None
     scene_text: Annotated[str, StringConstraints(strip_whitespace=False, min_length=1, max_length=60000)] | None = None
     closing_prompt: str = Field(default="", max_length=1200)
     action_preview: ActionPreviewResult | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def discard_legacy_temporary_assets(cls, data):
+        if isinstance(data, dict) and "temporary_assets" in data:
+            return {key: value for key, value in data.items() if key != "temporary_assets"}
+        return data
 
     @model_validator(mode="after")
     def validate_mode(self):

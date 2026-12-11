@@ -103,7 +103,6 @@ def _load_current_state(raw: dict[str, Any]) -> CurrentState:
             money=res_raw.get("money"),
             money_unit=res_raw.get("money_unit", "金币"),
             fixed_assets=res_raw.get("fixed_assets", []),
-            temporary_assets=res_raw.get("temporary_assets", []),
         ),
     )
 

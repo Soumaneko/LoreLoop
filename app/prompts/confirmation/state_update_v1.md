@@ -41,7 +41,6 @@
 - `inventory_delta`：物品明确获得、失去或消耗。填写 `item` 和 `delta`。增加为正，减少为负。
 - `money_delta`：明确知道数额的收入或支出。填写 `delta`。收入为正，支出为负。货币单位与基础 money 单位不同时，绝对禁止使用此操作。
 - `fixed_asset_add` / `fixed_asset_remove`：只用于玩家明确取得或失去长期控制权的建筑、土地、产业、设施。
-- `temporary_asset_add` / `temporary_asset_remove`：临时物品、借用品的明确取得或失去。填写 `asset`。
 
 资源归属判断：对每个涉及物品、资产或金钱的事实，必须先判断场景结束时由谁实际持有或控制；只有最终持有人是玩家时，才允许输出玩家的资源增加操作。物品仅被展示、佩戴或非消耗性使用时不改变库存；没有明确金额时不得猜测 money delta；删除操作必须针对 CurrentState 中真实存在的内容。
 

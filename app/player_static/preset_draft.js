@@ -75,7 +75,6 @@ export function createEmptyPreset() {
       location: { name: "", description: "" },
       situation: null,
       resources: { money: 0, inventory: [], fixed_assets: [] },
-      temporary_assets: [],
       world_clock: { day: 1, phase: "清晨" },
       participant_keys: [],
       visible_status: null,
@@ -120,6 +119,9 @@ export function normalizeLoadedPreset(raw) {
   const base = createEmptyPreset();
   if (!raw || typeof raw !== "object") return base;
   const copy = clonePreset(raw);
+  if (copy.opening && typeof copy.opening === "object") {
+    delete copy.opening.temporary_assets;
+  }
   const worldStyle = copy.config?.world_style;
   const customStyle = worldStyle && (worldStyle === "自定义" || !WORLD_STYLES.includes(worldStyle));
   return {
@@ -159,9 +161,6 @@ export function normalizeLoadedPreset(raw) {
       },
       participant_keys: Array.isArray(copy.opening?.participant_keys)
         ? copy.opening.participant_keys
-        : [],
-      temporary_assets: Array.isArray(copy.opening?.temporary_assets)
-        ? copy.opening.temporary_assets
         : [],
       closing_prompt: copy.opening?.closing_prompt || "",
     },
@@ -594,7 +593,6 @@ export function serializePresetForSave(draft) {
     resources: resources.money !== null || resources.inventory.length || resources.fixed_assets.length
       ? resources
       : null,
-    temporary_assets: cleanLines(opening.temporary_assets),
     world_clock: {
       day: 1,
       phase: opening.world_clock?.phase || "清晨",

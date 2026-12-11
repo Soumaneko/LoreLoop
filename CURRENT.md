@@ -521,7 +521,12 @@ is a deterministic input boundary, not a prompt instruction.
 - scene ID, location, and unique participants;
 - world day and phase;
 - protagonist name and visible status;
-- inventory, money and unit, fixed assets, and temporary assets.
+- inventory (including borrowed items), money and unit, and fixed assets.
+
+Old states and opening presets may contain a retired `temporary_assets` field.
+It is ignored when loading resources. A frozen opening that already has a
+fingerprint keeps the original field value in its initialization record so
+pending openings and saved confirmations can still refer to that fingerprint.
 
 `SceneFactExtractor` converts confirmed prose into one structured fact set.
 Profiles, Continuity, and Director confirmation consume that shared projection
@@ -2839,15 +2844,17 @@ paths do not override it, so they run at most two model calls per task.
 - StateUpdater always receives the full ID-tagged `paragraph_texts` of the
   confirmed turn as primary observation material; `scene_facts_json` stays as
   auxiliary compressed reference and never gates the paragraph input.
-- The LLM contract is `StateResolutionOutputLoose` (`decision` + raw `frame` +
-  `operations`). The frame is parsed into `FinalSceneFrame`
+- The prompt schema (`StateResolutionOutput`) exposes visible status, inventory,
+  money, and fixed asset additions and removals. The Gateway receives
+  `StateResolutionOutputLoose` (`decision` + raw `frame` + `operations`).
+  The frame is parsed into `FinalSceneFrame`
   (`final_location`, `day_offset >= 0`, `final_phase`,
   `active_present_npcs`, `departed_npcs`, evidence IDs); operations are parsed
-  per item into `StateOperation`. Only visible-status and
-  resource/asset operation types are accepted from the model; location,
-  participant, and clock operations emitted by the model are dropped with a
-  `state_update_operation_compiled_by_frame` warning because they are compiled
-  deterministically from the frame.
+  per item into `StateOperation`. Location, participant, and clock operations
+  emitted by the model are dropped with `state_update_operation_compiled_by_frame`
+  because the engine compiles them from the frame. Retired temporary asset
+  operations are dropped with `state_update_operation_retired`. Both warnings
+  allow valid operations in the same response to proceed without a retry.
 - Evidence tolerance is strip-first and never retried: unknown fact/paragraph
   IDs are removed with a warning, and a frame or operation left without valid
   evidence is ignored (`frame_ignored_no_evidence` /
@@ -3018,6 +3025,10 @@ paths do not override it, so they run at most two model calls per task.
 
 ### Generation: Action Parser (H2)
 
+- Each atomic action represents a unit that can be judged independently. The
+  prompt groups setup and dialogue that serve the same immediate goal in one
+  action, preserving those details in the action text and method. Distinct
+  targets and steps with independent outcomes remain separate actions.
 - `ActionParser` uses `ActionExtractionResultLoose`: `analysis` stays narrow,
   `retrieval_topics` and `atomic_actions` are `list[Any]` for per-item salvage,
   and `touched_event_ids` stays `list[str]` with filtering only.

@@ -7,6 +7,7 @@ from app.core.llm import MockLLM
 from app.core.llm.errors import LLMProviderError
 from app.core.llm.gateway import LLMGateway
 from app.core.llm.providers import MockProvider
+from app.core.llm.schema import schema_json
 from app.core.llm.tracing import NullTraceLogger
 from app.domain.core_memory import CoreMemory
 from app.domain.current_state import (
@@ -47,7 +48,6 @@ def _state() -> CurrentState:
             money=20,
             money_unit="金币",
             fixed_assets=["葡萄园"],
-            temporary_assets=["临时通行证"],
         ),
     )
 
@@ -228,16 +228,6 @@ def test_resource_deltas_and_asset_operations_are_deterministic():
                 _operation("op3", "money_delta", delta=-5),
                 _operation("op4", "fixed_asset_remove", asset="葡萄园"),
                 _operation("op5", "fixed_asset_add", asset="旧宅"),
-                _operation(
-                    "op6",
-                    "temporary_asset_remove",
-                    asset="临时通行证",
-                ),
-                _operation(
-                    "op7",
-                    "temporary_asset_add",
-                    asset="仓库钥匙使用权",
-                ),
             ]
         }
     )
@@ -248,7 +238,6 @@ def test_resource_deltas_and_asset_operations_are_deterministic():
     ]
     assert result.resources.money == 15
     assert result.resources.fixed_assets == ["旧宅"]
-    assert result.resources.temporary_assets == ["仓库钥匙使用权"]
 
 
 
@@ -341,6 +330,41 @@ def _gateway(provider):
         prompt_loader=MockLLM().prompt_loader,
         tracer=NullTraceLogger(),
     )
+
+
+def test_model_schema_lists_only_current_resolution_operations():
+    schema = json.loads(schema_json(StateResolutionOutput))
+    operations = schema["properties"]["operations"]
+    assert set(operations["items"]["discriminator"]["mapping"]) == {
+        "player_visible_status_change", "inventory_delta", "money_delta",
+        "fixed_asset_add", "fixed_asset_remove",
+    }
+
+
+def test_out_of_scope_model_operations_are_dropped_without_retry():
+    response = {
+        "decision": "定格人物去留和记录玩家伤势。",
+        "frame": _frame(active_present_npcs=["米莉", "杰克"], evidence_fact_ids=["f1"]),
+        "operations": [
+            _operation("op1", "participant_add", name="路人"),
+            _operation("op2", "temporary_asset_add", asset="临时通行证"),
+            _operation("op3", "temporary_asset_remove", asset="借用许可"),
+            _operation("op4", "player_visible_status_change", visible_status="前臂擦伤"),
+        ],
+    }
+    provider = _CountingProvider([json.dumps(response, ensure_ascii=False)])
+    updater = StateUpdater(_gateway(provider))
+
+    result = updater.update(_state(), _facts(), core_memory=CoreMemory(items=[]))
+
+    assert provider.calls == 1
+    assert result.scene.participant_names == ["主角", "米莉", "杰克"]
+    assert result.player.visible_status == "前臂擦伤"
+    assert [(warning.operation_id, warning.code) for warning in updater.last_warnings] == [
+        ("op1", "state_update_operation_compiled_by_frame"),
+        ("op2", "state_update_operation_retired"),
+        ("op3", "state_update_operation_retired"),
+    ]
 
 
 def _structural_error_operation(operation_id: str) -> dict:

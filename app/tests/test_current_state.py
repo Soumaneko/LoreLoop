@@ -1,5 +1,19 @@
 
-from app.domain.current_state import SceneState, WorldClock
+from app.domain.current_state import CurrentState, SceneState, WorldClock
+
+
+def test_legacy_state_loads_without_retired_temporary_assets():
+    state = CurrentState.model_validate_json('''{
+        "scene": {"scene_id": "scene_001", "location": "修道院门口"},
+        "player": {"name": "主角"},
+        "resources": {
+            "inventory": [{"name": "通行令"}],
+            "temporary_assets": ["借用哨所的许可"]
+        }
+    }''')
+
+    assert [item.name for item in state.resources.inventory] == ["通行令"]
+    assert "temporary_assets" not in state.resources.model_dump()
 
 
 class TestSceneState:

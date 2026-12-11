@@ -27,7 +27,6 @@ def make_default_state(scene_id: str = "scene_001") -> CurrentState:
             inventory=[],
             money=None,
             fixed_assets=[],
-            temporary_assets=[],
         ),
     )
 

@@ -142,6 +142,15 @@ class StateUpdater:
 
             for index, item in enumerate(operations):
                 operation_id, operation_type = _item_identity(item, index)
+                if operation_type in {"temporary_asset_add", "temporary_asset_remove"}:
+                    record.warnings.append(StateChangeWarning(
+                        operation_id=operation_id,
+                        operation_type=operation_type,
+                        target="",
+                        code="state_update_operation_retired",
+                        message=f"{operation_id} ({operation_type}) dropped: temporary assets were retired",
+                    ))
+                    continue
                 # Evidence tolerance is checked before strict schema
                 # validation: an item without any evidence is dropped with a
                 # warning instead of triggering a Gateway feedback retry.

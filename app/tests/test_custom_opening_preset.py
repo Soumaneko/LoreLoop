@@ -247,8 +247,9 @@ def test_failed_authored_install_preserves_existing_save(preset_manager, monkeyp
     assert {entry.name for entry in preset_manager.root.iterdir() if entry.is_dir()} == {current.save_id}
 
 
+@pytest.mark.parametrize("legacy_assets", [[], ["借用哨所的许可"]], ids=["empty", "nonempty"])
 def test_generated_opening_reuses_frozen_context_and_installs_only_on_confirmation(
-    campaign_runtime, preset_manager, monkeypatch,
+    campaign_runtime, preset_manager, monkeypatch, legacy_assets,
 ):
     payload = _preset_payload("auto")
     active_event = {
@@ -284,6 +285,9 @@ def test_generated_opening_reuses_frozen_context_and_installs_only_on_confirmati
     }
     legacy_bytes = json.dumps(frozen, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
     assert legacy["fingerprint"] == hashlib.sha256(legacy_bytes).hexdigest()
+    frozen["opening_preset"]["opening"]["temporary_assets"] = legacy_assets
+    legacy_bytes = json.dumps(frozen, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    legacy["fingerprint"] = hashlib.sha256(legacy_bytes).hexdigest()
     record_path.write_text(json.dumps(legacy, ensure_ascii=False), encoding="utf-8")
     preset_manager.switch(other_save.save_id)
     assert campaign_runtime.initialization.load() is None
@@ -294,6 +298,9 @@ def test_generated_opening_reuses_frozen_context_and_installs_only_on_confirmati
     first, = campaign_runtime.pending_openings.values()
     assert first.current_state.world_clock.day == 3
     assert first.current_state.scene.location == "东门"
+    assert "temporary_assets" not in first.current_state.resources.model_dump()
+    assert first.initialization_fingerprint == legacy["fingerprint"]
+    assert campaign_runtime.initialization.load().fingerprint == legacy["fingerprint"]
     list(rewrite_opening_stream(first.turn_id))
     contexts = [data["authored_opening_context_json"] for task, data in gateway.calls
                 if task == "opening_scene"]

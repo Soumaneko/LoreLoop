@@ -877,7 +877,6 @@ function renderStatePanel() {
       ["金钱", esc(money(resources))],
       ["物品", inventory(resources.inventory)],
       ["资产", chips(resources.fixed_assets)],
-      ["临时", chips(resources.temporary_assets)],
     ]))}
     ${details(`Core Memory (${coreItems.length})`, coreItems.map(coreMemoryItemCard).join("") || `<div class="empty">暂无 Core Memory</div>`)}
     ${details(`在场人物 (${participants.length})`, participants.length ? participants.map(participantCard).join("") : `<div class="empty">当前无人</div>`)}
@@ -1601,7 +1600,6 @@ function diffRows(before, after) {
     ["resources.money", "金钱"],
     ["resources.inventory", "物品"],
     ["resources.fixed_assets", "固定资产"],
-    ["resources.temporary_assets", "临时资产"],
   ];
   return fields.map(([path, label]) => {
     const oldValue = getPath(before, path);

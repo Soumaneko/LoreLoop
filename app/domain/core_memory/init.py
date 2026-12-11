@@ -139,7 +139,6 @@ def build_initial_current_state(
             money=money,
             money_unit=currency_unit.strip(),
             fixed_assets=fixed_assets or [],
-            temporary_assets=[],
         ),
     )
 
