@@ -23,6 +23,7 @@ from typing import Iterable
 from app.core.text import normalize_compact_key
 from app.domain.confirmed_history.schemas import HistoryDocument
 from app.domain.current_state.schemas import CurrentState
+from app.domain.npc_profile.identity_resolver import resolve_scene_participant_ids
 from app.domain.npc_profile.changes import (
     NPCTurnAdmissionError,
     NPCBatchCoverage,
@@ -199,9 +200,10 @@ def admit_npc_batch_update(
             ),
         ))
 
+    participant_ids = resolve_scene_participant_ids(current_state, profiles)
     synced_ids = _sync_participants(
-        profiles,
-        [],
+        profile_by_id,
+        participant_ids,
         current_state,
         turn_index,
         accepted_changes,
@@ -212,6 +214,7 @@ def admit_npc_batch_update(
         accepted_changes,
         scene_id,
         admitted_at,
+        participant_ids,
     )
 
     updated_npc_ids = {change.npc_id for change in accepted_changes}
@@ -410,43 +413,9 @@ def _admit_stable_changes(
         seen_stable_fields.add(field_key)
 
 
-def _resolve_participants(
-    current_state: CurrentState,
-    identities: list[NPCProfile],
-) -> list[tuple[object, str]]:
-    """把参与者确定性映射到身份（name/永久 alias/transient alias，fail-closed）。
-
-    参与者名命中唯一 npc_id 才返回；命中多个不同 npc_id（跨 NPC 冲突）或命中玩家
-    时跳过，避免把当前场景信息写到错误档案或多个 NPC。返回 ``[(participant, npc_id)]``。
-    """
-    player = normalize_compact_key(current_state.player.name)
-    index: dict[str, dict[str, NPCProfile]] = {}
-    for profile in identities:
-        if any(
-            normalize_compact_key(value) == player
-            for value in [profile.name, *profile.aliases, *profile.recall_aliases]
-        ):
-            continue
-        for value in [profile.name, *profile.aliases, *profile.recall_aliases]:
-            key = normalize_compact_key(value)
-            if key:
-                index.setdefault(key, {})[profile.npc_id] = profile
-
-    resolved: list[tuple[object, str]] = []
-    for participant in current_state.scene.participants:
-        key = normalize_compact_key(participant.name)
-        if not key or key == player:
-            continue
-        matches = index.get(key, {})
-        if len(matches) != 1:
-            continue
-        resolved.append((participant, next(iter(matches))))
-    return resolved
-
-
 def _sync_participants(
-    profiles: list[NPCProfile],
-    candidates: list[NPCProfile],
+    profiles_by_id: dict[str, NPCProfile],
+    participant_ids: set[str],
     current_state: CurrentState,
     turn_index: int,
     accepted_changes: list[AcceptedNPCFieldChange],
@@ -455,11 +424,8 @@ def _sync_participants(
     if not scene_location:
         return set()
 
-    profiles_by_id = _profile_index([*profiles, *candidates])
-    candidate_ids = {candidate.npc_id for candidate in candidates}
-    resolved = _resolve_participants(current_state, [*profiles, *candidates])
     synced_ids: set[str] = set()
-    for npc_id in sorted({npc_id for _, npc_id in resolved}):
+    for npc_id in sorted(participant_ids):
         profile = profiles_by_id[npc_id]
         if profile.last_known_location == scene_location:
             continue
@@ -472,8 +438,6 @@ def _sync_participants(
             turn_index=turn_index,
             source="current_state_sync",
         ))
-        if npc_id in candidate_ids:
-            profile.last_known_location = scene_location
         synced_ids.add(npc_id)
     return synced_ids
 
@@ -483,6 +447,7 @@ def _apply_accepted_changes(
     accepted_changes: list[AcceptedNPCFieldChange],
     scene_id: str,
     admitted_at: str,
+    participant_ids: set[str],
 ) -> list[NPCProfile]:
     """从当前档案和已接受的字段变化生成快照。"""
     profile_by_id = _profile_index(profiles)
@@ -507,6 +472,14 @@ def _apply_accepted_changes(
             ]
         _touch_profile(profile, scene_id, admitted_at)
         mutated[profile.npc_id] = profile
+
+    for npc_id in sorted(participant_ids):
+        profile = mutated.get(npc_id, profile_by_id[npc_id])
+        level = profile.scene_disclosure_level(participant_ids)
+        if level != profile.disclosure_level:
+            profile = profile.model_copy(update={"disclosure_level": level})
+            _touch_profile(profile, scene_id, admitted_at)
+            mutated[npc_id] = profile
 
     # ``validate_assignment`` 未开启，因此上面的原子 setattr/list 合并
     # 完成后在这里重新验证整个 snapshot。这是写库前的领域边界，

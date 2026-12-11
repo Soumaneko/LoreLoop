@@ -56,15 +56,16 @@ def test_disclosure_view_face_to_face_adds_appearance_and_personality():
         {"name": "急救", "description": "处理外伤与常见急症"}
     ]
     assert data["conflict_style"] == "先协商后行动。"
-    assert data["core_motivation"] is None
+    assert data["core_motivation"] == "保护社区居民。"
     assert data["hidden_secret"] is None
 
 
-def test_disclosure_view_intimate_reveals_everything():
+def test_disclosure_view_intimate_reveals_secret_without_director_notes():
     data = _profile().disclosure_view("intimate").model_dump(mode="json")
 
     assert data["core_motivation"] == "保护社区居民。"
     assert data["hidden_secret"] == "曾目击一宗未结案件。"
+    assert data["director_notes"] is None
 
 
 def test_disclosure_view_uses_profile_level_when_not_specified():
@@ -92,8 +93,8 @@ def test_disclosure_view_never_leaks_disclosure_level():
 def test_disclosed_field_sets_cover_all_levels():
     assert DISCLOSED_FIELD_SETS["remote"] is not None
     assert DISCLOSED_FIELD_SETS["face_to_face"] is not None
-    assert DISCLOSED_FIELD_SETS["intimate"] is None
     assert DISCLOSED_FIELD_SETS["remote"] < DISCLOSED_FIELD_SETS["face_to_face"]
+    assert DISCLOSED_FIELD_SETS["intimate"] - DISCLOSED_FIELD_SETS["face_to_face"] == {"hidden_secret"}
 
 
 def test_public_view_enforces_last_scene_mutual_null():

@@ -370,10 +370,11 @@ the full profile store:
   Events, at most 20.
 
 The Director-arranged participant list is folded by one programmatic helper
-(`collect_scheduled_npcs`) over every admitted `DirectorStageResult.material`,
-treating all skills uniformly: `intrude_engaged_event` and `present_event`
-contribute their actors, `introduce_npc` contributes its draft/spontaneous
-card, and `upgrade_disclosure` contributes the promoted profile. Event actors
+(`collect_scheduled_npcs`) from admitted `DirectorStageResult.material` entries.
+`intrude_engaged_event` and `present_event` contribute their selected actors,
+and `introduce_npc` contributes its draft or spontaneous card. Legacy
+disclosure upgrades still contribute their profiles. `reveal_npc_secret`
+supplies secret material without arranging an appearance. Event actors
 resolve to their formal profiles first, including links from old Director draft
 IDs. An actor with only a prepared draft receives a read-only profile projection
 at face-to-face disclosure; an explicit draft reference takes precedence over
@@ -1281,10 +1282,12 @@ drops its count and preserves the NPC's recorded appearance.
 Every profile has a persistent disclosure level
 `remote < face_to_face < intimate`. Remote exposes identity plus the
 `last_scene_summary`/`last_scene_turn` pair and social style;
-face-to-face additionally exposes appearance,
-personality, conflict style, and known abilities; intimate exposes the full
-Director view. Generation may stage a one-way upgrade for immediate use, and the
-upgrade is persisted only when that pending variant is confirmed.
+face-to-face additionally exposes appearance, personality, conflict style,
+known abilities, and core motivation. Intimate adds the hidden secret. A
+unique match in the current scene roster gives a remote NPC a read-only
+face-to-face projection during generation. Confirmation persists that upgrade
+for NPCs in the final scene roster. Only a confirmed staged authorization
+persists the secret reveal for an existing NPC.
 
 ## 11. Director Agent Common Layer
 
@@ -1347,15 +1350,18 @@ Generation exposes four read-only skills:
   hidden-event Hook; `actors` is optional and declares existing NPCs that this
   presentation arranges into the turn;
 - `intrude_engaged_event(event_id, actors=[...])`, at most once per decision
-  batch; `actors` is required and names which of the event's cast join the
-  turn's arranged participants; an explicit `[]` admits the event without
+  batch. It brings the event back into direct contact or arranges an external
+  development when the protagonist is occupied elsewhere. `actors` is required
+  and names which of the event's cast join the turn's arranged participants.
+  An explicit `[]` stages the intervention without
   scheduling any NPCs. Event actors are never equal to
   this turn's participants: unlisted actors do not auto-enter, and the
   selection cannot be omitted. Blank names or names that do not match the
   event cast after normalization reject the entire request before producing
   a stage material; unknown-name errors include the available cast names;
 - `introduce_npc(npc_id=None, spontaneous=None, view_mode="face_to_face")`: accepts either a prepared Director NPC draft ID (`npc_id`) under Draft-First policy, or a lightweight JIT spontaneous character card (`spontaneous`) when no draft matches; spontaneous creation strictly requires `view_mode` of `face_to_face`;
-- `upgrade_disclosure(npc_id, new_disclosure_level)` for an existing profile.
+- `reveal_npc_secret(npc_id)` for a selected profile with a nonblank secret
+  whose disclosure level is below `intimate`.
 
 The observation includes player input, projected Action Judgments, CoreMemory,
 CurrentState, retrieved context, recent summaries/logs, active hidden and engaged
@@ -1366,11 +1372,12 @@ remain visible through their promoted profiles.
 
 An Action Extractor hit on a hidden Event creates a read-only
 `touched_event_candidates` projection. The Director observes that Event in its
-engaged list with `touched_this_turn=true`; this does not change the database and
-does not automatically expose the Event to Composer. Persisted engaged Events and
-touched candidates reach Composer only when the Director selects
-`intrude_engaged_event`. This per-turn foreground admission is separate from the
-Event's persistent lifecycle stage.
+engaged list with `touched_this_turn=true`. Composer automatically receives a
+compact projection of engaged Events and directly touched hidden candidates.
+The cast in this projection provides context for the writer. Arrivals are
+scheduled through explicit stage materials. A touch leaves the stored stage
+unchanged until confirmation. Untouched hidden Events reach Composer through
+`present_event` Hook material.
 
 The generation Director observes hidden Events even after their Hooks are
 exhausted, so those Events can still inform NPC and disclosure decisions. Each
@@ -1404,11 +1411,11 @@ a `view_mode` — `remote`
 backend enforces a hard-coded whitelist per mode as a physical firewall:
 `remote` sends identity context plus `last_scene_summary` and `social_style`;
 `face_to_face` additionally sends `appearance`,
-`personality_trait`, `conflict_style`, and `known_abilities`; `intimate` sends
-the full view including `core_motivation` and `hidden_secret`.
-`upgrade_disclosure` uses the same whitelist, makes the higher view available in
-the current composition, and stages the persistent level change for confirmation.
-Only fields that exist and are non-null reach Composer.
+`personality_trait`, `conflict_style`, `known_abilities`, and `core_motivation`.
+`intimate` adds `hidden_secret` and remains available when introducing a
+prepared draft. For an existing profile, `reveal_npc_secret` stages the NPC's
+identity and secret for this composition. Confirmation sets the stored level
+to `intimate` and can still apply disclosure upgrades from older pending drafts.
 
 Materials are permissions and constraints, not mandatory plot beats. Generation
 does not consume Hooks, change Event stages, promote NPC drafts, persist
@@ -1447,8 +1454,10 @@ or requires a net decrease for an already over-limit Event. The oldest active
 unpinned entries are then deactivated until the Event fits. Old text and IDs
 remain stored, and new facts receive program IDs. `intent` and `plan` are
 read-only context. There is no backstage simulation.
-`engage` and `resolve` use the Director's decision directly; normal resolution
-stores its reason and turn without automatic final impact. All changes join the
+`engage` and `resolve` use the Director's decision directly. The Director
+resolves the Event when its subject can no longer pursue the current plan or
+its local conflict has ended. Remaining leads may become a later Event.
+Normal resolution stores its reason and turn without automatic final impact. All changes join the
 existing deferred mutation plan and confirmation transaction. The recent Director
 log summarizes successful maintenance with the Event title, tasks, and newly
 bound actors. Event creation
@@ -1812,7 +1821,7 @@ Its context contains:
 - retrieved context;
 - selected NPC disclosure views;
 - `DirectorStageResult` (which may contain no admitted material);
-- only the engaged Events admitted by `intrude_engaged_event`;
+- compact context for engaged Events and hidden Events directly touched this turn;
 - the most recent confirmed short-term scene.
 
 The output contains one concrete resolution fact per action, a stopping point,

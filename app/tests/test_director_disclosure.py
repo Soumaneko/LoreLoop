@@ -1,8 +1,12 @@
+import json
+
 import pytest
 
 from types import SimpleNamespace
 from pydantic import ValidationError
+from app.core.llm import MockLLM
 from app.domain.core_memory import CoreMemory
+from app.domain.current_state import SceneState
 from app.domain.director_npc import DirectorNPCDraft
 from app.domain.npc_profile.schemas import NPCProfile
 from app.runtime.paths import CampaignPaths
@@ -12,6 +16,7 @@ from app.tests.factories.director import (
     ScriptedDirectorGateway,
     make_current_state,
     make_director_npc,
+    run_generation_director_agent,
 )
 
 
@@ -88,6 +93,67 @@ def test_apply_staged_disclosure_upgrades_persists_and_never_downgrades(
     with stores.npc_profile as store:
         assert store.get_by_id(upgrade_id).disclosure_level == "intimate"
         assert store.get_by_id(downgrade_id).disclosure_level == "intimate"
+
+
+def test_generation_director_reveals_only_eligible_npc_secrets(tmp_path):
+    from app.domain.director.log import summarize_decision
+    from app.domain.director.scheduled import collect_scheduled_npcs
+    from app.graph.confirmation_helpers import apply_staged_disclosure_upgrades
+
+    stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
+    eligible = NPCProfile(
+        name="林澈", aliases=["林医生"], hidden_secret="藏着旧账册。", director_notes="幕后备注。",
+    )
+    blank = NPCProfile(name="吴掌柜", hidden_secret=" ")
+    intimate = NPCProfile(name="周客", disclosure_level="intimate", hidden_secret="已授权。")
+    unselected = NPCProfile(name="许客", hidden_secret="未入选。")
+    for profile in (eligible, blank, intimate, unselected):
+        stores.npc_profile.upsert(profile)
+    current_state = make_current_state()
+    current_state.scene = SceneState(
+        scene_id=current_state.scene.scene_id, location=current_state.scene.location,
+        participants=["林医生"],
+    )
+
+    def run(gateway, selected):
+        return run_generation_director_agent(
+            gateway=gateway, stores=stores, core_memory=CoreMemory(items=[]),
+            current_state=current_state, user_input="向林医生打听旧账。", context_facts=[],
+            recent_summaries=[], turn_index=3, trace_id="secret-reveal", npc_profiles=selected,
+        )
+
+    def request(profile):
+        return {
+            "request_id": "reveal", "skill": "reveal_npc_secret",
+            "arguments": {"npc_id": profile.npc_id}, "guidance": "谈及旧账时暗示秘密。",
+        }
+
+    without_candidates = ScriptedDirectorGateway(decision={"reasoning": "没有可授权的秘密。"})
+    run(without_candidates, [blank, intimate])
+    assert "reveal_npc_secret" not in without_candidates.input_data[0]["available_skills_json"]
+
+    selected = [eligible, blank, intimate]
+    for rejected in (blank, intimate, unselected):
+        mock = MockLLM()
+        mock.set_responses([json.dumps({"reasoning": "尝试揭露秘密。", "requests": [request(rejected)]})] * 2)
+        stage, decision = run(mock.build_gateway(), selected)
+        assert stage.materials == [] and decision.requests == []
+
+    gateway = ScriptedDirectorGateway(decision={"reasoning": "有合适的时机。", "requests": [request(eligible)]})
+    stage, decision = run(gateway, selected)
+    material, = stage.materials
+    assert material.resource_id == eligible.npc_id
+    assert material.payload == {
+        "source": "reveal_npc_secret", "name": "林澈", "hidden_secret": "藏着旧账册。",
+    }
+    observed = json.loads(gateway.input_data[0]["director_observation_json"])
+    assert observed["resources"]["npcs"][0]["disclosure_level"] == "face_to_face"
+    assert summarize_decision(decision, stores) == "揭露秘密「林澈」"
+    assert collect_scheduled_npcs(stage.materials, stores.npc_profile, stores.director_npc) == []
+    assert stores.npc_profile.get_by_id(eligible.npc_id).disclosure_level == "remote"
+
+    apply_staged_disclosure_upgrades(SimpleNamespace(director_stage=stage), stores=stores)
+    assert stores.npc_profile.get_by_id(eligible.npc_id).disclosure_level == "intimate"
 
 
 def test_promote_staged_director_npc_profile_writes_disclosure_level(tmp_path):

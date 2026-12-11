@@ -77,10 +77,14 @@ def test_generation_observation_npcs_carry_disclosure_level(tmp_path):
     with stores.director_npc as store:
         store.save(prepared)
     gateway = ScriptedDirectorGateway(
-        decision={"reasoning": "本轮无需导演介入。", "requests": []},
+        decision={"reasoning": "安排林澈交心。", "requests": [{
+            "request_id": "intro", "skill": "introduce_npc",
+            "arguments": {"npc_id": prepared.draft_id, "view_mode": "intimate"},
+            "guidance": "林澈愿意说出过去的秘密。",
+        }]},
     )
 
-    run_generation_director_agent(
+    stage, _ = run_generation_director_agent(
         gateway=gateway,
         stores=stores,
         core_memory=CoreMemory(items=[]),
@@ -104,6 +108,9 @@ def test_generation_observation_npcs_carry_disclosure_level(tmp_path):
     assert profiles[profile_id]["source"] == "npc_profile"
     assert all("disclosure_level" not in item for item in resources["drafts"])
     assert all(item.get("source") == "director_npc" for item in resources["drafts"])
+    material, = stage.materials
+    assert material.payload["view_mode"] == "intimate"
+    assert material.payload["hidden_secret"] == prepared.hidden_secret
 
 
 

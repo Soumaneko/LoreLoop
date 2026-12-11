@@ -143,8 +143,7 @@ def apply_staged_disclosure_upgrades(
     pending,
     stores,
 ) -> None:
-    """Persist deferred disclosure-level upgrades staged by the generation
-    Director. Runs at confirmation commit, alongside draft promotion."""
+    """Persist staged secret authorizations and disclosure upgrades from old drafts."""
     stage = getattr(pending, "director_stage", None)
     materials = (
         stage.materials
@@ -154,13 +153,15 @@ def apply_staged_disclosure_upgrades(
 
     with stores.npc_profile as npc_store:
         for material in materials:
-            if (
-                material.kind != "npc"
-                or not material.payload.get("disclosure_upgrade")
-            ):
+            if material.kind != "npc":
+                continue
+            if material.payload.get("source") == "reveal_npc_secret":
+                new_level = "intimate"
+            elif material.payload.get("disclosure_upgrade"):
+                new_level = material.payload.get("new_disclosure_level")
+            else:
                 continue
             npc_id = material.resource_id
-            new_level = material.payload.get("new_disclosure_level")
             profile = npc_store.get_by_id(npc_id)
             if (
                 profile is None

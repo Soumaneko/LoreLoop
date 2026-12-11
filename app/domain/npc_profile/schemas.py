@@ -38,7 +38,7 @@ _DISCLOSURE_REMOTE_FIELDS = _DISCLOSURE_IDENTITY_FIELDS | frozenset(
     {"social_style"}
 )
 _DISCLOSURE_FACE_TO_FACE_FIELDS = _DISCLOSURE_REMOTE_FIELDS | frozenset(
-    {"appearance", "personality_trait", "conflict_style", "known_abilities"}
+    {"appearance", "personality_trait", "conflict_style", "known_abilities", "core_motivation"}
 )
 
 
@@ -74,11 +74,10 @@ class LLMKnownAbility(BaseModel):
     name: str = Field(min_length=1, max_length=25)
     description: str = Field(min_length=1, max_length=180)
 
-#: disclosure_level -> 该级允许可见的字段集合；None 表示全量（intimate）。
-DISCLOSED_FIELD_SETS: dict[NPCDisclosureLevel, frozenset[str] | None] = {
+DISCLOSED_FIELD_SETS: dict[NPCDisclosureLevel, frozenset[str]] = {
     "remote": _DISCLOSURE_REMOTE_FIELDS,
     "face_to_face": _DISCLOSURE_FACE_TO_FACE_FIELDS,
-    "intimate": None,
+    "intimate": _DISCLOSURE_FACE_TO_FACE_FIELDS | {"hidden_secret"},
 }
 
 #: ``last_scene_summary`` 描述最近一次实际参与场景时的公开表现，程序 + evidence
@@ -279,13 +278,11 @@ class NPCProfile(BaseModel):
         above it is dropped so player-facing modules never see hidden info.
         ``disclosure_level`` itself is director meta and never carried here.
         """
-        data = self.director_view().model_dump(mode="json")
         allowed = DISCLOSED_FIELD_SETS[level or self.disclosure_level]
-        if allowed is not None:
-            data = {
-                key: value
-                for key, value in data.items()
-                if key in allowed
-            }
-        data.pop("disclosure_level", None)
+        data = self.director_view().model_dump(mode="json", include=allowed)
         return NPCProfileDirectorView.model_validate(data)
+
+    def scene_disclosure_level(self, present_npc_ids: set[str]) -> NPCDisclosureLevel:
+        if self.disclosure_level == "remote" and self.npc_id in present_npc_ids:
+            return "face_to_face"
+        return self.disclosure_level

@@ -349,9 +349,11 @@ def test_feedback_rewrite_cancellation_after_first_event_closes_uow(
         runtime.pending_turns.remove(turn_id)
 
 
+@pytest.mark.parametrize("present", [False, True])
 def test_composer_npc_profiles_respect_disclosure_levels(
     tmp_path,
     monkeypatch,
+    present,
 ):
     from app.domain.context_facts.schemas import RetrievedContext
     from app.domain.core_memory.schemas import CoreMemory
@@ -368,6 +370,7 @@ def test_composer_npc_profiles_respect_disclosure_levels(
     stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
     remote_npc = NPCProfile(
         name="林澈",
+        aliases=["林医生"],
         role="社区医生",
         appearance="常穿深色风衣。",
         core_motivation="保护社区居民。",
@@ -418,7 +421,7 @@ def test_composer_npc_profiles_respect_disclosure_levels(
         "user_input": "观察码头。",
         "core_memory": CoreMemory(items=[]),
         "current_state": CurrentState(
-            scene=SceneState(scene_id="scene_1", location="码头", participants=[]),
+            scene=SceneState(scene_id="scene_1", location="码头", participants=["林医生"] if present else []),
             player=PlayerState(name="萧云痕"),
             resources=ResourcesState(inventory=[]),
         ),
@@ -437,8 +440,47 @@ def test_composer_npc_profiles_respect_disclosure_levels(
         for profile in captured["context"].npc_profiles
     }
     assert by_name["林澈"].hidden_secret is None
-    assert by_name["林澈"].core_motivation is None
+    assert by_name["林澈"].core_motivation == (remote_npc.core_motivation if present else None)
+    assert by_name["林澈"].appearance == (remote_npc.appearance if present else None)
     assert by_name["顾晚棠"].hidden_secret == "暗中资助商会。"
+    assert stores.npc_profile.get_by_id(remote_npc.npc_id).disclosure_level == "remote"
+
+
+def test_composer_receives_engaged_and_touched_hidden_events(
+    tmp_path, monkeypatch,
+):
+    from app.domain.context_facts.schemas import RetrievedContext
+    from app.domain.narrative_composer.runner import composer_context_input
+    from app.runtime.paths import CampaignPaths
+    from app.runtime.uow import CampaignUnitOfWork
+    from app.tests.factories.director import make_intrude_event
+
+    engaged, touched, untouched = [make_intrude_event() for _ in range(3)]
+    engaged.stage = "engaged"
+
+    def project(_state, context, *, context_event):
+        return composer_context_input(context, (), 2)
+
+    monkeypatch.setattr(generation_nodes, "_compose_with_context", project)
+    with CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path)) as stores:
+        for event in (engaged, touched, untouched):
+            stores.director_event.save(event)
+        inputs = generation_nodes.compose_narrative_node({
+            "runtime_services": SimpleNamespace(stores=stores),
+            "user_input": "观察旧桥。",
+            "core_memory": CoreMemory(items=[]),
+            "current_state": make_default_state(),
+            "action_judgments": [],
+            "retrieved_context": RetrievedContext(),
+            "touched_event_candidates": [touched.event_id],
+        })
+        assert stores.director_event.get_by_id(touched.event_id).stage == "hidden"
+
+    projected = json.loads(inputs["engaged_events_json"])
+    assert {event["event_id"] for event in projected} == {engaged.event_id, touched.event_id}
+    for event in projected:
+        assert event["stage"] == "engaged" and event["macro_intent"] == engaged.macro_intent
+        assert set(event) == {"event_id", "title", "stage", "macro_intent", "subject", "actors"}
 
 
 @pytest.mark.parametrize("actor_storage", ["profiles", "prepared-drafts"])
@@ -609,7 +651,7 @@ def test_composer_receives_engaged_event_actor_profiles(
             assert received.role == original.role
             assert received.appearance == original.appearance
             assert received.hidden_secret is None
-            assert received.core_motivation is None
+            assert received.core_motivation == make_director_npc().core_motivation
     assert [p.model_dump() for p in stores.npc_profile.list_all()] == before_profiles
     assert [d.model_dump() for d in stores.director_npc.list_all()] == before_drafts
     assert state["current_state"].model_dump() == before_state

@@ -161,17 +161,10 @@ class IntroduceNPCArguments(BaseModel):
         return self
 
 
-class UpgradeDisclosureArguments(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class RevealNPCSecretArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     npc_id: str = Field(min_length=1)
-    new_disclosure_level: NPCViewMode = Field(
-        description=(
-            "将 NPC 的披露等级提升到该等级（只能提升，不能回退）："
-            "remote < face_to_face < intimate。提升后当回合即可使用升级后的信息，"
-            "并会在确认阶段持久化到档案。"
-        )
-    )
 
 
 class SettingRequirement(BaseModel):
@@ -357,19 +350,21 @@ _DIRECTOR_SKILL_SPECS: tuple[DirectorSkillSpec, ...] = (
         name="intrude_engaged_event",
         description=(
             "强行引入某个 engaged 事件。"
-            "本 skill 用于把事件方正在做的事，强行以直接影响的形式落成于主角，让主角从未接触状态转变为接触状态。"
+            "仅当主角本轮没有直接面对事件方（如事件演员不在场，或主角正在处理其他事务），"
+            "需要事件方从场外/暗处主动切入、安排未在场演员入场或制造外部突发变数时调用；"
+            "若事件核心演员已在当前场景且主角本轮正在直接与之交互，事件背景已由系统自动提供给编剧，无需调用本技能。"
             "必须提供 arguments.actors：列出本轮出场的事件演员姓名，或用 [] 明确不安排 NPC；未列出的演员不会自动入场。"
-            "严禁以‘事件方尚未直接影响主角’为理由拒绝调用，如果类似语句出现在reasoning中，视为非法输出"
-            "此 skill 是 engaged 事件开始作用于主角的唯一途径，因此只要时机合适，你必须进行事件引入。"
+            "满足上述触发条件时，严禁以‘事件方尚未直接影响主角’为理由拒绝调用，如果类似语句出现在reasoning中，视为非法输出。"
+            "此 skill 是将脱离接触的 engaged 事件重新作用于主角的唯一途径，因此只要满足条件且时机合适，你必须进行事件引入。"
         ),
         phases=_GENERATION,
         mutates=False,
         arguments_model=IntrudeEngagedEventArguments,
         max_requests_per_batch=1,
         prompt_rules={
-            "intrude_engaged_event_rules": """\n\n`intrude_engaged_event` 的职责是把事件方正在做的事，以直接影响的形式引入当前场景，让事件方与主角产生直接交汇。
-- “事件方尚未对主角形成直接影响”不是不调用的理由；这正是本 skill 要解决的状态。
-- 只要 engaged 事件到了应介入的时机，就必须调用，并具体写明：事件方正在场景中具体做什么、采取什么行动、带来什么现实影响。
+            "intrude_engaged_event_rules": """\n\n`intrude_engaged_event` 的职责是在主角本轮没有直接面对事件方时（例如事件演员不在场，或主角正在处理其他事务），把事件方正在做的事以直接影响的形式从场外/暗处切入当前场景，或安排未在场演员入场制造外部变数。
+- 若事件核心演员已在当前场景且主角本轮正在直接与之交互，事件背景已由系统自动提供，无需调用本 skill，也不要强行给已受控的事件方编造额外反扑。
+- 当主角确已脱离事件直接影响时，“事件方尚未对主角形成直接影响”不是不调用的理由；这正是本 skill 要解决的状态。只要时机合适，就必须调用，并具体写明：事件方正在场景中具体做什么、采取什么行动、带来什么现实影响。
 - 注意：`guidance` 只负责定义事件方的行为与场景现场状态，绝对不得替主角预设失败（如不得直接断定隐蔽潜行/观察的主角必然被发现或必然被近身堵截），具体交互结果由下游 TR 根据骰子成败裁决。""",
         },
     ),
@@ -404,22 +399,19 @@ _DIRECTOR_SKILL_SPECS: tuple[DirectorSkillSpec, ...] = (
         },
     ),
     DirectorSkillSpec(
-        name="upgrade_disclosure",
+        name="reveal_npc_secret",
         description=(
-            "提升一个已存在 NPC 档案的披露等级（只能升不能降），使该 NPC 在本回合和未来"
-            "按新等级向 Composer 展示更深入的信息（如从 face_to_face 提到 intimate 后，"
-            "核心动机与隐藏秘密本回合即可用于正文）。"
-            "只作用于 resources.npcs 中的档案；"
+            "向 Composer 揭露某位已有 NPC 档案中的 hidden_secret，"
+            "授权本回合及后续正文使用该秘密。"
         ),
         phases=_GENERATION,
         mutates=False,
-        arguments_model=UpgradeDisclosureArguments,
+        arguments_model=RevealNPCSecretArguments,
         prompt_rules={
-            "upgrade_disclosure_rules": """\n\n`upgrade_disclosure` 决定下游本轮能看到某 NPC 的哪些字段。披露等级与叙事接触一一对应：
-- `remote`：仅身份与社交风格（传闻、提及、远程/间接接触）。
-- `face_to_face`：外貌、性格、能力、冲突风格（当面见面、当面交谈、引荐会面）。
-- `intimate`：核心动机、隐藏秘密、遭遇潜力（交心、搜魂、读心、深度秘密交换）。
-当本轮 `context_facts`、玩家行动意图或场景安排已确认某 NPC 将发生/已发生更亲密的接触，而该 NPC 的 `disclosure_level` 未达到对应等级时，必须调用 `upgrade_disclosure` 提前授权；不要为了使用技能而随意升级。""",
+            "reveal_npc_secret_rules": """\n\n`reveal_npc_secret` 专用于把已有 NPC 档案中的 `hidden_secret` 授权给本轮正文使用。
+- 适用时机：当剧情推进到该 NPC 的隐藏秘密适合松动、试探、逼问、交易或败露的关键节点时调用。
+- 面对追问或局势升级时，优先调用本技能消费角色已有的 `hidden_secret` 推动剧情，而不是在 `guidance` 中即兴编造后续或线索。
+- 在 `guidance` 中说明该秘密如何通过剧情自然流露，避免让正文生硬旁白全盘托出；没有合适时机时不要强行揭露。""",
         },
     ),
     DirectorSkillSpec(
@@ -496,8 +488,9 @@ _DIRECTOR_SKILL_SPECS: tuple[DirectorSkillSpec, ...] = (
         mutates=True,
         arguments_model=MaintainEventArguments,
         prompt_rules={
-            "maintain_event_rules": """\n\n事件维护的事实依据：
-    维护已有事件时，区分已经发生的事实与对事件走向的判断。fact_changes 描述正文确认的重要事实变化，guidance 说明操作选择的原因。以事件为单位说明，省去场景中的零碎动作和日常互动。创作背景与未来安排的权限用于创建任务，维护任务依据已确认剧情，保留事实实际成立的范围。""",
+            "maintain_event_rules": """\n\n事件维护的事实依据与收束边界：
+    维护已有事件时，区分已经发生的事实与对事件走向的判断。fact_changes 描述正文确认的重要事实变化，guidance 说明操作选择的原因。以事件为单位说明，省去场景中的零碎动作和日常互动。创作背景与未来安排的权限用于创建任务，维护任务依据已确认剧情，保留事实实际成立的范围。
+    单个事件以自身 `subject` 的行动与当前 `plan` 为边界，不以幕后宏观局势或全部衍生线索终结为条件。当事件主体已失去继续推进该 `plan` 的条件、或本事件的局部冲突已告一段落时，即应选择 `resolve`，将后续余波交由新事件或备用事件承接。""",
         },
     ),
 )

@@ -131,6 +131,7 @@ def test_authored_opening_has_immutable_baseline_and_independent_assets(
     from app.runtime.settings import save_dice_display
 
     payload = _preset_payload("authored")
+    payload["npcs"][0]["disclosure_level"] = "remote"
     inventory = [{"name": "铜钥匙", "quantity": 2}, {"name": "干粮", "quantity": 1}]
     payload["opening"]["resources"] = {"inventory": inventory}
     payload["settings"][0]["aliases"] = ["铜钟门"]
@@ -185,6 +186,7 @@ def test_authored_opening_has_immutable_baseline_and_independent_assets(
         thread, = uow.continuity.list_active()
         assert thread.subject == "东门"
         profile, = uow.npc_profile.list_all()
+        assert profile.disclosure_level == "face_to_face"
         assert profile.last_scene_turn == 0 and profile.last_scene_summary == npc_summary
         assert profile.role == "新任城门队长"
         change, = (log for log in uow.npc_profile.list_field_change_logs(turn_index=0) if log.field_name == "role")

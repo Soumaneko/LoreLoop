@@ -105,11 +105,15 @@ class OpeningAssets:
         )
 
     def active_profile(self, item, *, scene_id: str) -> NPCProfile:
+        in_scene = item.key in self.preset.opening.participant_keys
+        fields = item.model_dump(include=set(NPCProfile.model_fields))
+        if in_scene and item.disclosure_level == "remote":
+            fields["disclosure_level"] = "face_to_face"
         return NPCProfile(
-            **item.model_dump(include=set(NPCProfile.model_fields)),
+            **fields,
             npc_id=self.npc_ids[item.key], created_turn=0, introduced_turn=0,
             source_setting_ids=[self.setting_ids[key] for key in item.source_setting_keys],
-            source_scene_ids=[scene_id] if item.key in self.preset.opening.participant_keys else [],
+            source_scene_ids=[scene_id] if in_scene else [],
         )
 
     def install_settings_and_npcs(self, uow, *, scene_id: str):

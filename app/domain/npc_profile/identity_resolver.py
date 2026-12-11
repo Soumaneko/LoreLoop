@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass
 
 from app.core.text import normalize_compact_key
+from app.domain.current_state.schemas import CurrentState
 from app.domain.npc_profile.schemas import NPCProfile
 from app.domain.scene_facts.schemas import NpcPresence, SceneNpcMention
 from app.domain.scene_writer.schemas import NPCUsage
@@ -70,6 +71,31 @@ def resolve_npc_identities(
         groups=len(npc_usages), resolved_groups=len(values), unmatched_groups=unmatched,
         appeared_groups=appeared, mentioned_only_groups=len(values)-appeared,
     ))
+
+
+def resolve_scene_participant_ids(
+    current_state: CurrentState, profiles: list[NPCProfile],
+) -> set[str]:
+    """Match in-scene names or aliases to one NPC, skipping ambiguous matches."""
+    player = normalize_compact_key(current_state.player.name)
+    index: dict[str, set[str]] = {}
+    for profile in profiles:
+        keys = {
+            normalize_compact_key(name)
+            for name in [profile.name, *profile.aliases, *profile.recall_aliases]
+        }
+        if player in keys:
+            continue
+        for key in keys - {""}:
+            index.setdefault(key, set()).add(profile.npc_id)
+
+    resolved: set[str] = set()
+    for name in current_state.scene.participant_names:
+        key = normalize_compact_key(name)
+        matches = index.get(key, set())
+        if len(matches) == 1:
+            resolved.update(matches)
+    return resolved
 
 
 def project_used_npcs(npc_usages, profiles, *, context_profiles=(), materials=()) -> list[dict]:

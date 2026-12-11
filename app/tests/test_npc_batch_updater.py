@@ -152,10 +152,24 @@ def test_admission_applies_valid_stable_change_and_sync():
     profile = updated["npc_001"]
     assert profile.role == "醉花楼主"
     assert profile.last_known_location == "醉花楼"
+    assert profile.disclosure_level == "face_to_face"
     assert result.warnings == []
     assert isinstance(result.coverage, NPCBatchCoverage)
     assert result.coverage.updated_npcs == 1
     assert result.coverage.synced_npcs == 1
+
+
+def test_confirmed_presence_alone_upgrades_disclosure_at_unchanged_location():
+    present = _profile().model_copy(update={"aliases": ["沈先生"], "last_known_location": "醉花楼"})
+    result = _admit(
+        [], resolved=(), profiles=[present, NPCProfile(name="未在场的人")],
+        current_state=_state(participants=["沈先生"]),
+    )
+
+    updated, = result.updated_profiles
+    assert updated.npc_id == present.npc_id
+    assert updated.disclosure_level == "face_to_face"
+    assert result.accepted_profile_changes == []
 
 
 def test_admission_drops_field_with_invalid_evidence_only():

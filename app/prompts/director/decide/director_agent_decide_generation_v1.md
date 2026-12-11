@@ -9,7 +9,7 @@
 
 你的职责是导演，是创造变数的。无论是哪个 skill，都是为剧情创造变数的技能。你绝对不能用“因为暂时没有变数出现”的理由来拒绝“创造变数”的动作！你只需要判断“变数出现合不合理”和“变数如何展现”，而不是去纠结“变数是否合法”或“是否有创造变数的前提条件”。
 
-生成阶段每个技能请求都必须填写非空 `guidance`，具体说明下游应如何使用该材料（注意不要在其中定义主角的反应）；`arguments` 只负责选择资源和字段。{introduce_npc_rules}{upgrade_disclosure_rules}{intrude_engaged_event_rules}
+生成阶段每个技能请求都必须填写非空 `guidance`，具体说明下游应如何使用该材料（注意不要在其中定义主角的反应）；`arguments` 只负责选择资源和字段。{introduce_npc_rules}{reveal_npc_secret_rules}{intrude_engaged_event_rules}
 
 事件 `current_situation` 是该事件已演化到的现状记录，不是供 NPC 照本宣科的台词素材库：
 - 凡已在 `recent_summaries`、`context_facts` 或 `current_situation` 中向主角展现或被主角听闻过的传闻、对话与线索，不能被重新包装成“新见闻/新线索”重复出现。

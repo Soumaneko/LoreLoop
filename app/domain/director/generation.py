@@ -27,12 +27,12 @@ from app.domain.director.skill_specs import (
     IntrudeEngagedEventArguments,
     NPC_VIEW_ALWAYS_KEPT,
     PresentEventArguments,
-    UpgradeDisclosureArguments,
+    RevealNPCSecretArguments,
     register_skill,
 )
+from app.domain.npc_profile.identity_resolver import resolve_scene_participant_ids
 from app.domain.npc_profile.schemas import (
     DISCLOSED_FIELD_SETS,
-    NPC_DISCLOSURE_ORDER,
     NPCProfile,
 )
 from app.domain.scene_summary.schemas import SceneSummary
@@ -105,6 +105,9 @@ class DirectorGenerationExecutor:
             if npc.status == "prepared"
         ]
         selected_npc_profiles = self._npc_profiles
+        present_npc_ids = resolve_scene_participant_ids(
+            self._current_state, npc_profile_store.list_all(),
+        ) if selected_npc_profiles else set()
         log_store = uow.director_log
         recent_director_log = log_store.recent()
 
@@ -145,21 +148,24 @@ class DirectorGenerationExecutor:
             ),
             batch_validator=_validate_unique_introduce_npc_targets,
         )
-        if selected_npc_profiles:
+        secret_candidate_ids = {
+            profile.npc_id for profile in selected_npc_profiles
+            if _has_unrevealed_secret(profile)
+        }
+        if secret_candidate_ids:
             register_skill(
                 service,
-                "upgrade_disclosure",
-                handler=lambda args, guidance=None: _upgrade_disclosure(
+                "reveal_npc_secret",
+                handler=lambda args, guidance=None: _reveal_npc_secret(
                     npc_profile_store,
                     args,
                     guidance=guidance,
-                    visible_profiles=selected_npc_profiles,
+                    candidate_ids=secret_candidate_ids,
                 ),
-                arguments_validator=lambda args: _get_disclosure_profile(
+                arguments_validator=lambda args: _get_secret_candidate(
                     npc_profile_store,
                     args.npc_id,
-                    args.new_disclosure_level,
-                    visible_profiles=selected_npc_profiles,
+                    candidate_ids=secret_candidate_ids,
                 ),
             )
         if engaged_events:
@@ -235,6 +241,7 @@ class DirectorGenerationExecutor:
                         "npc_id": profile.npc_id,
                         "source": "npc_profile",
                         **profile.director_view().model_dump(mode="json"),
+                        "disclosure_level": profile.scene_disclosure_level(present_npc_ids),
                     }
                     for profile in selected_npc_profiles
                 ],
@@ -345,13 +352,11 @@ def _introduce_npc(
         raise DirectorRequestRejected("introduce_npc requires either npc_id or spontaneous")
 
     allowed = DISCLOSED_FIELD_SETS[args.view_mode]
-    if allowed is not None:
-        payload = {
-            key: value
-            for key, value in payload.items()
-            if key in allowed or key in NPC_VIEW_ALWAYS_KEPT
-        }
-    payload.pop("authored_prepared", None)
+    payload = {
+        key: value
+        for key, value in payload.items()
+        if key in allowed or key in NPC_VIEW_ALWAYS_KEPT
+    }
     payload["view_mode"] = args.view_mode
     return DirectorStageMaterial(
         kind="npc",
@@ -361,28 +366,20 @@ def _introduce_npc(
     )
 
 
-def _upgrade_disclosure(
+def _reveal_npc_secret(
     npc_profile_store,
-    args: UpgradeDisclosureArguments,
+    args: RevealNPCSecretArguments,
     *,
     guidance: str | None,
-    visible_profiles: list[NPCProfile] | None = None,
+    candidate_ids: set[str],
 ) -> DirectorStageMaterial:
-    profile = _get_disclosure_profile(
-        npc_profile_store,
-        args.npc_id,
-        args.new_disclosure_level,
-        visible_profiles=visible_profiles,
+    profile = _get_secret_candidate(
+        npc_profile_store, args.npc_id, candidate_ids=candidate_ids,
     )
     payload = {
-        "source": "npc_profile",
-        "npc_id": profile.npc_id,
-        "disclosure_upgrade": True,
-        "new_disclosure_level": args.new_disclosure_level,
-        **profile.disclosure_view(args.new_disclosure_level).model_dump(
-            mode="json",
-            exclude_none=True,
-        ),
+        "source": "reveal_npc_secret",
+        "name": profile.name,
+        "hidden_secret": profile.hidden_secret,
     }
     return DirectorStageMaterial(
         kind="npc",
@@ -557,27 +554,19 @@ def _get_director_draft(director_npc_store, npc_id: str):
     return draft
 
 
-def _get_disclosure_profile(
+def _has_unrevealed_secret(profile: NPCProfile) -> bool:
+    return profile.disclosure_level != "intimate" and bool((profile.hidden_secret or "").strip())
+
+
+def _get_secret_candidate(
     npc_profile_store,
     npc_id: str,
-    new_level: str,
     *,
-    visible_profiles: list[NPCProfile] | None = None,
-):
+    candidate_ids: set[str],
+) -> NPCProfile:
     profile = npc_profile_store.get_by_id(npc_id)
-    if profile is None:
-        raise DirectorRequestRejected("upgrade_disclosure references an unknown npc_id")
-    if visible_profiles is not None and npc_id not in {
-        item.npc_id for item in visible_profiles
-    }:
+    if npc_id not in candidate_ids or profile is None or not _has_unrevealed_secret(profile):
         raise DirectorRequestRejected(
-            "upgrade_disclosure only works on NPCs projected to the "
-            "generation director this turn (resources.npcs)"
-        )
-    if NPC_DISCLOSURE_ORDER[new_level] <= NPC_DISCLOSURE_ORDER[
-        profile.disclosure_level
-    ]:
-        raise DirectorRequestRejected(
-            "upgrade_disclosure only supports raising the disclosure level"
+            "reveal_npc_secret requires a selected NPC with an unrevealed hidden_secret"
         )
     return profile

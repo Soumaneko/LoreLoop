@@ -44,6 +44,7 @@ from app.runtime.serialization import model_data
 from app.domain.director.generation import DirectorGenerationExecutor
 from app.domain.director.log import assemble_director_log_entry
 from app.domain.director.scheduled import collect_scheduled_npcs
+from app.domain.npc_profile.identity_resolver import resolve_scene_participant_ids
 from app.domain.npc_profile.selection import (
     merge_profile_selections,
     select_context_profiles,
@@ -559,20 +560,8 @@ def compose_narrative_node(state: GenerationState) -> GenerationState:
             if event.stage == "engaged" or event.event_id in touched_event_ids
         ]
     director_stage = state.get("director_stage")
-    intrude_ids = {
-        material.resource_id
-        for material in (
-            director_stage.materials if director_stage is not None else []
-        )
-        if material.kind == "engaged_event"
-    }
-    engaged_events = [
-        event
-        for event in engaged_events
-        if event.event_id in intrude_ids
-    ]
     # The Director's arranged participants (engaged-event actors, present_event
-    # actors, introduced drafts, upgraded profiles) are folded into one list by
+    # actors, introduced drafts, legacy upgrades) are folded into one list by
     # the same helper the confirmation pipeline uses; profiles that already
     # exist give Composer the prior-appearance anchors it needs without a new
     # retrieval and without forcing a true-name reveal in prose.
@@ -593,6 +582,12 @@ def compose_narrative_node(state: GenerationState) -> GenerationState:
         state.get("context_fact_npc_profiles") or [],
         scheduled_profiles,
     )
+    present_npc_ids: set[str] = set()
+    if any(profile.disclosure_level == "remote" for profile in composer_profiles):
+        with state["runtime_services"].stores.npc_profile as npc_store:
+            present_npc_ids = resolve_scene_participant_ids(
+                state["current_state"], npc_store.list_all(),
+            )
     context = assemble_narrative_context(
         user_input=state["user_input"],
         current_state=state["current_state"],
@@ -600,7 +595,8 @@ def compose_narrative_node(state: GenerationState) -> GenerationState:
         core_memory=state["core_memory"],
         retrieved_context=state["retrieved_context"],
         npc_profiles=[
-            profile.disclosure_view() for profile in composer_profiles
+            profile.disclosure_view(profile.scene_disclosure_level(present_npc_ids))
+            for profile in composer_profiles
         ],
         director_stage=state.get("director_stage"),
         engaged_events=engaged_events,

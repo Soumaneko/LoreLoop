@@ -33,7 +33,8 @@ def collect_scheduled_npcs(materials, npc_store, director_npc_store) -> list[Sch
     All skills are treated uniformly: engaged events contribute their stored
     actors, ``present_event`` contributes the actors it explicitly declares,
     ``introduce_npc`` contributes its draft/spontaneous card, and
-    ``upgrade_disclosure`` contributes the profile it promotes. Reserved
+    legacy disclosure upgrades contribute the profile they promote. Secret
+    authorizations supply dialogue material without arranging an appearance. Reserved
     temporary characters that have no profile yet still yield a name-based
     entry for confirmation-side identity binding.
     """

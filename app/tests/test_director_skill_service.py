@@ -194,7 +194,7 @@ def test_director_agent_uses_registered_skill_and_validates_selection():
 
 
 @pytest.mark.parametrize("phase,available,rejected,historical,shown_rule,hidden_rule", [
-    ("generation", ["introduce_npc", "upgrade_disclosure"], "intrude_engaged_event",
+    ("generation", ["introduce_npc", "reveal_npc_secret"], "intrude_engaged_event",
      "create_event", "Draft-First 优先法则", "绝对不得替主角预设失败"),
     ("generation", ["intrude_engaged_event"], "present_event",
      "maintain_event", "绝对不得替主角预设失败", "Draft-First 优先法则"),

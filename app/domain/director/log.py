@@ -47,6 +47,9 @@ def summarize_executions(executions, stores) -> str:
             lines.append(
                 f"启用备用事件「{title}」({event_id}, 演员:{actor_text})"
             )
+        elif skill == "reveal_npc_secret":
+            name = _npc_name(stores, output.get("npc_id") or output.get("resource_id"))
+            lines.append(f"揭露秘密「{name}」")
         elif skill == "upgrade_disclosure":
             name = _npc_name(stores, output.get("npc_id"))
             new_level = output.get("new_disclosure_level")
@@ -91,6 +94,8 @@ def _summarize_request(request, stores) -> str:
             name = _npc_name(stores, arguments.get("npc_id"))
         view_mode = arguments.get("view_mode")
         return f"引入NPC「{name}」({view_mode})" if view_mode else f"引入NPC「{name}」"
+    if skill == "reveal_npc_secret":
+        return f"揭露秘密「{_npc_name(stores, arguments.get('npc_id'))}」"
     if skill == "upgrade_disclosure":
         name = _npc_name(stores, arguments.get("npc_id"))
         new_level = arguments.get("new_disclosure_level")
