@@ -467,6 +467,28 @@ def test_confirmation_failure_rolls_back_fact_and_domain_writes_then_retries(cam
                              "director_event_update"] * 2
 
 
+def test_opening_from_independent_identical_setup_cannot_be_confirmed(campaign_runtime, tmp_path):
+    from app.runtime.saves import SaveManager
+
+    manager = SaveManager(tmp_path / "saves", runtime=campaign_runtime)
+    manager.create("第一局")
+    config, first = _opening_initialization(experience_mode="player")
+    second = manager.create("第二局")
+    manager.switch(second.save_id)
+    _, current = _opening_initialization(experience_mode="player")
+    assert first.fingerprint != current.fingerprint
+    stale = PendingOpening(
+        turn_id="stale-opening", group_id="stale-opening", version_index=1,
+        initialization_fingerprint=first.fingerprint, config=config,
+        rules=CampaignRules(experience_mode="player"), current_state=_state(),
+        scene_result=SceneWriterResult(scene_text="第一局开场"),
+    )
+    campaign_runtime.pending_openings.add(stale)
+    with pytest.raises(RuntimeError, match="does not match initialization"):
+        list(confirmation_graph.confirm_opening_stream(stale.turn_id))
+    assert campaign_runtime.initialization.load().phase == "opening_pending"
+
+
 def test_saved_opening_survives_followup_failure_and_restart(campaign_runtime, monkeypatch, tmp_path):
     from app.runtime.session import CampaignRuntime
     from app.runtime.player_state import load_confirmation_outcome

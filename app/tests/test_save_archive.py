@@ -231,6 +231,28 @@ def test_extract_rejects_invalid_sqlite_and_cleans_staging(tmp_path):
     assert list(destination.iterdir()) == []
 
 
+@pytest.mark.parametrize("fingerprint", [None, "  ", 123], ids=["missing", "blank", "number"])
+def test_load_and_import_reject_invalid_opening_id(campaign_runtime, tmp_path, fingerprint):
+    from app.runtime.saves import SaveManager
+
+    manager = SaveManager(tmp_path / "saves", runtime=campaign_runtime)
+    manager.create("", preset_id="fantasy")
+    path = campaign_runtime.paths.initialization_json
+    record = json.loads(path.read_text(encoding="utf-8"))
+    if fingerprint is None:
+        del record["fingerprint"]
+    else:
+        record["fingerprint"] = fingerprint
+    path.write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(ValueError, match="fingerprint"):
+        campaign_runtime.initialization.load()
+    archive = tmp_path / "invalid.zip"
+    export_save(path.parent, archive)
+    with pytest.raises(InvalidSaveArchive, match="invalid save data") as error:
+        extract_archive(archive, tmp_path / "destination")
+    assert "fingerprint" in str(error.value.__cause__)
+
+
 @pytest.mark.parametrize("version", [999, "invalid"])
 def test_import_rejects_incompatible_database_version(tmp_path, version):
     source = tmp_path / "source"

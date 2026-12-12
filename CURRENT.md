@@ -227,6 +227,14 @@ The Setting Agent supplies only kind and a compact requirement. The specialist
 Setting Creator produces the names and facts. Initial Settings are saved as one
 batch and reused if initialization resumes after they have already been created.
 
+New campaign setup commits and authored openings generate a UUID once and
+store it in `initialization.json` as `fingerprint`. Pending openings and saved
+confirmations use this opaque ID unchanged, including legacy SHA-256 values.
+Loading validates the record and requires a nonblank ID without rehashing
+preset data whose defaults may change between versions. Setup retries compare
+the parsed config, proposal and frozen preset excluding `compiled_opening`,
+then reuse the original ID after checking CoreMemory.
+
 Opening confirmation runs the normal pipeline at turn `0`, clearing and
 replacing short-term history, Confirmed History and Continuity in that
 transaction. `initialization.json` retains the prepared opening information;
@@ -557,9 +565,8 @@ is a deterministic input boundary, not a prompt instruction.
 - inventory (including borrowed items), money and unit, and fixed assets.
 
 Old states and opening presets may contain a retired `temporary_assets` field.
-It is ignored when loading resources. A frozen opening that already has a
-fingerprint keeps the original field value in its initialization record so
-pending openings and saved confirmations can still refer to that fingerprint.
+Resource and opening models discard it on load. Saving a frozen opening
+therefore drops the field while retaining the original opening ID.
 
 `SceneFactExtractor` converts confirmed prose into one structured fact set.
 Profiles, Continuity, and Director confirmation consume that shared projection

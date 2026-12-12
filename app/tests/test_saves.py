@@ -29,7 +29,6 @@ def test_bundled_opening_is_complete_and_each_creation_is_isolated(
     campaign_runtime, tmp_path, preset_id,
 ):
     from app.domain.world_setting.schemas import setting_appears_in_text
-    from app.runtime.initialization import initialization_fingerprint
     from app.domain.core_memory import build_core_memory
     from app.runtime.player_state import load_player_state
     from app.runtime.opening_presets import opening_preset
@@ -55,7 +54,7 @@ def test_bundled_opening_is_complete_and_each_creation_is_isolated(
     assert record.config.model_dump() == InitConfig.model_validate(source["config"]).model_dump()
     assert record.campaign_setup.model_dump() == source["campaign_setup"]
     assert record.foundation.model_dump() == source["foundation"]
-    assert record.fingerprint == initialization_fingerprint(record.config, record.campaign_setup)
+    assert record.fingerprint.strip()
     assert runtime.stores.core_memory.load() == record.core_memory
     assert record.core_memory == build_core_memory(record.config, record.campaign_setup)
     assert record.core_memory.items

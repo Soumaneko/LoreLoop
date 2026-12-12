@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import sqlite3
 import threading
 from contextlib import closing
 from typing import Literal
+from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, PrivateAttr
+from pydantic import BaseModel, ConfigDict, field_validator
 
 from app.domain.core_memory import (
     CampaignSetupProposal,
@@ -18,8 +18,6 @@ from app.domain.core_memory import (
 )
 from app.domain.opening_foundation import OpeningFoundation
 from app.domain.opening_preset.schemas import OpeningPreset
-
-from .serialization import model_data
 
 
 InitializationPhase = Literal[
@@ -43,7 +41,13 @@ class InitializationRecord(BaseModel):
     foundation: OpeningFoundation | None = None
     foundation_token_usage: dict | None = None
     opening_preset: OpeningPreset | None = None
-    _legacy_temporary_assets: list[str] | None = PrivateAttr(default=None)
+
+    @field_validator("fingerprint")
+    @classmethod
+    def validate_fingerprint(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Initialization fingerprint cannot be blank")
+        return value
 
 
 class InitializationStore:
@@ -58,15 +62,6 @@ class InitializationStore:
             except FileNotFoundError:
                 return None
             record = InitializationRecord.model_validate(payload)
-            if record.opening_preset is not None:
-                legacy_assets = payload["opening_preset"]["opening"].get("temporary_assets")
-                fingerprint = initialization_fingerprint(
-                    record.config, record.campaign_setup, record.opening_preset,
-                    legacy_temporary_assets=legacy_assets,
-                )
-                if record.fingerprint != fingerprint:
-                    raise RuntimeError("The frozen opening preset does not match its initialization fingerprint")
-                record._legacy_temporary_assets = legacy_assets
             campaign = self.path.parent / "campaign.db"
             if record.phase == "opening_pending" and campaign.is_file():
                 with closing(sqlite3.connect(campaign.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
@@ -83,9 +78,6 @@ class InitializationStore:
 
     def save(self, record: InitializationRecord) -> None:
         payload = record.model_dump(mode="json")
-        if record._legacy_temporary_assets is not None and record.opening_preset is not None:
-            # Pending openings and confirmation rows still refer to the original fingerprint.
-            payload["opening_preset"]["opening"]["temporary_assets"] = record._legacy_temporary_assets
         encoded = json.dumps(
             payload,
             ensure_ascii=False,
@@ -101,30 +93,9 @@ class InitializationStore:
                 temporary.unlink(missing_ok=True)
 
 
-def initialization_fingerprint(
-    config: InitConfig,
-    proposal: CampaignSetupProposal,
-    opening_preset: OpeningPreset | None = None,
-    *,
-    legacy_temporary_assets: list[str] | None = None,
-) -> str:
-    payload = {"config": model_data(config), "campaign_setup": model_data(proposal)}
-    if opening_preset is not None:
-        preset_data = opening_preset.model_dump(mode="json", exclude={"compiled_opening"})
-        if legacy_temporary_assets is not None:
-            preset_data["opening"]["temporary_assets"] = legacy_temporary_assets
-        for setting in preset_data["settings"]:
-            if not setting["aliases"]:
-                # Preserve fingerprints made before the optional field existed.
-                del setting["aliases"]
-        payload["opening_preset"] = preset_data
-    canonical = json.dumps(
-        payload,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+def _preset_source(preset: OpeningPreset | None) -> OpeningPreset | None:
+    # Compiling the same authored opening does not change its setup.
+    return preset.model_copy(update={"compiled_opening": None}) if preset is not None else None
 
 
 def commit_campaign_setup(
@@ -138,19 +109,17 @@ def commit_campaign_setup(
     runtime = get_campaign_runtime()
     store = runtime.initialization
     existing = store.load()
-    fingerprint = initialization_fingerprint(
-        config, proposal, opening_preset,
-        legacy_temporary_assets=existing._legacy_temporary_assets if existing is not None else None,
-    )
     core_memory = build_core_memory(config, proposal)
 
     if existing is not None:
-        if existing.fingerprint != fingerprint:
+        if (
+            existing.config != config
+            or existing.campaign_setup != proposal
+            or _preset_source(existing.opening_preset) != _preset_source(opening_preset)
+        ):
             raise RuntimeError(
                 "Campaign setup is already committed and cannot be replaced"
             )
-        if existing.config != config or existing.campaign_setup != proposal:
-            raise RuntimeError("Committed campaign setup does not match its fingerprint")
         if existing.core_memory != core_memory:
             raise RuntimeError(
                 "Committed CoreMemory does not match its config and campaign setup"
@@ -175,7 +144,7 @@ def commit_campaign_setup(
 
     record = InitializationRecord(
         phase="proposal_committing",
-        fingerprint=fingerprint,
+        fingerprint=str(uuid4()),
         config=config,
         campaign_setup=proposal,
         core_memory=core_memory,

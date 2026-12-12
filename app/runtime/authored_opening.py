@@ -11,7 +11,7 @@ from app.domain.opening_preset.schemas import OpeningPreset
 from app.domain.scene_summary.schemas import SceneSummary
 from app.domain.scene_writer.schemas import SceneWriterResult
 
-from .initialization import InitializationRecord, InitializationStore, initialization_fingerprint
+from .initialization import InitializationRecord, InitializationStore
 from .paths import CampaignPaths
 from .turn_history import CampaignHistory
 from .uow import CampaignUnitOfWork
@@ -55,7 +55,7 @@ def build_user_authored_opening(paths: CampaignPaths, save_id: str, preset: Open
     state = build_opening_state(preset.config, proposal, foundation, preset)
     record = InitializationRecord(
         phase="opening_pending",
-        fingerprint=initialization_fingerprint(preset.config, proposal, preset),
+        fingerprint=str(uuid4()),
         config=preset.config,
         campaign_setup=proposal,
         core_memory=build_core_memory(preset.config, proposal),

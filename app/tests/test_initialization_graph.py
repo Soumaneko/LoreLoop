@@ -260,11 +260,19 @@ def test_opening_retry_reuses_same_persisted_foundation(
     assert state_after_failure.scene.location == "白塔港"
     assert state_after_failure.resources.money == 8
 
+    committed = get_campaign_runtime().initialization.load()
+    for section, key in (("config", "world_name"), ("campaign_setup", "currency_unit")):
+        changed = _payload()
+        changed[section][key] = "新名称"
+        with pytest.raises(RuntimeError, match="cannot be replaced"):
+            list(initialization_graph.initialization_stream(changed))
+
     settings_before = get_campaign_runtime().stores.world_setting.list_all()
     list(initialization_graph.initialization_stream(_payload()))
 
     assert get_campaign_runtime().stores.world_setting.list_all() == settings_before
-    assert len(get_campaign_runtime().pending_openings.values()) == 1
+    pending, = get_campaign_runtime().pending_openings.values()
+    assert pending.initialization_fingerprint == committed.fingerprint
     assert get_campaign_runtime().stores.current_state.load() == state_after_failure
     with get_campaign_runtime().stores.world_setting as store:
         assert len(store.list_all()) == 3

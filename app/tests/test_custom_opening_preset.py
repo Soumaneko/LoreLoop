@@ -1,5 +1,6 @@
 import hashlib
 import json
+from uuid import UUID
 
 import pytest
 
@@ -12,6 +13,7 @@ from app.domain.scene_writer.schemas import SceneWriterResult
 from app.graph import confirmation_graph, initialization_graph
 from app.graph.opening_rewrite import rewrite_opening_stream
 from app.runtime import authored_opening, preset_compiler, user_opening_presets
+from app.runtime.initialization import commit_campaign_setup
 from app.runtime.initialization_draft import load_initialization_draft, save_initialization_draft
 from app.runtime.player_records import load_player_records
 from app.runtime.player_state import load_player_state
@@ -159,6 +161,7 @@ def test_authored_opening_has_immutable_baseline_and_independent_assets(
     first = preset_manager.create("", user_preset_id=preset_id)
     original = payload["opening"]["scene_text"]
     assert first.initialized and first.active
+    first_id = campaign_runtime.initialization.load().fingerprint
     assert load_player_state()["dice_display"] == "hidden"
     assert load_player_state()["history"][0]["turn_index"] == 0
     assert campaign_runtime.history.status()["can_undo"] is False
@@ -204,6 +207,7 @@ def test_authored_opening_has_immutable_baseline_and_independent_assets(
     assert load_player_state()["history"][0]["scene_text"] == original
 
     preset_manager.switch(second.save_id)
+    assert campaign_runtime.initialization.load().fingerprint != first_id
     with campaign_runtime.uow() as uow:
         second_setting, = uow.world_setting.list_all()
         new_state = uow.current_state.load()
@@ -249,6 +253,19 @@ def test_failed_authored_install_preserves_existing_save(preset_manager, monkeyp
     assert {entry.name for entry in preset_manager.root.iterdir() if entry.is_dir()} == {current.save_id}
 
 
+def test_setup_retry_ignores_compilation_but_preserves_frozen_source(campaign_runtime):
+    preset = OpeningPreset.model_validate(_compiled_preset_payload())
+    config, proposal = preset.config, preset.campaign_setup
+    committed = commit_campaign_setup(config, proposal, opening_preset=preset)
+    source = preset.model_copy(update={"compiled_opening": None})
+    assert commit_campaign_setup(config, proposal, opening_preset=source) == committed
+
+    changed = source.model_copy(update={"description": "另一个起点"})
+    with pytest.raises(RuntimeError, match="cannot be replaced"):
+        commit_campaign_setup(config, proposal, opening_preset=changed)
+    assert campaign_runtime.initialization.load() == committed
+
+
 @pytest.mark.parametrize("legacy_assets", [[], ["借用哨所的许可"]], ids=["empty", "nonempty"])
 def test_generated_opening_reuses_frozen_context_and_installs_only_on_confirmation(
     campaign_runtime, preset_manager, monkeypatch, legacy_assets,
@@ -279,24 +296,29 @@ def test_generated_opening_reuses_frozen_context_and_installs_only_on_confirmati
     assert campaign_runtime.initialization.load().opening_preset.settings[0].public_facts[0].text == "门前挂铜钟。"
     record_path = campaign_runtime.paths.initialization_json
     legacy = json.loads(record_path.read_text(encoding="utf-8"))
+    assert UUID(legacy["fingerprint"]).version == 4
+    del legacy["opening_preset"]["description"]
     for setting in legacy["opening_preset"]["settings"]:
         del setting["aliases"]
     frozen = {key: legacy[key] for key in ("config", "campaign_setup", "opening_preset")}
     frozen["opening_preset"] = {
         key: value for key, value in frozen["opening_preset"].items() if key != "compiled_opening"
     }
-    legacy_bytes = json.dumps(frozen, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
-    assert legacy["fingerprint"] == hashlib.sha256(legacy_bytes).hexdigest()
     frozen["opening_preset"]["opening"]["temporary_assets"] = legacy_assets
     legacy_bytes = json.dumps(frozen, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
     legacy["fingerprint"] = hashlib.sha256(legacy_bytes).hexdigest()
     record_path.write_text(json.dumps(legacy, ensure_ascii=False), encoding="utf-8")
     preset_manager.switch(other_save.save_id)
     assert campaign_runtime.initialization.load() is None
+    assert {item.save_id for item in preset_manager.list()} == {saved.save_id, other_save.save_id}
     preset_manager.switch(saved.save_id)
     campaign_runtime.replace_gateway_factory(lambda: gateway)
     list(initialization_graph.initialization_stream({}))
 
+    assert "temporary_assets" not in json.loads(record_path.read_text(encoding="utf-8"))["opening_preset"]["opening"]
+    preset_manager.switch(other_save.save_id)
+    preset_manager.switch(saved.save_id)
+    campaign_runtime.replace_gateway_factory(lambda: gateway)
     first, = campaign_runtime.pending_openings.values()
     assert first.current_state.world_clock.day == 3
     assert first.current_state.scene.location == "东门"
@@ -317,6 +339,7 @@ def test_generated_opening_reuses_frozen_context_and_installs_only_on_confirmati
         assert not uow.prepared_event.list_available()
 
     pending = max(campaign_runtime.pending_openings.values(), key=lambda item: item.version_index)
+    assert pending.initialization_fingerprint == legacy["fingerprint"]
     _prepare_persistence_test(monkeypatch, opening_pending=pending)
     original = campaign_runtime.history.record_confirmation
 
@@ -333,7 +356,8 @@ def test_generated_opening_reuses_frozen_context_and_installs_only_on_confirmati
         assert not uow.prepared_event.list_available()
 
     list(confirmation_graph.confirm_opening_stream(pending.turn_id, scene_text="林九敲响了东门的铜钟。"))
-    assert campaign_runtime.initialization.load().phase == "completed"
+    completed = campaign_runtime.initialization.load()
+    assert (completed.phase, completed.fingerprint) == ("completed", legacy["fingerprint"])
     assert load_player_state()["history"][0]["scene_text"] == "林九敲响了东门的铜钟。"
     with campaign_runtime.uow() as uow:
         assert len(uow.world_setting.list_all()) == len(uow.npc_profile.list_all()) == 1
