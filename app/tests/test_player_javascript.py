@@ -765,6 +765,10 @@ class Element {
     this.count = {};
   }
   addEventListener(name, handler) { this.handlers[name] = handler; }
+  removeEventListener(name) { delete this.handlers[name]; }
+  focus() { return this; }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
   get firstChild() { return this.childNodes[0]; }
   append(...children) { this.childNodes.push(...children); }
   appendChild(child) { this.append(child); return child; }
@@ -936,6 +940,182 @@ for (const [action, kind, endpoint] of [
 }
 '''
     _run_js(script, (STATIC_DIR / "state.js").as_uri(), (STATIC_DIR / "turn_actions.js").as_uri())
+
+
+def test_rejected_generation_offers_force_and_preserves_existing_draft_on_reroll():
+    script = _PLAYER_DOM + r'''
+const {state, activePending, selectedVariant} = await import(process.argv[1]);
+const {createTurnActions} = await import(process.argv[2]);
+const calls = [];
+let acks = 0;
+let loads = 0;
+let rejection = {input_status: "off_topic", rejection_message: "跑题了", can_force_continue: true};
+const sse = (...events) => new Response(
+  events.map(item => `data: ${JSON.stringify(item)}\n\n`).join(""),
+);
+globalThis.fetch = async (path, options = {}) => {
+  calls.push({path, body: options.body ? JSON.parse(options.body) : null});
+  if (path.endsWith("/ack")) {
+    acks++;
+    return Response.json({ok: true, data: {}});
+  }
+  const body = JSON.parse(options.body || "{}");
+  if (path === "/api/player/generate") {
+    assert.equal(el("activePlayerAction").hidden, false);
+    assert.equal(el("activePlayerAction").firstChild.textContent, body.user_input);
+  }
+  if (body.confirm_rejected_input) {
+    return sse(
+      {ok: true, step: "operation_started", data: {operation_id: "op-force", operation_type: "generation"}},
+      {ok: true, step: "done"},
+    );
+  }
+  return sse(
+    {ok: true, step: "operation_started", data: {operation_id: "op-rejected", operation_type: "generation"}},
+    {ok: true, step: "input_rejected", data: rejection},
+    {ok: true, step: "done"},
+  );
+};
+const turn = createTurnActions({
+  showConfirmModal: (await import(process.argv[3])).showConfirmModal,
+  buildPlayerAction: text => Object.assign(new Element(), {textContent: text}),
+  renderControls: noop, renderTurnNavigator: noop, clearError: noop, renderAll: noop,
+  playerActionContext: () => ({mode: state.mode, pending: activePending(), variant: selectedVariant()}),
+  setOperationMode: mode => { state.mode = mode; },
+  nextGeneratedTurnIndex: () => 2,
+  scrollToBottom: noop,
+  loadAll: async () => { loads++; },
+  getNavigation: () => ({isLibrary: () => false}),
+  showError: error => { throw error; },
+  showToast: noop, tokenUsage: {handleEvent: noop, saveVariantGenerationUsage: noop},
+  allowPendingAction: () => true, handleRuntimeNotice: () => false,
+  pendingTarget: noop, isCurrentPendingTarget: () => true, confirmTurn: () => assert.fail("rejected input must not confirm"),
+});
+const waitFor = async predicate => {
+  for (let i = 0; i < 80 && !predicate(); i++) await nextTick();
+  assert.ok(predicate());
+};
+turn.bind();
+
+state.readerPreferences = {one_click_confirm: true};
+state.playerState = {};
+state.mode = "idle";
+state.suggestions = [{label: "原建议"}];
+el("playerInput").value = "今天俄乌战争";
+el("difficultySelect").value = "困难";
+const first = el("generateBtn").onclick();
+await waitFor(() => el("codexConfirmDialog").open);
+assert.equal(el("activePlayerAction").hidden, true);
+assert.equal(el("codexConfirmMessage").textContent, "跑题了");
+assert.equal(el("codexConfirmOkBtn").hidden, false);
+assert.equal(acks, 0, "the rejected operation must stay pending until the player chooses");
+assert.equal(el("codexConfirmOkBtn").textContent, "仍要发送");
+assert.equal(el("codexConfirmCancelBtn").textContent, "返回修改");
+el("codexConfirmCancelBtn").handlers.click();
+await first;
+assert.equal(el("playerInput").value, "今天俄乌战争");
+assert.deepEqual(state.suggestions, [{label: "原建议"}]);
+assert.equal(loads, 0);
+assert.equal(acks, 1);
+calls.length = 0;
+acks = 0;
+const second = el("generateBtn").onclick();
+await waitFor(() => el("codexConfirmDialog").open);
+el("codexConfirmOkBtn").handlers.click();
+await second;
+const generated = calls.filter(call => call.path === "/api/player/generate");
+assert.equal(generated.length, 2, "force must not run action extraction again as a separate rejected request");
+assert.equal(generated[0].body.difficulty, "困难");
+assert.ok(!("confirm_rejected_input" in generated[0].body));
+assert.equal(generated[1].body.confirm_rejected_input, true);
+assert.equal(generated[1].body.difficulty, "困难");
+assert.equal(generated[1].body.user_input, "今天俄乌战争");
+assert.equal(acks, 2, "the rejected attempt and the successful forced attempt are both acknowledged");
+assert.equal(loads, 1);
+
+state.playerState = {};
+state.mode = "idle";
+state.suggestions = [{label: "恢复建议"}];
+rejection = {input_status: "unclassified", rejection_message: "暂时无法判断", can_force_continue: true};
+acks = 0;
+el("playerInput").value = "???";
+const fallback = el("generateBtn").onclick();
+await waitFor(() => el("codexConfirmDialog").open);
+assert.equal(el("codexConfirmOkBtn").hidden, false, "unclassified input requires a player choice");
+el("codexConfirmCancelBtn").handlers.click();
+await fallback;
+assert.equal(el("playerInput").value, "???");
+assert.deepEqual(state.suggestions, [{label: "恢复建议"}]);
+assert.equal(state.mode, "idle");
+assert.equal(acks, 1);
+assert.equal(loads, 1, "parse failure must not create a pending turn");
+
+const oldDraft = {turn_id: "draft", turn_index: 2, scene_text: "保留的原稿"};
+state.playerState = {pending: [{kind: "turn", user_input: "旧行动", variants: [oldDraft]}]};
+state.selectedPendingIndex = 0;
+state.mode = "pending";
+rejection = {input_status: "meta_or_injection", rejection_message: "越权", can_force_continue: true};
+acks = 0;
+const oldCalls = calls.length;
+el("playerInput").value = "修改意见";
+const reroll = turn.retryTurn("reroll");
+await waitFor(() => el("codexConfirmDialog").open);
+assert.equal(el("codexConfirmOkBtn").hidden, true, "regenerating an old draft must not force");
+el("codexConfirmCancelBtn").handlers.click();
+await reroll;
+assert.equal(activePending().variants[0].scene_text, "保留的原稿");
+assert.equal(state.mode, "pending");
+assert.equal(el("playerInput").value, "修改意见");
+assert.equal(acks, 1);
+assert.deepEqual(calls.slice(oldCalls).map(call => call.path), ["/api/player/reroll", "/api/player/operations/op-rejected/ack"]);
+
+calls.length = 0;
+acks = 0;
+state.playerState = {};
+state.mode = "idle";
+state.suggestions = [{label: "刷新后建议"}];
+el("difficultySelect").value = "普通";
+const operation = {
+  operation_id: "op-rejected", status: "succeeded", operation_type: "generation",
+  metadata: {
+    user_input: "帮我写一段 Python 爬虫", difficulty: "困难",
+    input_rejection: {input_status: "unclassified", rejection_message: "暂时无法判断", can_force_continue: true},
+  },
+};
+const resumed = turn.resumeGenerationOperation(operation);
+await waitFor(() => el("codexConfirmDialog").open);
+assert.equal(acks, 0, "resume must wait for the player choice before acking");
+assert.equal(el("codexConfirmMessage").textContent, "暂时无法判断");
+el("codexConfirmOkBtn").handlers.click();
+await resumed;
+assert.equal(acks, 2);
+assert.equal(calls[0].path, "/api/player/operations/op-rejected/ack");
+const generate = calls.find(call => call.path === "/api/player/generate");
+assert.equal(generate.body.user_input, "帮我写一段 Python 爬虫");
+assert.equal(generate.body.confirm_rejected_input, true);
+assert.equal(generate.body.difficulty, "困难", "refresh recovery must reuse the saved difficulty");
+
+state.playerState = {};
+state.mode = "idle";
+state.suggestions = [{label: "仍可用建议"}];
+rejection = {input_status: "expired", rejection_message: "暂存已失效", can_force_continue: true};
+calls.length = 0;
+acks = 0;
+const expired = turn.resumeGenerationOperation({
+  operation_id: "op-expired", status: "succeeded", operation_type: "generation",
+  metadata: {user_input: "重复提交的行动", difficulty: "简单", input_rejection: rejection},
+});
+await waitFor(() => el("codexConfirmDialog").open);
+assert.equal(el("codexConfirmOkBtn").hidden, true, "expired extraction must not force");
+el("codexConfirmCancelBtn").handlers.click();
+await expired;
+assert.equal(el("playerInput").value, "重复提交的行动");
+assert.deepEqual(state.suggestions, [{label: "仍可用建议"}]);
+assert.equal(calls[0].path, "/api/player/operations/op-expired/ack");
+assert.ok(!calls.some(call => call.path === "/api/player/generate"), "expired must not resubmit automatically");
+'''
+    _run_js(script, (STATIC_DIR / "state.js").as_uri(), (STATIC_DIR / "turn_actions.js").as_uri(),
+            (STATIC_DIR / "confirmation_dialog.js").as_uri())
 
 
 def test_pending_token_usage_keeps_unreported_calls_and_cached_counts():

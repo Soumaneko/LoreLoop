@@ -7,6 +7,7 @@ from langgraph.graph import END, START, StateGraph
 from functools import cache
 from app.runtime.settings import CampaignRules, current_rules
 
+from app.core.llm.token_usage import get_trace_token_usage
 from app.core.llm.errors import (
     LLMOutputParseError,
     LLMOutputValidationError,
@@ -18,7 +19,12 @@ from app.domain.narrative_rewrite import RewriteStrategySelector
 from app.domain.narrative_rewrite.schemas import RewriteStrategyDecision
 from app.runtime.serialization import model_data
 from app.runtime.services import RuntimeServices
-from app.runtime.session import GENERATION_PREFIX_VERSION, GenerationPrefixSnapshot, get_campaign_runtime
+from app.runtime.session import (
+    GENERATION_PREFIX_VERSION,
+    GenerationPrefixSnapshot,
+    RejectedInput,
+    get_campaign_runtime,
+)
 
 from .generation_helpers import (
     finalize_pending_turn,
@@ -29,6 +35,7 @@ from .generation_helpers import (
     reset_generation_suffix,
 )
 from .generation_events import GenerationEventPresenter
+from .generation_state import GenerationEvent, GenerationState
 from .fold import fold_state_keys
 from .generation_nodes import (
     _diagnostics,
@@ -38,6 +45,7 @@ from .generation_nodes import (
     evaluate_roll_modifiers_node,
     retrieve_context_node,
     parse_action_node,
+    input_rejected_event,
     rephrase_narrative_node,
     recompose_from_feedback_node,
     rewrite_from_source_node,
@@ -73,7 +81,12 @@ def _prefix_replay_events(state: GenerationState) -> list[dict[str, Any]]:
             },
         })
     return events
-from .generation_state import GenerationEvent, GenerationState
+
+
+def _route_after_action(state: GenerationState) -> str | list[str]:
+    if state.get("input_rejected"):
+        return END
+    return ["retrieve_context", "evaluate_roll_modifiers"]
 
 
 @cache
@@ -88,8 +101,7 @@ def build_generation_graph(
     graph.add_node("compose_narrative", compose_narrative_node)
 
     graph.add_edge(START, "parse_action")
-    graph.add_edge("parse_action", "retrieve_context")
-    graph.add_edge("parse_action", "evaluate_roll_modifiers")
+    graph.add_conditional_edges("parse_action", _route_after_action)
     graph.add_node("director_agent_stage", director_agent_stage_node)
     graph.add_edge("retrieve_context", "director_agent_stage")
     graph.add_edge(["director_agent_stage", "evaluate_roll_modifiers"], "compose_narrative")
@@ -200,11 +212,20 @@ def generate_turn_stream(
     max_chars: int | None = None,
     *,
     rules: CampaignRules | None = None,
+    confirm_rejected_input: bool = False,
 ):
-    with get_campaign_runtime().confirmation_lock:
+    runtime = get_campaign_runtime()
+    with runtime.confirmation_lock:
         if rules is None:
             rules = current_rules(difficulty=difficulty, max_chars=max_chars)
-        yield from _generate_turn_stream(user_input, rules)
+        rejected = runtime.rejected_input if confirm_rejected_input else None
+        if confirm_rejected_input and (
+            rejected is None or not rejected.matches(runtime.generation_cache_epoch, user_input, rules)
+        ):
+            yield input_rejected_event("expired")
+            return
+        runtime.rejected_input = None
+        yield from _generate_turn_stream(user_input, rules, confirmed=rejected)
 
 
 def reroll_turn_stream(turn_id: str):
@@ -460,16 +481,22 @@ def _generate_turn_stream(
     group_id: str | None = None,
     version_index: int = 1,
     pending_prefix: GenerationPrefixSnapshot | None = None,
+    confirmed: RejectedInput | None = None,
     trace_id: str | None = None,
 ):
     runtime = get_campaign_runtime()
-    cached_snapshot = runtime.generation_prefix_cache.get(
+    cached_snapshot = None if confirmed else runtime.generation_prefix_cache.get(
         runtime.generation_cache_epoch,
         user_input,
         rules,
     )
     state = prepare_generation_state(user_input, rules, trace_id=trace_id)
     try:
+        if group_id:
+            state["group_id"] = group_id
+        if confirmed:
+            state["confirmed_input"] = confirmed.extraction
+            state["extraction_usage"] = confirmed.token_usage
         window = tuple(scene.turn_index for scene in state.get("recent_scenes", ()))
         snapshot = next((
             candidate for candidate in (pending_prefix, cached_snapshot)
@@ -531,10 +558,19 @@ def _stream_generation_graph(
                     node_name,
                     node_update.get("events", []),
                 ):
+                    if event["step"] == "input_rejected" and event["data"]["can_force_continue"]:
+                        runtime = state["runtime"]
+                        runtime.rejected_input = RejectedInput(
+                            runtime.generation_cache_epoch, state["user_input"], state["rules"],
+                            state["raw_action_parse_result"], get_trace_token_usage(state["trace_id"]),
+                        )
                     yield from append_and_yield(event)
 
         for event in event_presenter.finish():
             yield from append_and_yield(event)
+
+        if state.get("input_rejected"):
+            return
 
         state = finalize_pending_turn(
             state,

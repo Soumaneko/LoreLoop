@@ -77,6 +77,26 @@ def reset_token_usage_traces(trace_ids: set[str]) -> None:
             _TRACE_TOTALS.pop(trace_id, None)
 
 
+def combine_token_usage(*usages: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Combine trace counts while retaining calls with missing usage."""
+    present = [usage for usage in usages if usage]
+    if not present:
+        return None
+    counts = {}
+    for key in ("input_tokens", "output_tokens", "total_tokens", "cached_tokens", "cache_creation_tokens"):
+        values = [usage[key] for usage in present if usage.get(key) is not None]
+        counts[key] = sum(values) if values else None
+    calls: list[Any] = []
+    for usage in present:
+        calls.extend(usage.get("calls") or [])
+    if counts["input_tokens"] and counts["cached_tokens"] is not None:
+        counts["cache_hit_rate"] = min(1.0, round(counts["cached_tokens"] / counts["input_tokens"], 4))
+    return {
+        **counts,
+        "calls": calls,
+    }
+
+
 def get_trace_token_usage(trace_id: str) -> dict[str, Any] | None:
     clean_trace_id = str(trace_id).strip()
     if not clean_trace_id:

@@ -325,7 +325,9 @@ The normal turn graph is:
 
 ```text
 START
--> ActionExtractor + deterministic ActionSelfCheck
+-> ActionExtractor
+   ├─ input_rejected -> END (no pending turn)
+   └─ accepted or explicitly confirmed -> deterministic ActionSelfCheck
    ├─ ContextFactsService
    └─ optional RollModifierEvaluator -> deterministic RollResolver
 join -> deterministic ActionJudgments
@@ -336,7 +338,35 @@ join -> deterministic ActionJudgments
      -> durable pending turn
 ```
 
-Action parsing completes first. Deterministic context retrieval and roll evaluation
+The first extraction classifies the input and extracts any usable actions in
+one request. For dialogue context it sees the last 200 characters of the most
+recent scene in the existing verbatim window. Only the prompt copy neutralizes
+angle brackets. The original player input is retained for generation and editing.
+Preparation loads CurrentState without inserting a default row.
+
+A warning ends the graph before self-check, retrieval, rolls, Director, Composer
+and pending finalization. The operation succeeds with an `input_rejected` event.
+The player projection and recovery metadata include only the status, fixed
+message and override availability for this decision. Cancelling restores the
+input and suggestions. An interrupted operation can restore the same choice
+while the runtime still owns the result.
+
+If neither attempt classified the input, the runtime marks it `unclassified`
+and asks for confirmation. This status is internal to the application. The
+model still has three allowed classifications. Explicitly continuing uses the
+original input with `action_extract_fallback`, skips another extraction and
+does not cache the prefix. An explicit `valid` decision still allows automatic
+degradation when extraction fails.
+
+For ordinary generation the runtime keeps one overridable result and its token
+counts in memory. An explicit
+`confirm_rejected_input: true` consumes it once for the same epoch, original
+input and rules. An expired confirmation returns a resubmit prompt. A match
+enters self-check without another model extraction and continues through the
+normal pipeline. The pending turn includes usage from both requests. Rephrase
+and feedback rewrite do not classify editing instructions as actions.
+
+After acceptance, deterministic context retrieval and roll evaluation
 then run in parallel. Retrieval uses the Action Extractor’s normalized topics.
 Roll modifiers are evaluated for actions selected for a roll.
 Python derives one `ActionJudgment` per parsed atomic action as soon as rolls are
@@ -352,7 +382,7 @@ matched entity anchors used by context retrieval. The Action Extractor produces
 atomic actions, at most eight compact retrieval topics, and any hidden Event IDs
 directly touched by the player input. Retrieval topics are compact semantic
 hints and represent one search dimension each. They are emitted immediately
-after analysis and deliberately do not reference atomic action IDs, so a
+after analysis and input classification and deliberately do not reference atomic action IDs, so a
 retrieval-relevant topic does not require a corresponding action. They may use
 stable canonical names grounded by CurrentState or Core Memory, including
 person, item, or location names. The deterministic self-check repairs action
@@ -408,8 +438,10 @@ When a player triggers a **Reroll** (重新判定) on a pending turn, the pipeli
 reuses the verified upstream prefix via `GenerationPrefixSnapshot` (Action
 Extractor, retrieved context, and RollModifierEvaluator if non-fallback) and resumes
 generation directly from the deterministic `RollResolver` node, saving upstream
-LLM calls. A prefix created before NPC-aware adjudication requires a fresh
-action parse and modifier calculation. If a pending turn is discarded and the identical player input is
+LLM calls. Prefix version 3 requires a fresh action parse and modifier calculation
+for older pending snapshots on reroll. A rejected reroll leaves its original
+draft available. Forced variants retain their own reroll snapshot but never
+seed the cache for ordinary submissions. If a pending turn is discarded and the identical player input is
 resubmitted within the same canonical epoch, runtime `GenerationPrefixCache`
 allows prefix reuse when the campaign rules match. Saving a campaign setting
 invalidates the prefix cache. Any canonical mutation (confirming a turn/opening,
@@ -3038,20 +3070,21 @@ paths do not override it, so they run at most two model calls per task.
   prompt groups setup and dialogue that serve the same immediate goal in one
   action, preserving those details in the action text and method. Distinct
   targets and steps with independent outcomes remain separate actions.
-- `ActionParser` uses `ActionExtractionResultLoose`: `analysis` stays narrow,
-  `retrieval_topics` and `atomic_actions` are `list[Any]` for per-item salvage,
-  and `touched_event_ids` stays `list[str]` with filtering only.
-- `output_validator` rejects blank `action_id` / `raw_text` / `verb` / `actor`,
-  validates retrieval topics (max 8 and length/blank rules), and accepts
-  `touched_event_ids` only for hidden events visible to the parser.
-- Unknown touched event IDs trigger feedback retry; on the second attempt only
-  valid hidden event IDs are kept.
-- After retries, second-attempt valid actions are preferred, then first-attempt,
-  then an empty `ActionExtractionResult` with `action_extract_fallback`; the
-  player input remains available for the Composer. Actions are the primary
-  product: if the second attempt has no valid actions, the first attempt's
-  actions are reused; second-attempt topics are not merged with first-attempt
-  actions across attempts.
+- The displayed contract requires `input_status` after `analysis`. Old saved
+  `ActionParseResult` objects default to `valid`. The loose gateway container
+  defers item validation to the parser so malformed optional data cannot
+  override an explicit `off_topic` or `meta_or_injection` classification.
+- For either warning status, silently filter malformed actions, topics and
+  hidden event references without retrying. A warning with no usable action
+  allows editing only. The model cannot supply player-facing warning text.
+- Missing or unknown status, a `valid` result without a usable action, blank
+  action fields, invalid topics (at most eight) or unknown hidden event IDs
+  trigger feedback retry. A classified warning takes priority. Otherwise keep
+  one explicitly valid attempt with actions, preferring the second attempt.
+  Never combine components from different attempts. If no actions survive,
+  record `action_extract_fallback`. In the absence of an explicit rejection,
+  any `valid` decision permits immediate fallback. Only a missing classification
+  across all attempts requires the player's permission to use that fallback.
 - Duplicate `action_id` and non-contiguous `sequence` are repaired by
   `ActionSelfCheck`, not treated as retry errors.
 - Blank user input is no-effect and does not call the LLM.

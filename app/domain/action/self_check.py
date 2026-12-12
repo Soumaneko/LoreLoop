@@ -6,6 +6,7 @@ from app.domain.action.schemas import (
     ActionRetrievalTopic,
     Anchor,
     AtomicAction,
+    neutralize_input_boundaries,
 )
 from app.domain.current_state.schemas import CurrentState
 
@@ -68,6 +69,7 @@ class ActionSelfCheck:
             anchors=anchors,
             retrieval_topics=retrieval_topics,
             analysis=result.analysis,
+            input_status=result.input_status,
             touched_event_ids=list(result.touched_event_ids),
         )
 
@@ -122,8 +124,15 @@ class ActionSelfCheck:
             if cleaned_actors != action.actor:
                 updates["actor"] = cleaned_actors
 
+            # Recover the original span when the extractor copied neutralized brackets.
+            raw = action.raw_text
+            if raw not in user_input and ("＜" in raw or "＞" in raw):
+                start = neutralize_input_boundaries(user_input).find(raw)
+                if start >= 0:
+                    raw = user_input[start:start + len(raw)]
+                    updates["raw_text"] = raw
             normalized_input = user_input.replace(" ", "").replace("\n", "")
-            normalized_raw = (action.raw_text or "").replace(" ", "").replace("\n", "")
+            normalized_raw = raw.replace(" ", "").replace("\n", "")
             if normalized_raw and normalized_raw not in normalized_input:
                 if not _fuzzy_substring(normalized_raw, normalized_input):
                     result.warnings.append(

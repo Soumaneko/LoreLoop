@@ -23,6 +23,13 @@ NOTICE_MESSAGES = {
 }
 
 
+def public_input_rejection(data: dict) -> dict:
+    return {
+        key: data.get(key)
+        for key in ("input_status", "rejection_message", "can_force_continue")
+    }
+
+
 def notices_from_event(step: str, data: dict) -> list[dict[str, str]]:
     codes = list(data.get("warning_codes") or [])
     codes.extend(item.get("code") for item in data.get("warnings", []) if isinstance(item, dict))

@@ -1,6 +1,6 @@
 import json
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import Any, get_args
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -15,6 +15,8 @@ from app.domain.action.schemas import (
     ActionExtractionResultLoose,
     ActionRetrievalTopic,
     AtomicAction,
+    InputStatus,
+    neutralize_input_boundaries,
 )
 from app.domain.core_memory.schemas import CoreMemory
 from app.domain.current_state.schemas import CurrentState
@@ -51,6 +53,7 @@ class ActionParserWarning:
 @dataclass
 class _AttemptRecord:
     analysis: str = ""
+    input_status: InputStatus | None = None
     topics: list[ActionRetrievalTopic] = field(default_factory=list)
     actions: list[AtomicAction] = field(default_factory=list)
     touched_ids: list[str] = field(default_factory=list)
@@ -59,6 +62,7 @@ class _AttemptRecord:
 
 _ACTION_ADAPTER = TypeAdapter(AtomicAction)
 _TOPIC_ADAPTER = TypeAdapter(ActionRetrievalTopic)
+_REJECTED_STATUSES = ("off_topic", "meta_or_injection")
 
 
 def _parse_atomic_action(raw: Any) -> AtomicAction:
@@ -105,7 +109,11 @@ def _collect_record(
     warnings: list[ActionParserWarning] = []
     retry_errors: list[str] = []
 
-    analysis = (output.analysis or "").strip()
+    analysis = output.analysis.strip() if isinstance(output.analysis, str) else ""
+    status = output.input_status
+    if status not in get_args(InputStatus):
+        retry_errors.append("input_status is missing or invalid")
+        status = None
 
     if not isinstance(output.retrieval_topics, list):
         retry_errors.append("retrieval_topics must be a list")
@@ -156,7 +164,7 @@ def _collect_record(
     else:
         touched_ids = []
         for event_id in output.touched_event_ids:
-            if event_id not in allowed_event_ids:
+            if not isinstance(event_id, str) or event_id not in allowed_event_ids:
                 retry_errors.append(
                     f"touched_event_ids references unknown event ID: {event_id}"
                 )
@@ -171,8 +179,16 @@ def _collect_record(
             if event_id not in touched_ids:
                 touched_ids.append(event_id)
 
+    if status == "valid" and not actions:
+        retry_errors.append("atomic_actions must contain at least 1 valid action")
+    elif status in _REJECTED_STATUSES:
+        # The decision is complete. Keep usable items for an optional override.
+        retry_errors.clear()
+        warnings.clear()
+
     return _AttemptRecord(
         analysis=analysis,
+        input_status=status,
         topics=topics,
         actions=actions,
         touched_ids=touched_ids,
@@ -181,8 +197,12 @@ def _collect_record(
 
 
 def _build_result(record: _AttemptRecord) -> ActionExtractionResult:
+    status = record.input_status
+    if status is None:
+        raise ValueError("cannot build a result without a valid input_status")
     return ActionExtractionResult(
         analysis=record.analysis,
+        input_status=status,
         retrieval_topics=record.topics,
         atomic_actions=record.actions,
         touched_event_ids=record.touched_ids,
@@ -200,13 +220,14 @@ class ActionParser:
         current_state: CurrentState,
         *,
         core_memory: CoreMemory,
+        previous_scene: str = "",
         npc_profiles: list[NPCProfileDirectorView] | None = None,
         events: list[DirectorEvent] | None = None,
         trace_id: str | None = None,
-    ) -> ActionExtractionResult:
+    ) -> ActionExtractionResult | None:
         self.last_warnings = []
         if not user_input.strip():
-            return ActionExtractionResult()
+            return ActionExtractionResult(input_status="valid")
 
         events = events or []
         allowed_event_ids = {event.event_id for event in events}
@@ -226,27 +247,25 @@ class ActionParser:
                 raise ValueError("; ".join(retry_errors))
 
         try:
-            result = cast(
-                ActionExtractionResultLoose,
-                self.llm.run(
-                    task="action_extract",
-                    input_data={
-                        "user_input": user_input,
-                        "current_state_json": project_current_state(current_state),
-                        "npc_profiles_json": project_npc_profiles(npc_profiles or []),
-                        "core_memory_json": core_memory.model_dump_json(indent=2),
-                        "director_events_json": json.dumps(
-                            [_event_hook_view(event) for event in events],
-                            ensure_ascii=False,
-                            indent=2,
-                        ),
-                        "output_schema_json": schema_json(ActionExtractionResult),
-                    },
-                    output_schema=ActionExtractionResultLoose,
-                    output_validator=validate_output,
-                    on_attempt_start=on_attempt_start,
-                    trace_id=trace_id,
-                ),
+            self.llm.run(
+                task="action_extract",
+                input_data={
+                    "scene_ending": neutralize_input_boundaries(previous_scene[-200:]),
+                    "user_input": neutralize_input_boundaries(user_input),
+                    "current_state_json": project_current_state(current_state),
+                    "npc_profiles_json": project_npc_profiles(npc_profiles or []),
+                    "core_memory_json": core_memory.model_dump_json(indent=2),
+                    "director_events_json": json.dumps(
+                        [_event_hook_view(event) for event in events],
+                        ensure_ascii=False,
+                        indent=2,
+                    ),
+                    "output_schema_json": schema_json(ActionExtractionResult),
+                },
+                output_schema=ActionExtractionResultLoose,
+                output_validator=validate_output,
+                on_attempt_start=on_attempt_start,
+                trace_id=trace_id,
             )
             record = attempt_records[current_attempt]
             self.last_warnings = list(record.warnings)
@@ -261,29 +280,33 @@ class ActionParser:
         self,
         attempt_records: dict[int, _AttemptRecord],
         exception: Exception,
-    ) -> ActionExtractionResult:
-        latest = attempt_records.get(2)
-        if latest is None:
-            latest = attempt_records.get(1)
-        # Actions are the primary product. We select a single attempt and never
-        # cross-merge components across attempts; if the second attempt has no
-        # valid actions, the first attempt's actions win even when the second
-        # attempt has valid retrieval topics.
-        usable = attempt_records.get(2)
-        if usable is None or not usable.actions:
-            first = attempt_records.get(1)
-            if first is not None and first.actions:
-                usable = first
-        if usable is None:
-            usable = attempt_records.get(2) or attempt_records.get(1)
-        if usable is not None and (usable.actions or usable.topics or usable.touched_ids):
-            warnings = list(usable.warnings)
-            if latest is not None and latest is not usable:
-                for warning in latest.warnings:
-                    if warning not in warnings:
-                        warnings.append(warning)
-            self.last_warnings = warnings
-            return _build_result(usable)
+    ) -> ActionExtractionResult | None:
+        # A valid refusal determination wins over a conflicting attempt. It is
+        # never rewritten into a "valid" result, and its best-effort extraction
+        # is kept even when empty.
+        for attempt in (2, 1):
+            record = attempt_records.get(attempt)
+            if record is not None and record.input_status in _REJECTED_STATUSES:
+                self.last_warnings = list(record.warnings)
+                return _build_result(record)
+
+        # A "valid" attempt survives only when it produced at least one legal
+        # action. Attempts with a missing/invalid status are never salvaged.
+        latest = attempt_records.get(2) or attempt_records.get(1)
+        for attempt in (2, 1):
+            record = attempt_records.get(attempt)
+            if (
+                record is not None
+                and record.input_status == "valid"
+                and record.actions
+            ):
+                warnings = list(record.warnings)
+                if latest is not None and latest is not record:
+                    for warning in latest.warnings:
+                        if warning not in warnings:
+                            warnings.append(warning)
+                self.last_warnings = warnings
+                return _build_result(record)
 
         warnings: list[ActionParserWarning] = []
         for record in attempt_records.values():
@@ -293,13 +316,17 @@ class ActionParser:
         warnings.append(ActionParserWarning(
             code="action_extract_fallback",
             message=(
-                "Action extraction failed; no valid actions were generated: "
-                f"{exception}"
+                "Action extraction failed; no valid input_status or legal "
+                f"actions were produced: {exception}"
             ),
         ))
         self.last_warnings = warnings
+        # Only an explicit valid decision permits automatic fallback.
+        if not any(record.input_status == "valid" for record in attempt_records.values()):
+            return None
         return ActionExtractionResult(
             analysis="行动解析失败",
+            input_status="valid",
             retrieval_topics=[],
             atomic_actions=[],
             touched_event_ids=[],

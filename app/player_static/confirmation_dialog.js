@@ -30,7 +30,8 @@ export function showConfirmModal({
 
     const okBtn = els.codexConfirmOkBtn;
     if (okBtn) {
-      okBtn.textContent = confirmText;
+      okBtn.hidden = confirmText === null;
+      okBtn.textContent = confirmText ?? "";
       okBtn.classList.toggle("danger-confirm", isDanger);
       okBtn.classList.toggle("primary-action", !isDanger);
     }

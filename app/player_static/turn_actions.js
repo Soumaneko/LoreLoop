@@ -281,7 +281,7 @@ export function createTurnActions({
     els.streamingText.replaceChildren();
     els.streamingLabel.textContent = label;
     els.streamingCard.hidden = false;
-    if (activeGenerationRun) {
+    if (activeGenerationRun && (activeGenerationRun.operationType !== "generation" || els.activePlayerAction.hidden)) {
       const action = activeGenerationRun.userInput || activePending()?.user_input
         || (selectedVariant()?.turn_index === 0 ? "故事从这里开始" : "");
       showActivePlayerAction(action);
@@ -396,6 +396,35 @@ export function createTurnActions({
     }
   }
 
+  async function handleInputRejection(rejection, operationId, userInput, suggestions, retryMode = null) {
+    stopStreaming();
+    showActivePlayerAction("");
+    const needsConfirmation = ["off_topic", "meta_or_injection", "unclassified"].includes(rejection.input_status);
+    const canForce = needsConfirmation && !retryMode && rejection.can_force_continue === true;
+    const confirmed = await showConfirmModal({
+      title: needsConfirmation ? "请确认本回合输入" : "请重新发送",
+      message: rejection.rejection_message,
+      cancelText: retryMode ? "保留原稿" : "返回修改",
+      confirmText: canForce ? "仍要发送" : null,
+      isDanger: false,
+    });
+    await acknowledgeHandledOperation(operationId);
+    if (canForce && confirmed) return true;
+    if (retryMode) {
+      setOperationMode("pending");
+      renderAll();
+    } else {
+      els.playerInput.value = userInput;
+      autoSizeInput();
+      state.suggestions = suggestions;
+      setOperationMode("idle");
+      renderSuggestions();
+      renderControls();
+      els.playerInput.focus();
+    }
+    return false;
+  }
+
   async function resumeGenerationOperation(operation) {
     const retryMode = operation.operation_type !== "generation" ? operation.operation_type : null;
     const userInput = operation.metadata?.user_input || "";
@@ -408,6 +437,14 @@ export function createTurnActions({
     }
     try {
       const result = requireOperationSuccess(operation);
+      const rejection = operation.metadata?.input_rejection;
+      if (rejection) {
+        const suggestions = state.suggestions.slice();
+        if (await handleInputRejection(rejection, operation.operation_id, userInput, suggestions, retryMode)) {
+          await runGenerationRequest(userInput, operation.metadata.difficulty, suggestions, true);
+        }
+        return null;
+      }
       await acknowledgeHandledOperation(operation.operation_id);
       if (result?.strategy === "no_rewrite") {
         showToast(feedbackNoRewriteMessage(result.reason_code));
@@ -530,23 +567,44 @@ export function createTurnActions({
       return;
     }
     if (!userInput || state.mode !== "idle") return;
+    const suggestions = state.suggestions.slice();
+    const difficulty = els.difficultySelect.value;
+    if (await runGenerationRequest(userInput, difficulty, suggestions)) {
+      await runGenerationRequest(userInput, difficulty, suggestions, true);
+    }
+  }
+
+  async function runGenerationRequest(userInput, difficulty, suggestions, force = false) {
+    let rejection = null;
     prepareGenerationRun("generation", userInput);
-    clearError(); setOperationMode("generating"); state.suggestions = []; renderSuggestions(); renderControls();
+    clearError();
+    setOperationMode("generating");
     showActivePlayerAction(userInput);
-    els.playerInput.value = ""; autoSizeInput(); renderControls();
-    startStreaming("正在解析行动意图");
+    els.playerInput.value = "";
+    autoSizeInput();
+    state.suggestions = [];
+    renderSuggestions();
+    renderControls();
+    startStreaming(force ? "正在执行已确认的行动" : "正在解析行动意图");
     scrollToBottom("smooth");
     try {
       const operationId = await stream("/api/player/generate", {
         user_input: userInput,
-        difficulty: els.difficultySelect.value,
+        difficulty,
+        ...(force ? {confirm_rejected_input: true} : {}),
         request_id: newRequestId(),
-      }, (event) => handleGenerationEvent(event));
+      }, (event) => {
+        if (event.step === "input_rejected") rejection = event.data;
+        else handleGenerationEvent(event);
+      });
       if (activeGenerationRun) activeGenerationRun.inFlight = false;
       if (activeGenerationRun?.cancelled) {
         await acknowledgeHandledOperation(operationId);
         settleCancelledGeneration({ userInput });
         return;
+      }
+      if (rejection) {
+        return await handleInputRejection(rejection, operationId, userInput, suggestions);
       }
       stopStreaming();
       await loadAll({ scroll: "smooth", resumeOperation: false });
@@ -555,8 +613,8 @@ export function createTurnActions({
       if (pendingAfterGen) {
         const latest = pendingAfterGen.variants[pendingAfterGen.variants.length - 1];
         if (latest) tokenUsage.saveVariantGenerationUsage(latest.turn_id);
+        await maybeAutoConfirm();
       }
-      await maybeAutoConfirm();
     } catch (error) {
       if (await recoverGenerationAfterDisconnect(error)) return;
       stopStreaming(); showActivePlayerAction("");
@@ -577,15 +635,23 @@ export function createTurnActions({
     setOperationMode("generating");
     startStreaming(rephrase ? "正在重写正文" : "正在重构回合");
     scrollToBottom("smooth");
+    let rejection = null;
     try {
       const operationId = await stream(`/api/player/${endpoint}`, {
         turn_id: variant.turn_id,
         request_id: newRequestId(),
-      }, (event) => handleGenerationEvent(event, { retryMode }));
+      }, (event) => {
+        if (event.step === "input_rejected") rejection = event.data;
+        else handleGenerationEvent(event, { retryMode });
+      });
       if (activeGenerationRun) activeGenerationRun.inFlight = false;
       if (activeGenerationRun?.cancelled) {
         await acknowledgeHandledOperation(operationId);
         settleCancelledGeneration({ retryMode });
+        return;
+      }
+      if (rejection) {
+        await handleInputRejection(rejection, operationId, pending.user_input, state.suggestions, retryMode);
         return;
       }
       stopStreaming();

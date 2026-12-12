@@ -17,7 +17,7 @@ from app.core.cancellation import (
 )
 from app.core.diagnostics import DiagnosticLogger, NullDiagnosticLogger, record_local_failure
 from app.core.client_error import ClientValidationError, describe_error
-from app.runtime.runtime_feedback import notices_from_event
+from app.runtime.runtime_feedback import notices_from_event, public_input_rejection
 from app.core.llm.errors import LLMProviderError
 from app.core.llm.provider_classification import classify_provider_error
 from app.core.llm.token_usage import (
@@ -235,6 +235,8 @@ class OperationManager:
                     record.metadata.setdefault("group_id", data["group_id"])
                 if data.get("turn_id"):
                     record.metadata["generated_turn_id"] = data["turn_id"]
+            if step == "input_rejected":
+                record.metadata["input_rejection"] = public_input_rejection(data)
             if step == "feedback_rewrite_strategy_selected" and data:
                 record.metadata["rewrite_decision"] = {
                     key: data.get(key) for key in ("strategy", "reason_code")

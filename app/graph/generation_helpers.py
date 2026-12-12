@@ -4,10 +4,10 @@ import uuid
 from typing import Any
 
 from app.core.cancellation import commit_if_not_cancelled
-from app.core.llm.token_usage import get_trace_token_usage
+from app.core.llm.token_usage import combine_token_usage, get_trace_token_usage
 from app.domain.context_facts.schemas import RetrievedContext
 from app.domain.core_memory.schemas import CoreMemory
-from app.domain.current_state.schemas import CurrentState
+from app.domain.current_state import CurrentState, make_default_state
 from app.domain.director.schemas import DirectorStageResult
 from app.domain.npc_profile.schemas import NPCProfileDirectorView
 from app.domain.npc_profile.selection import select_context_profiles
@@ -171,7 +171,7 @@ def prepare_generation_state(
         core_memory = stores.core_memory.load_required()
 
         with stores.current_state as state_store:
-            current_state = state_store.load_or_default()
+            current_state = state_store.load() or make_default_state()
 
         with stores.short_term as short_store:
             short_term_memory = short_store.get_recent()
@@ -247,8 +247,11 @@ def finalize_pending_turn(
             state["action_parse_result"],
             state["roll_results"],
         )
+    usage = get_trace_token_usage(state["trace_id"])
+    if state.get("extraction_usage"):
+        usage = combine_token_usage(state["extraction_usage"], usage)
     token_usage = {
-        "generation": get_trace_token_usage(state["trace_id"]),
+        "generation": usage,
         "confirmation": None,
     }
     snapshot = extract_generation_prefix(state)
@@ -270,7 +273,11 @@ def finalize_pending_turn(
         director_log_entry=state.get("director_log_entry"),
         prefix_snapshot=snapshot,
     )
-    if not snapshot.has_fallback and snapshot.version == GENERATION_PREFIX_VERSION:
+    if (
+        not snapshot.has_fallback
+        and snapshot.version == GENERATION_PREFIX_VERSION
+        and snapshot.action_parse_result.input_status == "valid"
+    ):
         runtime.generation_prefix_cache.set(
             runtime.generation_cache_epoch,
             state["user_input"],

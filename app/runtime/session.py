@@ -38,7 +38,19 @@ from app.runtime.serialization import model_data
 from app.runtime.turn_history import CampaignHistory
 
 
-GENERATION_PREFIX_VERSION = 2
+GENERATION_PREFIX_VERSION = 3
+
+
+@dataclass(frozen=True)
+class RejectedInput:
+    epoch: int
+    user_input: str
+    rules: CampaignRules
+    extraction: ActionParseResult
+    token_usage: dict[str, Any] | None
+
+    def matches(self, epoch: int, user_input: str, rules: CampaignRules) -> bool:
+        return (self.epoch, self.user_input, self.rules) == (epoch, user_input, rules)
 
 
 @dataclass
@@ -284,6 +296,7 @@ class CampaignRuntime:
         )
         # Runtime-local generation key for the prefix cache.
         self.generation_prefix_cache = GenerationPrefixCache(max_size=16)
+        self.rejected_input: RejectedInput | None = None
         self._rebuild_runtime_services()
         self._confirmation_lock = threading.RLock()
         self._lifecycle_lock = threading.RLock()
@@ -366,6 +379,7 @@ class CampaignRuntime:
     def invalidate_generation_cache(self) -> None:
         """Advance epoch and clear runtime-level generation prefix cache on canonical mutations."""
         self.generation_prefix_cache.invalidate()
+        self.rejected_input = None
 
     def has_pending_content(self) -> bool:
         return bool(len(self.pending_turns) or len(self.pending_openings))

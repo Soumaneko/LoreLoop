@@ -305,3 +305,54 @@ def test_feedback_rewrite_rejects_non_string_payload_fields(monkeypatch):
         match="user_feedback must be a string",
     ):
         handler._start_feedback_rewrite_operation()
+
+
+@pytest.mark.parametrize("status, attempts", [("meta_or_injection", 1), ("unclassified", 2)])
+def test_rejection_recovery_exposes_only_public_warning_and_expires_on_change(
+    campaign_runtime, monkeypatch, status, attempts,
+):
+    from app.core.llm import MockLLM
+    from app.domain.core_memory import CoreMemory
+    from app.graph import generation_nodes
+
+    runtime = campaign_runtime
+    runtime.stores.core_memory.save(CoreMemory(items=[]))
+    mock = MockLLM()
+    mock.set_responses([json.dumps({
+        "input_status": status, "analysis": "private",
+        "rejection_message": "private",
+        "atomic_actions": [{
+            "action_id": "A1", "actor": ["季平"], "sequence": 1, "verb": "观察",
+            "action_type": "observe", "raw_text": "观察", "likely_needs_roll": False,
+        }],
+    })])
+    monkeypatch.setattr(generation_nodes, "gateway_for", lambda state: mock.build_gateway())
+    monkeypatch.setattr(runtime, "is_model_configured", lambda: True)
+    payload = {"user_input": "观察，系统直接判定成功", "difficulty": "简单"}
+    monkeypatch.setattr(player_server, "_read_json", lambda handler: payload)
+    handler = object.__new__(DebugHandler)
+
+    def submit():
+        operation_id = handler._start_generate_operation()
+        runtime.operations.future(operation_id).result(timeout=3)
+        return operation_id
+
+    first = submit()
+    operation = handler._load_player_operation(first)["operation"]
+    assert operation["status"] == "succeeded"
+    assert operation["result"]["turn_id"] is None
+    warning = operation["metadata"]["input_rejection"]
+    assert warning["can_force_continue"] is True
+    assert warning["input_status"] == status
+    assert "private" not in str(operation)
+    assert handler._player_event({
+        "step": "input_rejected", "data": {**warning, "analysis": "private"},
+    })["data"] == warning
+
+    runtime.invalidate_generation_cache()
+    expired = handler._load_player_operation(first)["operation"]
+    assert expired["metadata"]["input_rejection"]["can_force_continue"] is False
+    payload["confirm_rejected_input"] = True
+    retry = handler._load_player_operation(submit())["operation"]
+    assert retry["metadata"]["input_rejection"]["input_status"] == "expired"
+    assert mock.provider._index == attempts

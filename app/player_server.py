@@ -81,6 +81,7 @@ from app.core.diagnostics import record_local_failure
 from app.core.crash_logging import _redact_known_secrets
 from app.core.llm import FORMAL_LLM_CALL_TIMEOUT_SECONDS
 from app.runtime.session import get_campaign_runtime
+from app.runtime.runtime_feedback import public_input_rejection
 from app.runtime.player_state import load_confirmation_outcome, player_saves_payload
 from app.runtime.operation_types import (
     PLAYER_OPERATION_TYPES,
@@ -695,6 +696,8 @@ class PlayerHandler(BaseHTTPRequestHandler):
             public_data = {
                 "first_available_sequence": data.get("first_available_sequence"),
             }
+        elif step == "input_rejected":
+            public_data = public_input_rejection(data)
         elif step == "action_parsed":
             parse_result = data.get("action_parse_result") or {}
             raw_actions = parse_result.get("atomic_actions") or []
@@ -814,6 +817,21 @@ class PlayerHandler(BaseHTTPRequestHandler):
     def _player_operation(operation: dict[str, Any]) -> dict[str, Any]:
         metadata = operation.get("metadata") or {}
         policy = operation_policy(str(operation.get("operation_type", "")))
+        public_metadata = {
+            key: metadata[key] for key in ("user_input", "turn_id", "group_id", "stage", "difficulty")
+            if metadata.get(key) is not None
+        }
+        if operation.get("status") == "succeeded" and metadata.get("input_rejection"):
+            rejection = public_input_rejection(metadata["input_rejection"])
+            if rejection["can_force_continue"]:
+                runtime = get_campaign_runtime()
+                staged = runtime.rejected_input
+                rejection["can_force_continue"] = bool(
+                    staged and staged.epoch == runtime.generation_cache_epoch
+                    and staged.user_input == metadata.get("user_input")
+                    and staged.rules.difficulty == metadata.get("difficulty")
+                )
+            public_metadata["input_rejection"] = rejection
         failure = {}
         if operation.get("status") == "failed":
             code, message = PlayerHandler._project_operation_failure(SimpleNamespace(**operation))
@@ -827,11 +845,7 @@ class PlayerHandler(BaseHTTPRequestHandler):
             "submitted_at": operation.get("submitted_at"),
             "started_at": operation.get("started_at"),
             "recovery_kind": policy.recovery_kind,
-            "metadata": {
-                key: metadata.get(key)
-                for key in ("user_input", "turn_id", "group_id", "stage")
-                if metadata.get(key) is not None
-            },
+            "metadata": public_metadata,
         }
 
     def _load_recoverable_player_operations(self) -> dict[str, Any]:
@@ -1153,6 +1167,7 @@ class PlayerHandler(BaseHTTPRequestHandler):
             user_input,
             difficulty=payload.get("difficulty"),
             max_chars=payload.get("max_chars"),
+            confirm_rejected_input=payload.get("confirm_rejected_input") is True,
             request_id=request_id,
         )
 

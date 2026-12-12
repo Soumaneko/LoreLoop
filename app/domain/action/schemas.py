@@ -20,6 +20,12 @@ ActionType = Literal[
 
 ActionRiskLevel = Literal["low", "medium", "high"]
 
+InputStatus = Literal["valid", "off_topic", "meta_or_injection"]
+
+def neutralize_input_boundaries(text: str) -> str:
+    return text.replace("<", "＜").replace(">", "＞")
+
+
 AnchorKind = Literal[
     "character",
     "location",
@@ -66,6 +72,7 @@ class ActionRetrievalTopic(BaseModel):
 
 class ActionExtractionResult(BaseModel):
     analysis: str = ""
+    input_status: InputStatus
     retrieval_topics: list[ActionRetrievalTopic] = Field(
         default_factory=list,
         max_length=8,
@@ -79,19 +86,22 @@ class ActionExtractionResultLoose(BaseModel):
 
     The prompt still displays :class:`ActionExtractionResult`; detailed
     validation and filtering happen in ``ActionParser.output_validator``.
-    ``touched_event_ids`` stays narrow: it is filtered, not salvaged item by item.
+    Every field is deliberately untyped so a single malformed value cannot
+    fail schema validation before the parser classifies and salvages it.
     """
 
     model_config = ConfigDict(extra="allow")
 
-    analysis: str | None = None
-    retrieval_topics: list[Any] = Field(default_factory=list)
-    atomic_actions: list[Any] = Field(default_factory=list)
-    touched_event_ids: list[str] = Field(default_factory=list)
+    analysis: Any = None
+    input_status: Any = None
+    retrieval_topics: Any = Field(default_factory=list)
+    atomic_actions: Any = Field(default_factory=list)
+    touched_event_ids: Any = Field(default_factory=list)
 
 
 class ActionParseResult(BaseModel):
     analysis: str = ""
+    input_status: InputStatus | Literal["unclassified"] = "valid"
     retrieval_topics: list[ActionRetrievalTopic] = Field(
         default_factory=list,
         max_length=8,

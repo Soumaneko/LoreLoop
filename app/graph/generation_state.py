@@ -3,7 +3,7 @@ from __future__ import annotations
 from operator import add
 from typing import Annotated, Any, TypedDict
 
-from app.domain.action.schemas import ActionExtractionResult, ActionParseResult, Anchor
+from app.domain.action.schemas import ActionParseResult, Anchor
 from app.domain.action.self_check import SelfCheckResult
 from app.domain.context_facts.schemas import (
     RetrievedContext,
@@ -77,7 +77,10 @@ class GenerationState(TypedDict, total=False):
     context_history_evidence: ContextHistoryEvidenceSet | None
     continuity_selection: ContinuitySelection | None
 
-    action_extraction_result: ActionExtractionResult
+    input_rejected: bool
+    action_extract_fallback: bool
+    extraction_usage: dict[str, Any] | None
+    confirmed_input: ActionParseResult
     raw_action_parse_result: ActionParseResult
     action_self_check_result: SelfCheckResult | None
     action_parse_result: ActionParseResult

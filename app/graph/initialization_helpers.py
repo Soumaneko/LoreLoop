@@ -7,7 +7,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from app.core.client_error import ClientValidationError
-from app.core.llm.token_usage import get_trace_token_usage
+from app.core.llm.token_usage import combine_token_usage, get_trace_token_usage
 from app.domain.core_memory import (
     CampaignSetupAgent,
     CampaignSetupProposal,
@@ -195,24 +195,6 @@ def prepare_initialization_state(payload: dict[str, Any]) -> InitializationState
     }
 
 
-def _combine_token_usage(*usages):
-    """Combine opening trace counts while retaining calls with missing usage."""
-    present = [usage for usage in usages if usage]
-    if not present:
-        return None
-    counts = {}
-    for key in ("input_tokens", "output_tokens", "total_tokens", "cached_tokens", "cache_creation_tokens"):
-        values = [usage[key] for usage in present if usage.get(key) is not None]
-        counts[key] = sum(values) if values else None
-    calls: list[Any] = []
-    for usage in present:
-        calls.extend(usage.get("calls") or [])
-    return {
-        **counts,
-        "calls": calls,
-    }
-
-
 def finalize_initialization_state(
     state: InitializationState,
 ) -> InitializationState:
@@ -228,7 +210,7 @@ def finalize_initialization_state(
         current_state=state["current_state"],
         scene_result=state["opening_scene"],
         token_usage={
-            "generation": _combine_token_usage(
+            "generation": combine_token_usage(
                 get_trace_token_usage(state["opening_trace_id"]),
                 get_trace_token_usage(state["settings_trace_id"]),
             ),

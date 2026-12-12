@@ -55,7 +55,7 @@ from app.domain.npc_profile.schemas import NPCProfile
 from app.domain.npc_profile.workflows import gather_npc_profiles_from_state_and_anchors
 
 from .generation_helpers import assemble_narrative_context, gateway_for
-from .generation_state import GenerationState
+from .generation_state import GenerationEvent, GenerationState
 
 
 def _composition_output_state(
@@ -195,16 +195,37 @@ def retrieve_context_node(state: GenerationState) -> GenerationState:
     }
 
 
-def parse_action_node(state: GenerationState) -> GenerationState:
+_INPUT_MESSAGES = {
+    "unclassified": "这段输入似乎暂时无法准确理解，建议返回修改。",
+    "off_topic": "这份输入似乎与当前故事无关，建议返回修改。",
+    "meta_or_injection": "这段输入似乎直接修改规则或指定结果，建议返回修改。",
+    "expired": "当前剧情状态已变化，请重新发送。",
+}
+
+
+def input_rejected_event(status: str, *, can_force: bool = False) -> GenerationEvent:
+    return {
+        "step": "input_rejected",
+        "data": {
+            "input_status": status,
+            "rejection_message": _INPUT_MESSAGES[status],
+            "can_force_continue": can_force,
+        },
+    }
+
+
+def _extract_action(state: GenerationState) -> tuple[ActionParseResult, list[str]]:
     parser = ActionParser(gateway_for(state))
     with state["runtime_services"].stores.director_event as event_store:
         hidden_events = event_store.list_hidden()
+    recent = state.get("recent_scenes") or ()
     action_result = parser.parse(
         user_input=state["user_input"],
         current_state=state["current_state"],
         core_memory=state["core_memory"],
         npc_profiles=state.get("action_npc_director_views", []),
         events=hidden_events,
+        previous_scene=recent[-1].scene_text if recent else "",
         trace_id=state["trace_id"],
     )
     for warning in parser.last_warnings:
@@ -216,13 +237,32 @@ def parse_action_node(state: GenerationState) -> GenerationState:
             task="action_extract",
             turn_index=state.get("next_turn_index") or state.get("turn_index"),
         )
-    raw_action_parse_result = ActionParseResult(
-        analysis=action_result.analysis,
-        atomic_actions=action_result.atomic_actions,
-        anchors=state.get("matched_anchors", []),
-        retrieval_topics=list(action_result.retrieval_topics),
-        touched_event_ids=list(action_result.touched_event_ids),
-    )
+    anchors = state.get("matched_anchors", [])
+    if action_result is None:
+        raw = ActionParseResult(input_status="unclassified", analysis="行动解析失败", anchors=anchors)
+    else:
+        raw = ActionParseResult(anchors=anchors, **action_result.model_dump())
+    return raw, [warning.code for warning in parser.last_warnings]
+
+
+def parse_action_node(state: GenerationState) -> GenerationState:
+    raw_action_parse_result = state.get("confirmed_input")
+    warning_codes = []
+    if raw_action_parse_result is None:
+        raw_action_parse_result, warning_codes = _extract_action(state)
+        status = raw_action_parse_result.input_status
+        if status != "valid":
+            can_force = not state.get("group_id") and (
+                status == "unclassified" or bool(raw_action_parse_result.atomic_actions)
+            )
+            return {
+                "raw_action_parse_result": raw_action_parse_result,
+                "input_rejected": True,
+                "events": [input_rejected_event(status, can_force=can_force)],
+            }
+    elif raw_action_parse_result.input_status == "unclassified":
+        warning_codes = ["action_extract_fallback"]
+
     self_check = ActionSelfCheck()
     action_parse_result = self_check.check(
         raw_action_parse_result,
@@ -230,12 +270,8 @@ def parse_action_node(state: GenerationState) -> GenerationState:
         state["current_state"],
     )
 
-    has_action_fallback = any(
-        getattr(w, "code", None) == "action_extract_fallback"
-        for w in parser.last_warnings
-    )
+    has_action_fallback = "action_extract_fallback" in warning_codes
     return {
-        "action_extraction_result": action_result,
         "raw_action_parse_result": raw_action_parse_result,
         "action_self_check_result": self_check.last_result,
         "action_parse_result": action_parse_result,
@@ -245,7 +281,7 @@ def parse_action_node(state: GenerationState) -> GenerationState:
             {
                 "step": "action_parsed",
                 "data": {
-                    "warning_codes": [warning.code for warning in parser.last_warnings],
+                    "warning_codes": warning_codes,
                     "raw_action_parse_result": model_data(raw_action_parse_result),
                     "action_self_check_result": model_data(self_check.last_result),
                     "action_parse_result": model_data(action_parse_result),

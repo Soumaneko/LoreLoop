@@ -117,15 +117,18 @@ def start_generation_operation(
     request_id: str | None = None,
     difficulty: str | None = None,
     max_chars: int | None = None,
+    confirm_rejected_input: bool = False,
 ) -> str:
     with get_campaign_runtime().operation_submission():
+        rules = current_rules(difficulty=difficulty, max_chars=max_chars)
         return _submit_managed_operation(
             "generation",
             generate_turn_stream,
             user_input,
-            rules=current_rules(difficulty=difficulty, max_chars=max_chars),
+            rules=rules,
+            confirm_rejected_input=confirm_rejected_input,
             request_id=request_id,
-            metadata={"user_input": user_input},
+            metadata={"user_input": user_input, "difficulty": rules.difficulty},
         )
 
 
