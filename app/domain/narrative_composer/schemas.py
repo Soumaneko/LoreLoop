@@ -29,7 +29,7 @@ class NarrativeComposerContext(BaseModel):
     )
     npc_profiles: list[NPCProfileDirectorView] = Field(default_factory=list)
     director_stage: DirectorStageResult | None = None
-    engaged_events: list[DirectorEvent] = Field(default_factory=list)
+    active_events: list[DirectorEvent] = Field(default_factory=list)
 
 
 class NarrativeComposerResult(BaseModel):

@@ -35,7 +35,7 @@
 ## 活跃事件
 
 ```json
-{engaged_events_json}
+{active_events_json}
 ```
 
 ## Recent Confirmed Scenes

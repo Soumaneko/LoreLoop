@@ -70,7 +70,6 @@ class ActionSelfCheck:
             retrieval_topics=retrieval_topics,
             analysis=result.analysis,
             input_status=result.input_status,
-            touched_event_ids=list(result.touched_event_ids),
         )
 
     def _check_actions(

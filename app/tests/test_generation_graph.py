@@ -446,45 +446,74 @@ def test_composer_npc_profiles_respect_disclosure_levels(
     assert stores.npc_profile.get_by_id(remote_npc.npc_id).disclosure_level == "remote"
 
 
-def test_composer_receives_engaged_and_touched_hidden_events(
-    tmp_path, monkeypatch,
-):
+def test_composer_receives_only_active_event_projection(tmp_path, monkeypatch):
     from app.domain.context_facts.schemas import RetrievedContext
+    from app.domain.director_event.schemas import (
+        DirectorActorRef,
+        DirectorEvent,
+        StakesAndResolution,
+        WorldClock,
+    )
     from app.domain.narrative_composer.runner import composer_context_input
     from app.runtime.paths import CampaignPaths
     from app.runtime.uow import CampaignUnitOfWork
-    from app.tests.factories.director import make_intrude_event
 
-    engaged, touched, untouched = [make_intrude_event() for _ in range(3)]
-    engaged.stage = "engaged"
+    def make_event(title, *, stage):
+        return DirectorEvent(
+            title=title,
+            stage=stage,
+            subject="走私网络",
+            conflict_core="货物与盘查正面冲突。",
+            entry_point="巡夜队突然封住巷口。",
+            active_obstacles=["巡夜队封锁退路。", "货箱随时会被撬开。"],
+            stakes_and_resolution=StakesAndResolution(
+                resolution_criteria="货箱被带离巷口即结束。",
+                player_rewards="取得夹层里的通行印签。",
+                failure_or_ignore_impact="走私线暴露并被连根拔起。",
+            ),
+            current_situation=[],
+            actors=[DirectorActorRef(name="萨缪尔")],
+            deadline_clock=WorldClock(),
+            created_turn=1,
+            updated_turn=1,
+        )
+
+    active = make_event("暗巷交易", stage="active")
+    staged = make_event("未切入的传闻", stage="staged")
+    resolved = make_event("已经结束", stage="resolved")
 
     def project(_state, context, *, context_event):
         return composer_context_input(context, (), 2)
 
     monkeypatch.setattr(generation_nodes, "_compose_with_context", project)
     with CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path)) as stores:
-        for event in (engaged, touched, untouched):
+        for event in (active, staged, resolved):
             stores.director_event.save(event)
         inputs = generation_nodes.compose_narrative_node({
             "runtime_services": SimpleNamespace(stores=stores),
-            "user_input": "观察旧桥。",
+            "user_input": "观察巷口。",
             "core_memory": CoreMemory(items=[]),
             "current_state": make_default_state(),
             "action_judgments": [],
             "retrieved_context": RetrievedContext(),
-            "touched_event_candidates": [touched.event_id],
         })
-        assert stores.director_event.get_by_id(touched.event_id).stage == "hidden"
 
-    projected = json.loads(inputs["engaged_events_json"])
-    assert {event["event_id"] for event in projected} == {engaged.event_id, touched.event_id}
-    for event in projected:
-        assert event["stage"] == "engaged" and event["macro_intent"] == engaged.macro_intent
-        assert set(event) == {"event_id", "title", "stage", "macro_intent", "subject", "actors"}
+    projected = json.loads(inputs["active_events_json"])
+    assert [event["event_id"] for event in projected] == [active.event_id]
+    projected_event = projected[0]
+    assert {
+        "event_id", "title", "subject", "conflict_core", "active_obstacles",
+        "current_situation", "player_rewards", "actors",
+    } <= set(projected_event)
+    assert projected_event["player_rewards"] == "取得夹层里的通行印签。"
+    assert {
+        "entry_point", "resolution_criteria", "failure_or_ignore_impact",
+        "deadline_clock",
+    }.isdisjoint(projected_event)
 
 
 @pytest.mark.parametrize("actor_storage", ["profiles", "prepared-drafts"])
-def test_composer_receives_engaged_event_actor_profiles(
+def test_composer_schedules_trigger_event_actor_refs(
     tmp_path,
     monkeypatch,
     actor_storage,
@@ -498,12 +527,6 @@ def test_composer_receives_engaged_event_actor_profiles(
         SceneState,
     )
     from app.domain.director import DirectorStageMaterial, DirectorStageResult
-    from app.domain.director_event.schemas import (
-        DirectorActorRef,
-        DirectorEvent,
-        DirectorResourceRef,
-    )
-    from app.domain.director_event.schemas import WorldClock
     from app.domain.npc_profile.schemas import NPCProfile
     from app.runtime.paths import CampaignPaths
     from app.runtime.uow import CampaignUnitOfWork
@@ -527,10 +550,14 @@ def test_composer_receives_engaged_event_actor_profiles(
 
     if actor_storage == "profiles":
         with stores.npc_profile as store:
-            store.upsert(samuel)
-            store.upsert(trevor)
-        actor_id = samuel.npc_id
+            samuel_id = store.upsert(samuel)
+            trevor_id = store.upsert(trevor)
+        actor_refs = [
+            {"kind": "npc", "resource_id": samuel_id},
+            {"kind": "npc", "resource_id": trevor_id},
+        ]
     else:
+        actor_refs = []
         with stores.director_npc as store:
             for profile in (samuel, trevor):
                 draft = make_director_npc().model_copy(update={
@@ -538,32 +565,12 @@ def test_composer_receives_engaged_event_actor_profiles(
                     "appearance": profile.appearance,
                 })
                 store.save(draft)
-                if profile is samuel:
-                    actor_id = draft.draft_id
+                actor_refs.append({
+                    "kind": "npc", "resource_id": draft.draft_id,
+                })
             store.save(make_director_npc().model_copy(update={"name": "未选中的巡夜人"}))
     before_profiles = [p.model_dump() for p in stores.npc_profile.list_all()]
     before_drafts = [d.model_dump() for d in stores.director_npc.list_all()]
-    event = DirectorEvent(
-        title="走私暗流",
-        subject="走私网络退潮",
-        intent="把货物送入市场。",
-        method="利用特许印签。",
-        macro_intent="扩大地下流通。",
-        deadline_clock=WorldClock(),
-        created_turn=1,
-        updated_turn=1,
-        stage="engaged",
-        actors=[
-            DirectorActorRef(
-                name=samuel.name,
-                ref=DirectorResourceRef(
-                    kind="npc", resource_id=actor_id
-                ),
-            )
-        ],
-    )
-    with stores.director_event as event_store:
-        event_store.save(event)
 
     captured = {}
     streamed = []
@@ -608,24 +615,25 @@ def test_composer_receives_engaged_event_actor_profiles(
         "trace_id": "trace-gen",
         "short_term_memory": SimpleNamespace(recent_scenes=[]),
         "director_stage": DirectorStageResult(
-            reasoning="安排萨缪尔介入。",
+            reasoning="切入暗巷交易。",
             materials=[
                 DirectorStageMaterial(
-                    kind="engaged_event",
-                    resource_id=event.event_id,
-                    guidance="以萨缪尔推动事件。",
-                    payload=event.semantic_view(),
-                ),
-                DirectorStageMaterial(
                     kind="event",
-                    resource_id="event_present",
-                    guidance="通过传闻带出特雷弗。",
+                    resource_id="event_trigger",
+                    guidance="以萨缪尔推动事件。",
                     payload={
-                        "event_id": "event_present",
-                        "title": "传闻",
-                        "stage": "hidden",
-                        "hook": {},
-                        "actors": [trevor.name],
+                        "event_id": "event_trigger",
+                        "title": "暗巷交易",
+                        "subject": "走私网络",
+                        "conflict_core": "货物与盘查正面冲突。",
+                        "entry_point": "巡夜队突然封住巷口。",
+                        "active_obstacles": ["巡夜队封锁退路。"],
+                        "current_situation": [],
+                        "player_rewards": "取得通行印签。",
+                        "actors": [
+                            {"name": samuel.name, "ref": actor_refs[0]},
+                            {"name": trevor.name, "ref": actor_refs[1]},
+                        ],
                     },
                 ),
             ],

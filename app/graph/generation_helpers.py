@@ -52,7 +52,6 @@ def extract_generation_prefix(state: GenerationState) -> GenerationPrefixSnapsho
     matched_anchors = state.get("matched_anchors") or []
     action_npc_profiles = state.get("action_npc_profiles") or []
     action_npc_director_views = state.get("action_npc_director_views") or []
-    touched_event_candidates = state.get("touched_event_candidates") or []
     modifier_batch = state.get("modifier_batch")
 
     has_action_context_fallback = bool(
@@ -79,7 +78,6 @@ def extract_generation_prefix(state: GenerationState) -> GenerationPrefixSnapsho
         matched_anchors=matched_anchors,
         action_npc_profiles=action_npc_profiles,
         action_npc_director_views=action_npc_director_views,
-        touched_event_candidates=touched_event_candidates,
         modifier_batch=modifier_batch,
         has_fallback=has_action_context_fallback,
         version=state.get("generation_prefix_version", GENERATION_PREFIX_VERSION),
@@ -103,7 +101,6 @@ def hydrate_generation_prefix(
         "matched_anchors": snapshot.matched_anchors,
         "action_npc_profiles": snapshot.action_npc_profiles,
         "action_npc_director_views": snapshot.action_npc_director_views,
-        "touched_event_candidates": snapshot.touched_event_candidates,
         "modifier_batch": snapshot.modifier_batch,
         "generation_prefix_version": snapshot.version,
     })
@@ -134,7 +131,7 @@ def assemble_narrative_context(
     retrieved_context: RetrievedContext,
     npc_profiles: list[NPCProfileDirectorView] | None = None,
     director_stage: DirectorStageResult | None = None,
-    engaged_events: list | None = None,
+    active_events: list | None = None,
 ) -> NarrativeComposerContext:
     return NarrativeComposerContext(
         user_input=user_input,
@@ -144,7 +141,7 @@ def assemble_narrative_context(
         retrieved_context=retrieved_context,
         npc_profiles=npc_profiles or [],
         director_stage=director_stage,
-        engaged_events=engaged_events or [],
+        active_events=active_events or [],
     )
 
 

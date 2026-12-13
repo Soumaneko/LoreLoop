@@ -136,10 +136,7 @@ def _base_input(
             ensure_ascii=False,
             indent=2,
         ),
-        "engaged_events_json": project_director_events(
-            context.engaged_events,
-            effective_stage="engaged",
-        ),
+        "active_events_json": project_director_events(context.active_events),
         "recent_scenes_json": _project_recent_scenes(recent_scenes),
     }
 

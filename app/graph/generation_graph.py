@@ -67,7 +67,6 @@ def _prefix_replay_events(state: GenerationState) -> list[dict[str, Any]]:
                 ),
                 "action_self_check_result": model_data(state.get("action_self_check_result")),
                 "action_parse_result": model_data(state["action_parse_result"]),
-                "touched_event_ids": list(state["action_parse_result"].touched_event_ids),
             },
         })
     if "retrieved_context" in state and state["retrieved_context"] is not None:

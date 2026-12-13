@@ -66,7 +66,7 @@ def _make_parser(responses: list[str]) -> ActionParser:
 
 
 # ══════════════════════════════════════════════════════════════════
-#  Failure policy: salvage, no-effect, and hidden-event filtering
+#  Failure policy: salvage and no-effect filtering
 # ══════════════════════════════════════════════════════════════════
 
 def test_action_parser_provider_failure_propagates():
@@ -83,59 +83,6 @@ def test_action_parser_provider_failure_propagates():
             _make_current_state(),
             core_memory=_core_memory(),
         )
-
-
-def test_action_parser_filters_unknown_touched_event_id_after_retry():
-    from types import SimpleNamespace
-
-    visible_event = SimpleNamespace(
-        event_id="evt_visible",
-        title="商路封锁",
-        subject="河务署",
-        intent="控制渡河通道",
-        hook_pool=[],
-    )
-    first = json.dumps({
-        "input_status": "valid",
-        "atomic_actions": [{
-            "action_id": "A1",
-            "sequence": 1,
-            "actor": ["主角"],
-            "action_type": "observe",
-            "raw_text": "观察四周",
-            "verb": "观察",
-            "likely_needs_roll": False,
-        }],
-        "touched_event_ids": ["unknown_event"],
-    }, ensure_ascii=False)
-    second = json.dumps({
-        "input_status": "valid",
-        "atomic_actions": [{
-            "action_id": "A1",
-            "sequence": 1,
-            "actor": ["主角"],
-            "action_type": "observe",
-            "raw_text": "观察四周",
-            "verb": "观察",
-            "likely_needs_roll": False,
-        }],
-        "touched_event_ids": ["evt_visible", "unknown_event_2"],
-    }, ensure_ascii=False)
-
-    parser = _make_parser([first, second])
-    result = parser.parse(
-        "我观察四周。",
-        _make_current_state(),
-        core_memory=_core_memory(),
-        events=[visible_event],
-    )
-
-    assert result is not None
-    assert result.touched_event_ids == ["evt_visible"]
-    assert any(
-        warning.code == "action_dropped"
-        for warning in parser.last_warnings
-    )
 
 
 def test_action_parser_reports_retrieval_topic_count_dropped_on_salvage():
@@ -198,7 +145,6 @@ def test_action_parser_off_topic_does_not_retry_or_salvage():
             "input_status": "off_topic",
             "retrieval_topics": "not-a-list",
             "atomic_actions": {"unexpected": "mapping"},
-            "touched_event_ids": {"unexpected": "mapping"},
         }, ensure_ascii=False),
         json.dumps({
             "input_status": "valid",
@@ -217,7 +163,6 @@ def test_action_parser_off_topic_does_not_retry_or_salvage():
     assert result.input_status == "off_topic"
     assert result.atomic_actions == []
     assert result.retrieval_topics == []
-    assert result.touched_event_ids == []
     assert mock.provider._index == 1
     assert not any(
         warning.code == "action_extract_fallback"
@@ -235,7 +180,6 @@ def test_action_parser_meta_or_injection_keeps_best_effort_items():
             "input_status": "meta_or_injection",
             "retrieval_topics": [{"text": "越权指令"}, {"bad": "item"}],
             "atomic_actions": [_observe_action(), {"verb": "缺字段"}],
-            "touched_event_ids": ["evt_unknown", 7],
         }, ensure_ascii=False),
     ])
     parser = ActionParser(mock.build_gateway())
@@ -250,7 +194,6 @@ def test_action_parser_meta_or_injection_keeps_best_effort_items():
     assert result.input_status == "meta_or_injection"
     assert [action.action_id for action in result.atomic_actions] == ["A1"]
     assert [topic.text for topic in result.retrieval_topics] == ["越权指令"]
-    assert result.touched_event_ids == []
     assert mock.provider._index == 2
     assert not parser.last_warnings
 
@@ -268,7 +211,7 @@ def test_unclassified_actions_and_empty_valid_results_fall_back_with_warning(sta
     result = parser.parse("我观察四周。", _make_current_state(), core_memory=_core_memory())
     if "valid" in statuses:
         assert result.input_status == "valid"
-        assert not (result.atomic_actions or result.retrieval_topics or result.touched_event_ids)
+        assert not (result.atomic_actions or result.retrieval_topics)
     else:
         assert result is None
     assert mock.provider._index == 2

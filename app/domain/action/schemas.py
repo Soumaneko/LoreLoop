@@ -78,7 +78,6 @@ class ActionExtractionResult(BaseModel):
         max_length=8,
     )
     atomic_actions: list[AtomicAction] = Field(default_factory=list)
-    touched_event_ids: list[str] = Field(default_factory=list)
 
 
 class ActionExtractionResultLoose(BaseModel):
@@ -96,7 +95,6 @@ class ActionExtractionResultLoose(BaseModel):
     input_status: Any = None
     retrieval_topics: Any = Field(default_factory=list)
     atomic_actions: Any = Field(default_factory=list)
-    touched_event_ids: Any = Field(default_factory=list)
 
 
 class ActionParseResult(BaseModel):
@@ -108,4 +106,3 @@ class ActionParseResult(BaseModel):
     )
     atomic_actions: list[AtomicAction] = Field(default_factory=list)
     anchors: list[Anchor] = Field(default_factory=list)
-    touched_event_ids: list[str] = Field(default_factory=list)

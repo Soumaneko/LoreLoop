@@ -1,4 +1,3 @@
-import json
 from dataclasses import dataclass, field
 from typing import Any, get_args
 
@@ -20,28 +19,8 @@ from app.domain.action.schemas import (
 )
 from app.domain.core_memory.schemas import CoreMemory
 from app.domain.current_state.schemas import CurrentState
-from app.domain.director_event.schemas import DirectorEvent
 from app.domain.npc_profile.schemas import NPCProfileDirectorView
 from app.domain.views import project_current_state, project_npc_profiles
-
-
-def _event_hook_view(event: DirectorEvent) -> dict:
-    return {
-        "event_id": event.event_id,
-        "title": event.title,
-        "subject": event.subject,
-        "intent": event.intent,
-        "hooks": [
-            {
-                "hook_id": hook.hook_id,
-                "kind": hook.kind,
-                "content": hook.content,
-                "trigger_anchors": hook.trigger_anchors,
-            }
-            for hook in event.hook_pool
-            if not hook.consumed
-        ],
-    }
 
 
 @dataclass(frozen=True)
@@ -56,7 +35,6 @@ class _AttemptRecord:
     input_status: InputStatus | None = None
     topics: list[ActionRetrievalTopic] = field(default_factory=list)
     actions: list[AtomicAction] = field(default_factory=list)
-    touched_ids: list[str] = field(default_factory=list)
     warnings: list[ActionParserWarning] = field(default_factory=list)
 
 
@@ -104,7 +82,6 @@ def _parse_topic(raw: Any) -> ActionRetrievalTopic:
 
 def _collect_record(
     output: ActionExtractionResultLoose,
-    allowed_event_ids: set[str],
 ) -> tuple[_AttemptRecord, list[str]]:
     warnings: list[ActionParserWarning] = []
     retry_errors: list[str] = []
@@ -158,27 +135,6 @@ def _collect_record(
                 continue
             actions.append(action)
 
-    if not isinstance(output.touched_event_ids, list):
-        retry_errors.append("touched_event_ids must be a list")
-        touched_ids: list[str] = []
-    else:
-        touched_ids = []
-        for event_id in output.touched_event_ids:
-            if not isinstance(event_id, str) or event_id not in allowed_event_ids:
-                retry_errors.append(
-                    f"touched_event_ids references unknown event ID: {event_id}"
-                )
-                warnings.append(ActionParserWarning(
-                    code="action_dropped",
-                    message=(
-                        f"touched_event_id {event_id} dropped: not a visible "
-                        "hidden event"
-                    ),
-                ))
-                continue
-            if event_id not in touched_ids:
-                touched_ids.append(event_id)
-
     if status == "valid" and not actions:
         retry_errors.append("atomic_actions must contain at least 1 valid action")
     elif status in _REJECTED_STATUSES:
@@ -191,7 +147,6 @@ def _collect_record(
         input_status=status,
         topics=topics,
         actions=actions,
-        touched_ids=touched_ids,
         warnings=warnings,
     ), retry_errors
 
@@ -205,7 +160,6 @@ def _build_result(record: _AttemptRecord) -> ActionExtractionResult:
         input_status=status,
         retrieval_topics=record.topics,
         atomic_actions=record.actions,
-        touched_event_ids=record.touched_ids,
     )
 
 
@@ -222,15 +176,12 @@ class ActionParser:
         core_memory: CoreMemory,
         previous_scene: str = "",
         npc_profiles: list[NPCProfileDirectorView] | None = None,
-        events: list[DirectorEvent] | None = None,
         trace_id: str | None = None,
     ) -> ActionExtractionResult | None:
         self.last_warnings = []
         if not user_input.strip():
             return ActionExtractionResult(input_status="valid")
 
-        events = events or []
-        allowed_event_ids = {event.event_id for event in events}
         attempt_records: dict[int, _AttemptRecord] = {}
         current_attempt = 0
 
@@ -239,9 +190,7 @@ class ActionParser:
             current_attempt = attempt
 
         def validate_output(output: ActionExtractionResultLoose) -> None:
-            record, retry_errors = _collect_record(
-                output, allowed_event_ids
-            )
+            record, retry_errors = _collect_record(output)
             attempt_records[current_attempt] = record
             if retry_errors:
                 raise ValueError("; ".join(retry_errors))
@@ -255,11 +204,6 @@ class ActionParser:
                     "current_state_json": project_current_state(current_state),
                     "npc_profiles_json": project_npc_profiles(npc_profiles or []),
                     "core_memory_json": core_memory.model_dump_json(indent=2),
-                    "director_events_json": json.dumps(
-                        [_event_hook_view(event) for event in events],
-                        ensure_ascii=False,
-                        indent=2,
-                    ),
                     "output_schema_json": schema_json(ActionExtractionResult),
                 },
                 output_schema=ActionExtractionResultLoose,
@@ -329,5 +273,4 @@ class ActionParser:
             input_status="valid",
             retrieval_topics=[],
             atomic_actions=[],
-            touched_event_ids=[],
         )

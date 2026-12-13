@@ -216,15 +216,12 @@ def input_rejected_event(status: str, *, can_force: bool = False) -> GenerationE
 
 def _extract_action(state: GenerationState) -> tuple[ActionParseResult, list[str]]:
     parser = ActionParser(gateway_for(state))
-    with state["runtime_services"].stores.director_event as event_store:
-        hidden_events = event_store.list_hidden()
     recent = state.get("recent_scenes") or ()
     action_result = parser.parse(
         user_input=state["user_input"],
         current_state=state["current_state"],
         core_memory=state["core_memory"],
         npc_profiles=state.get("action_npc_director_views", []),
-        events=hidden_events,
         previous_scene=recent[-1].scene_text if recent else "",
         trace_id=state["trace_id"],
     )
@@ -276,7 +273,6 @@ def parse_action_node(state: GenerationState) -> GenerationState:
         "action_self_check_result": self_check.last_result,
         "action_parse_result": action_parse_result,
         "action_extract_fallback": has_action_fallback,
-        "touched_event_candidates": list(action_parse_result.touched_event_ids),
         "events": [
             {
                 "step": "action_parsed",
@@ -285,7 +281,6 @@ def parse_action_node(state: GenerationState) -> GenerationState:
                     "raw_action_parse_result": model_data(raw_action_parse_result),
                     "action_self_check_result": model_data(self_check.last_result),
                     "action_parse_result": model_data(action_parse_result),
-                    "touched_event_ids": list(action_parse_result.touched_event_ids),
                 },
             },
         ],
@@ -495,7 +490,6 @@ def director_agent_stage_node(state: GenerationState) -> GenerationState:
         recent_summaries=state.get("recent_summaries", []),
         turn_index=state["turn_index"],
         trace_id=state["trace_id"],
-        touched_event_candidates=state.get("touched_event_candidates", []),
         npc_profiles=director_npc_profiles,
     )
     stage, decision = executor.run()
@@ -587,20 +581,21 @@ def _compose_with_context(
             },
         ],
     }
+
+
 def compose_narrative_node(state: GenerationState) -> GenerationState:
-    touched_event_ids = set(state.get("touched_event_candidates", []))
     with state["runtime_services"].stores.director_event as event_store:
-        engaged_events = [
+        active_events = [
             event
             for event in event_store.list_active()
-            if event.stage == "engaged" or event.event_id in touched_event_ids
+            if event.stage == "active"
         ]
     director_stage = state.get("director_stage")
-    # The Director's arranged participants (engaged-event actors, present_event
-    # actors, introduced drafts, legacy upgrades) are folded into one list by
-    # the same helper the confirmation pipeline uses; profiles that already
-    # exist give Composer the prior-appearance anchors it needs without a new
-    # retrieval and without forcing a true-name reveal in prose.
+    # The Director's arranged participants (trigger_event actors, introduced
+    # drafts, legacy upgrades) are folded into one list by the same helper the
+    # confirmation pipeline uses; profiles that already exist give Composer the
+    # prior-appearance anchors it needs without a new retrieval and without
+    # forcing a true-name reveal in prose.
     scheduled_profiles: list[NPCProfile] = []
     if director_stage is not None and director_stage.materials:
         with state["runtime_services"].stores.npc_profile as npc_store:
@@ -635,7 +630,7 @@ def compose_narrative_node(state: GenerationState) -> GenerationState:
             for profile in composer_profiles
         ],
         director_stage=state.get("director_stage"),
-        engaged_events=engaged_events,
+        active_events=active_events,
     )
     return _compose_with_context(
         state,
