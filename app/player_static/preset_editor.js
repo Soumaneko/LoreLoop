@@ -1134,7 +1134,7 @@ export function createPresetEditor({
     prepBtn.setAttribute("aria-pressed", String(current.status === "prepared"));
     prepBtn.append(
       node("strong", "", "备用事件"),
-      node("small", "", "开局暂不触发，待当前风波平息后择机引出。"),
+      node("small", "", "没有未完结事件且冷却结束后，按列表顺序依次启用，每次一件。"),
     );
     statusSwitch.append(activeBtn, prepBtn);
     fields.append(statusSwitch);
@@ -1223,7 +1223,7 @@ export function createPresetEditor({
 
     if (current.status === "prepared") {
       fields.append(
-        field("触发时机提示", textareaInput(current.activation_hint || "", (v) => { current.activation_hint = v; }, { rows: 2, placeholder: "例如：当主角开始追查账簿或接触港口卫队后适合引出" }), { wide: true }),
+        field("备用事件备注", textareaInput(current.activation_hint || "", (v) => { current.activation_hint = v; }, { rows: 2, placeholder: "仅供创作参考，不影响启用顺序" }), { wide: true }),
       );
     }
 

@@ -5,6 +5,7 @@ from app.domain.core_memory import build_initial_current_state
 from app.domain.current_state.schemas import ParticipantState, WorldClock
 from app.domain.director.schemas import DirectorResourceRef
 from app.domain.director_event.schemas import DirectorActorRef
+from app.domain.director_event.selector import hidden_fact_id
 from app.domain.director_npc.schemas import DirectorNPCDraft
 from app.domain.npc_profile.schemas import NPCProfile
 from app.domain.opening_foundation.schemas import InitialResources, OpeningFoundation
@@ -178,22 +179,14 @@ class OpeningAssets:
                 )
                 uow.director_event.save(event.model_copy(update={
                     "event_id": self.event_ids[item.key],
-                    "hook_pool": [
-                        hook.model_copy(update={"consumed": True, "consumed_turn": 0})
-                        if hook.hook_id in item.opening_hook_ids else hook
-                        for hook in event.hook_pool
-                    ],
                 }))
 
     def _source_facts(self, item: PresetEvent) -> dict[str, str]:
         if not item.source_facts:
             return {}
         setting = next(setting for setting in self.preset.settings if setting.key == item.source_setting_keys[0])
-        indices = {
-            fact.key: (f"fact_{index}", fact.text)
-            for index, fact in enumerate(setting.public_facts + setting.hidden_facts, start=1)
-        }
-        return dict(indices[reference.fact_key] for reference in item.source_facts)
+        keys = {ref.fact_key for ref in item.source_facts}
+        return {hidden_fact_id(fact.text): fact.text for fact in setting.hidden_facts if fact.key in keys}
 
     def record_authored_mentions(self, uow, scene_text: str):
         folded = scene_text.casefold()

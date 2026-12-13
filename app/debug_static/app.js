@@ -1126,6 +1126,7 @@ function stepTasks(scope, stepName) {
       "director_agent_decide_confirmation",
       "director_event_expire",
       "director_event_update",
+      "director_event_plan",
       "director_event_design",
       "director_event_compose",
       "director_npc_create",
@@ -1783,27 +1784,21 @@ function settingCard(setting) {
 
 function directorCard(event) {
   if (!event) return `<div class="empty">无</div>`;
-  const hooks = event.hook_pool || [];
-  const hookCards = hooks.map((hook, index) => `
-    <div class="entry-point">
-      <div class="muted">Hook ${index + 1} · ${esc(text(hook.kind))}${hook.consumed ? " · 已消耗" : ""}</div>
-      ${kv([
-        ["内容", esc(text(hook.content))],
-        ["触发锚点", chips(hook.trigger_anchors)],
-      ])}
-    </div>
-  `).join("");
-  const worldImpact = event.world_impact || null;
+  const stakes = event.stakes_and_resolution || {};
   const finalWorldImpact = event.final_world_impact || null;
   const deadlineClock = event.deadline_clock || null;
   return `<div class="section-card">
     <div class="card-title"><span>${esc(event.title || event.event_id)}</span>${metric("阶段", event.stage || "active", event.stage === "resolved" ? "info" : "ok")}</div>
-    ${event.macro_intent ? `<div style="margin-bottom:8px">${esc(event.macro_intent)}</div>` : ""}
+    ${event.conflict_core ? `<div style="margin-bottom:8px">${esc(event.conflict_core)}</div>` : ""}
     ${kv([
       ["ID", esc(text(event.event_id))],
       ["行动方", esc(text(event.subject))],
-      ["意图", esc(text(event.intent))],
-      ["手段", esc(text(event.method))],
+      ["切入点", esc(text(event.entry_point))],
+      ["现场阻力", chips(event.active_obstacles)],
+      ["当前局势", chips((event.current_situation || []).filter(fact => fact.active).map(fact => fact.fact))],
+      ["收束条件", esc(text(stakes.resolution_criteria))],
+      ["突破收获", esc(text(stakes.player_rewards))],
+      ["未解决后果", esc(text(stakes.failure_or_ignore_impact))],
       ["演员", chips((event.actors || []).map((actor) =>
         actor.ref ? `${text(actor.name)} (${text(actor.ref.kind)}:${text(actor.ref.resource_id)})` : text(actor.name)
       ))],
@@ -1813,16 +1808,13 @@ function directorCard(event) {
         : `<span class="empty">无</span>`],
       ["解决", event.resolved_turn ? esc(`T${event.resolved_turn}`) : `<span class="empty">无</span>`],
       ["解决原因", esc(text(event.resolved_reason))],
-      ["world_impact", worldImpact ? esc(text(worldImpact.description)) : `<span class="empty">无</span>`],
       ["final_world_impact", finalWorldImpact ? esc(text(finalWorldImpact.description)) : `<span class="empty">无</span>`],
     ])}
-    ${hookCards || `<div class="empty">无 Hook</div>`}
   </div>`;
 }
 
 function sortDirectorEvents(events) {
-  const roleOrder = { arc: 0, ambient: 1 };
-  return [...events].sort((a, b) => (roleOrder[a.role] ?? 2) - (roleOrder[b.role] ?? 2));
+  return [...events].sort((a, b) => Number(a.stage === "resolved") - Number(b.stage === "resolved"));
 }
 
 function sceneSummaryCard(summary) {

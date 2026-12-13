@@ -1,3 +1,4 @@
+from app.domain.director_event.selector import hidden_fact_id
 from app.runtime.settings import CampaignRules
 from app.tests.factories.domains import make_pending_turn
 from app.core.client_error import ClientValidationError
@@ -110,15 +111,23 @@ def test_bundled_opening_is_complete_and_each_creation_is_isolated(
             **{profile.name: profile.npc_id for profile in profiles},
             **{draft.name: draft.draft_id for draft in drafts},
         }
+        def expected_fact_ids(item):
+            if item.get("stage") != "hidden":
+                return item["source_setting_fact_ids"]
+            setting = next(s for s in settings if s.name == item["source_setting_ids"][0])
+            return [hidden_fact_id(text) for i, text in enumerate(
+                setting.hidden_facts, start=len(setting.public_facts) + 1
+            ) if f"fact_{i}" in item["source_setting_fact_ids"]]
+
         assert {event.title: (
             event.stage, event.created_turn, event.source_setting_ids,
             event.source_setting_fact_ids,
             [(actor.name, actor.ref.kind, actor.ref.resource_id) for actor in event.actors],
         ) for event in events} == {
             item["title"]: (
-                item.get("stage", "hidden"), 0,
+                "staged" if item.get("stage") == "hidden" else item.get("stage", "staged"), 0,
                 [setting_ids_by_name[name] for name in item.get("source_setting_ids", [])],
-                item.get("source_setting_fact_ids", []),
+                expected_fact_ids(item),
                 [(name, "npc", actor_ids_by_name[name]) for name in dict.fromkeys(item.get("actors", []))],
             ) for item in source["director_events"]
         }
@@ -176,23 +185,25 @@ def test_compile_and_import_preset_with_authored_assets(campaign_runtime, tmp_pa
         "appearance": "穿灰布短褂。",
         "source_setting_ids": ["冒险者公会"],
     }]
+    selected_fact = hidden_fact_id(next(
+        s["hidden_facts"][0] for s in source["settings"] if s["name"] == "冒险者公会"
+    ))
     source["director_events"] = [{
         "title": "核对货单",
         "subject": "罗文",
-        "intent": "弄清哪批账目被调换。",
-        "plan": "找曾经见过原单的人核对。",
-        "macro_intent": "货栈伙计要保住差事。",
+        "conflict_core": "罗文要调换账目以保住差事，与核对货单的主角正面相撞。",
+        "entry_point": "下一回合，罗文把涂改过的货单推到柜台上。",
+        "active_obstacles": ["柜台上货单被撕去一角。", "罗文坚持先核对旧账。"],
+        "current_situation": [{"fact": "货单上有一处被涂改。"}],
+        "stakes_and_resolution": {
+            "resolution_criteria": "查清被调换的账目",
+            "player_rewards": "拿回原始货单与罗文的证词",
+            "failure_or_ignore_impact": "原始货单被罗文带走保管",
+        },
         "actors": ["艾拉", "罗文"],
         "source_setting_ids": ["冒险者公会"],
-        "source_setting_fact_ids": ["fact_6"],
+        "source_setting_fact_ids": [selected_fact],
         "duration_phases": 9,
-        "hook_pool": [{
-            "hook_id": "cargo-list",
-            "kind": "item",
-            "content": "货栈柜台上压着一张涂改过的货单。",
-            "trigger_anchors": ["冒险者公会"],
-        }],
-        "world_impact": {"description": "原始货单被罗文带走保管。"},
     }]
     source["opening_continuity"] = [{
         "item": {
@@ -224,10 +235,10 @@ def test_compile_and_import_preset_with_authored_assets(campaign_runtime, tmp_pa
     assert profile.source_setting_ids == [settings["蓝月潮"]]
     assert draft.name == "罗文" and draft.status == "prepared" and draft.created_turn == 0
     assert draft.source_setting_ids == [settings["冒险者公会"]]
-    assert event.stage == "hidden" and event.created_turn == 0
+    assert event.stage == "staged" and event.created_turn == 0
     assert event.deadline_clock == current.world_clock.advance_phase(9)
     assert event.source_setting_ids == [settings["冒险者公会"]]
-    assert event.source_setting_fact_ids == ["fact_6"]
+    assert event.source_setting_fact_ids == [selected_fact]
     assert [(actor.name, actor.ref.kind, actor.ref.resource_id) for actor in event.actors] == [
         ("艾拉", "npc", profile.npc_id), ("罗文", "npc", draft.draft_id),
     ]

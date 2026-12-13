@@ -276,6 +276,9 @@ class SaveManager:
             staging = Path(tempfile.mkdtemp(prefix=".import-", dir=self.root))
             try:
                 extract_archive(Path(archive), staging)
+                from .opening_presets import PRESETS_DIR, prepare_bundled_events
+                if Path(archive).parent == PRESETS_DIR:
+                    prepare_bundled_events(staging)
                 (staging / "save_manifest.json").unlink(missing_ok=True)
                 SaveManifestRepository(staging).create(clean_name, save_id=save_id)
                 os.replace(staging, destination)

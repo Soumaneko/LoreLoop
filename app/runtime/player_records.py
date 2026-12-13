@@ -173,40 +173,7 @@ def load_player_events() -> dict[str, Any]:
                 events = store.list_all()
     return {
         "events": [
-            {
-                "event_id": event.event_id,
-                "title": event.title,
-                "stage": event.stage,
-                "subject": event.subject,
-                "intent": event.intent,
-                "plan": event.plan,
-                "current_situation": [fact.model_dump(mode="json") for fact in event.current_situation],
-                "macro_intent": event.macro_intent,
-                "hook_pool": [
-                    hook.model_dump(mode="json") for hook in event.hook_pool
-                ],
-                "actors": [
-                    actor.model_dump(mode="json") for actor in event.actors
-                ],
-                "source_setting_ids": list(event.source_setting_ids),
-                "world_impact": (
-                    event.world_impact.model_dump(mode="json")
-                    if event.world_impact is not None
-                    else None
-                ),
-                "deadline_clock": event.deadline_clock.model_dump(mode="json"),
-                "final_world_impact": (
-                    event.final_world_impact.model_dump(mode="json")
-                    if event.final_world_impact is not None
-                    else None
-                ),
-                "resolved_reason": event.resolved_reason,
-                "resolved_turn": event.resolved_turn,
-                "created_turn": event.created_turn,
-                "updated_turn": event.updated_turn,
-                "created_at": event.created_at,
-                "updated_at": event.updated_at,
-            }
+            event.model_dump(mode="json", exclude={"source_setting_fact_ids"})
             for event in events
         ],
     }

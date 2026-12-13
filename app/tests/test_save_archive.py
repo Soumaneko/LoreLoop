@@ -74,17 +74,17 @@ def test_snapshot_uses_sqlite_backup_and_excludes_wal_and_shm(tmp_path):
 
 
 def test_export_and_extract_round_trip_allowed_save_files(tmp_path):
-    from app.domain.director_event.creative_brief import EventCreativeDecks, draw_event_creative_brief
     from app.runtime.uow import CampaignUnitOfWork
+    from app.tests.factories.director import make_event
 
     source = tmp_path / "source#%20name"
     source.mkdir()
     SaveManifestRepository(source).create("Alpha")
     _make_campaign_database(source / "campaign.db")
-    _, remaining = draw_event_creative_brief(EventCreativeDecks())
+    event = make_event(title="导出事件")
     with CampaignUnitOfWork(CampaignPaths.from_data_dir(source), write=True) as stores:
         with stores.transaction():
-            stores.event_creative_decks.save(remaining)
+            stores.director_event.save(event)
     _make_control_database(source / ".runtime" / "control.db")
     _make_campaign_database(source / ".snapshots" / "undo-one" / "campaign.db", "old")
     (source / ".snapshots" / "undo-one" / "manifest.json").write_text(
@@ -110,7 +110,7 @@ def test_export_and_extract_round_trip_allowed_save_files(tmp_path):
     assert extracted == exported
     assert not (destination / "settings.json").exists()
     with CampaignUnitOfWork(CampaignPaths.from_data_dir(destination)) as stores:
-        assert stores.event_creative_decks.load() == remaining
+        assert [item.title for item in stores.director_event.list_all()] == ["导出事件"]
         assert stores._get_conn().execute("SELECT value FROM values_for_test").fetchone()[0] == "saved"
     assert SaveManifestRepository(destination).load().display_name == "Alpha"
     with closing(sqlite3.connect(destination / ".snapshots" / "undo-one" / "campaign.db")) as db, db:

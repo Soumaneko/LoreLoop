@@ -10,8 +10,8 @@ from app.domain.confirmed_history import build_turn_documents
 from app.domain.continuity.schemas import ContinuityCreateOperation, ContinuityItemDraft
 from app.domain.core_memory import CampaignSetupProposal, InitConfig
 from app.domain.current_state.schemas import WorldClock
-from app.domain.director_event.composition import DirectorEventComposition
-from app.domain.director_event.schemas import MAX_ACTIVE_EVENT_FACTS, MAX_PINNED_INITIAL_EVENT_FACTS, EventHookKind
+from app.domain.director_event.prepared import AuthoredEventComposition, PresetHook
+from app.domain.director_event.schemas import MAX_ACTIVE_EVENT_FACTS, MAX_PINNED_INITIAL_EVENT_FACTS
 from app.domain.npc_profile.changes import AcceptedNPCFieldChange, SCALAR_FIELD_LITERAL
 from app.domain.npc_profile.schemas import NPC_LAST_SCENE_SUMMARY_MAX_LENGTH, KnownAbility, NPCDisclosureLevel, discard_legacy_npc_attitude
 from app.domain.opening_foundation.schemas import InitialResources, OpeningLocation
@@ -84,19 +84,12 @@ class PresetEventFact(AuthoringModel):
     pinned: bool = Field(default=False, strict=True)
 
 
-class PresetHook(AuthoringModel):
-    hook_id: AssetKey
-    kind: EventHookKind
-    content: Text
-    trigger_anchors: list[Text] = Field(min_length=1, max_length=20)
-
-
 class PresetFactReference(AuthoringModel):
     setting_key: AssetKey
     fact_key: AssetKey
 
 
-class PresetEvent(DirectorEventComposition, AuthoringModel):
+class PresetEvent(AuthoredEventComposition, AuthoringModel):
     key: AssetKey
     status: Literal["hidden", "prepared"] = "hidden"
     current_situation: list[Annotated[str, Field(min_length=1)] | PresetEventFact] = Field(min_length=1)
@@ -136,10 +129,10 @@ class PresetEvent(DirectorEventComposition, AuthoringModel):
             if isinstance(row, PresetEventFact) and row.pinned
         ]
 
-    def composition(self) -> DirectorEventComposition:
-        values = self.model_dump(include=set(DirectorEventComposition.model_fields))
+    def composition(self) -> AuthoredEventComposition:
+        values = self.model_dump(include=set(AuthoredEventComposition.model_fields))
         values["current_situation"] = self.fact_texts()
-        return DirectorEventComposition.model_validate(values)
+        return AuthoredEventComposition.model_validate(values)
 
 
 class OpeningOptions(AuthoringModel):

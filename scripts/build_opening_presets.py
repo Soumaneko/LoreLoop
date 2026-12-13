@@ -49,7 +49,9 @@ class AuthoredOpening:
 def save_authored_assets(uow, content, state, scene_text):
     from app.core.text import normalize_compact_key
     from app.domain.director.schemas import DirectorResourceRef
-    from app.domain.director_event.schemas import MAX_ACTIVE_EVENT_FACTS, MAX_PINNED_INITIAL_EVENT_FACTS, DirectorActorRef, DirectorEvent
+    from app.domain.director_event.prepared import bundled_event
+    from app.domain.director_event.selector import hidden_fact_id
+    from app.domain.director_event.schemas import MAX_ACTIVE_EVENT_FACTS, MAX_PINNED_INITIAL_EVENT_FACTS, DirectorActorRef
     from app.domain.director_npc.schemas import DirectorNPCDraft
     from app.domain.npc_profile.schemas import NPCProfile
     from app.domain.world_setting.schemas import setting_appears_in_text
@@ -101,7 +103,8 @@ def save_authored_assets(uow, content, state, scene_text):
                 ref=DirectorResourceRef(kind="npc", resource_id=resource_id),
             )
 
-    event_ids = set()
+    if len(content.get("director_events", [])) > 1:
+        raise ValueError("Only one opening Event is allowed")
     for data in content.get("director_events", []):
         source_settings = resolve_settings(data)
         event_data = {
@@ -115,23 +118,19 @@ def save_authored_assets(uow, content, state, scene_text):
             if "deadline_clock" in event_data or type(duration) is not int or not 1 <= duration <= 140:
                 raise ValueError("Specify either deadline_clock or an integer duration_phases in 1–140")
             event_data["deadline_clock"] = state.world_clock.advance_phase(duration)
-        event = DirectorEvent.model_validate(event_data)
+        event = bundled_event(event_data, source_settings)
         if sum(fact.active for fact in event.current_situation) > MAX_ACTIVE_EVENT_FACTS:
             raise ValueError(f"Initial Event {event.title!r} exceeds {MAX_ACTIVE_EVENT_FACTS} active facts")
         if sum(fact.active and fact.pinned for fact in event.current_situation) > MAX_PINNED_INITIAL_EVENT_FACTS:
             raise ValueError(f"Initial Event {event.title!r} exceeds {MAX_PINNED_INITIAL_EVENT_FACTS} pinned facts")
-        if event.stage not in ("hidden", "engaged"):
-            raise ValueError("An initial Event must be hidden or engaged")
-        if event.event_id in event_ids:
-            raise ValueError(f"Duplicate Event ID: {event.event_id!r}")
-        event_ids.add(event.event_id)
+        if event.stage not in ("staged", "active"):
+            raise ValueError("An initial Event must be staged or active")
         fact_ids = event.source_setting_fact_ids
         if fact_ids:
             if len(source_settings) != 1:
                 raise ValueError("Event fact references require exactly one source Setting")
             setting = source_settings[0]
-            count = len(setting.public_facts) + len(setting.hidden_facts)
-            valid_fact_ids = {f"fact_{i}" for i in range(1, count + 1)}
+            valid_fact_ids = {hidden_fact_id(text) for text in setting.hidden_facts}
             if len(set(fact_ids)) != len(fact_ids) or not valid_fact_ids.issuperset(fact_ids):
                 raise ValueError(f"Invalid or duplicate fact IDs for {setting.name}")
         uow.director_event.save(event)

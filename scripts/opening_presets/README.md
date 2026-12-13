@@ -51,6 +51,14 @@ are numbered from `fact_1`, with public facts first and hidden facts second,
 in source order. An event that cites fact IDs names exactly one source Setting
 because the fact IDs are local to that Setting.
 
+## Prepared Events in custom presets
+
+In a custom preset's `events` array, entries with `status: "prepared"`
+activate once each in list order. When no Event is staged or active and
+cooldown has ended, the next prepared entry takes priority over dynamic
+creation. Its duration starts on activation. The optional `activation_hint`
+is an author note and does not change this order.
+
 ## Rebuild
 
 ```sh

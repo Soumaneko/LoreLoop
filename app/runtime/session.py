@@ -38,7 +38,7 @@ from app.runtime.serialization import model_data
 from app.runtime.turn_history import CampaignHistory
 
 
-GENERATION_PREFIX_VERSION = 3
+GENERATION_PREFIX_VERSION = 4
 
 
 @dataclass(frozen=True)
@@ -66,7 +66,6 @@ class GenerationPrefixSnapshot:
     matched_anchors: list
     action_npc_profiles: list
     action_npc_director_views: list
-    touched_event_candidates: list
     modifier_batch: Any | None = None
     has_fallback: bool = False
     verbatim_turn_indices: tuple[int, ...] | None = None
@@ -687,7 +686,6 @@ class CampaignRuntime:
                                 NPCProfileDirectorView.model_validate(item)
                                 for item in data["prefix_snapshot"].get("action_npc_director_views", [])
                             ],
-                            touched_event_candidates=data["prefix_snapshot"].get("touched_event_candidates", []),
                             modifier_batch=(
                                 RollModifierBatch.model_validate(
                                     data["prefix_snapshot"]["modifier_batch"]

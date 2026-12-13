@@ -366,7 +366,6 @@ def test_player_event_projection_exposes_milestone_data_safely():
                 ],
                 "retrieval_topics": ["secret_topic"],
             },
-            "touched_event_ids": ["hidden_event_99"],
         },
     })
     assert action_event == {
@@ -383,7 +382,6 @@ def test_player_event_projection_exposes_milestone_data_safely():
             },
         },
     }
-    assert "hidden_event_99" not in str(action_event)
     assert "secret_topic" not in str(action_event)
     assert "likely_needs_roll" not in str(action_event)
 

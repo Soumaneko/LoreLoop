@@ -830,7 +830,7 @@ export function createRecordsDrawer({
     }
   }
 
-  const EVENT_STAGE_LABELS = { hidden: "隐藏", engaged: "进行中", resolved: "已解决" };
+  const EVENT_STAGE_LABELS = { staged: "待切入", active: "进行中", resolved: "已解决" };
 
 
 
@@ -875,8 +875,8 @@ export function createRecordsDrawer({
       if (event.created_turn != null) metaRows.push(["出现", `第 ${event.created_turn} 回合`]);
 
       // 2. 核心引语区
-      const quoteText = event.macro_intent || event.intent || event.subject;
-      const quote = quoteText ? { text: quoteText, subLabel: event.macro_intent ? "宏观意图" : "事件意图" } : null;
+      const quoteText = event.conflict_core || event.subject;
+      const quote = quoteText ? { text: quoteText, subLabel: "核心冲突" } : null;
 
       // 3. 标签胶囊区 (参演角色)
       const pills = [];
@@ -887,16 +887,18 @@ export function createRecordsDrawer({
         });
       }
 
-      // 4. 深度详查区 (钩子池、世界影响、解决原因等)
+      // 4. 深度详查区 (现场阻力、世界影响、解决原因等)
       const details = [];
       if (event.subject && quoteText !== event.subject) details.push(["subject", "主题", false, event.subject]);
-      if (event.intent && quoteText !== event.intent) details.push(["intent", "意图", false, event.intent]);
-      if (event.plan) details.push(["plan", "行动计划", false, event.plan]);
+      if (event.entry_point) details.push(["entry_point", "切入点", false, event.entry_point]);
+      if (event.active_obstacles?.length) details.push(["active_obstacles", "现场阻力", false, event.active_obstacles.join("\n")]);
       if (event.current_situation?.length) details.push(["current_situation", "当前局势", false, event.current_situation.filter(fact => fact.active).map(fact => fact.fact).join("\n")]);
-      if (event.hook_pool?.length) {
-        details.push(["hook_pool", "伏笔钩子", "hooks", event.hook_pool]);
+      const stakes = event.stakes_and_resolution;
+      if (stakes) {
+        details.push(["resolution_criteria", "收束条件", false, stakes.resolution_criteria]);
+        details.push(["player_rewards", "突破收获", false, stakes.player_rewards]);
+        details.push(["failure_or_ignore_impact", "未解决后果", false, stakes.failure_or_ignore_impact]);
       }
-      if (event.world_impact?.description) details.push(["world_impact", "世界影响", false, event.world_impact.description]);
       if (event.final_world_impact?.description) details.push(["final_world_impact", "最终影响", false, event.final_world_impact.description]);
       if (event.resolved_reason) details.push(["resolved_reason", "解决原因", false, event.resolved_reason]);
 
