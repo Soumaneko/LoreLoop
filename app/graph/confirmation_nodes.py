@@ -16,9 +16,9 @@ from app.domain.director_event.reviewer import (
     DirectorEventExpiryReviewer,
 )
 from app.domain.director_event.workflows import (
-    consume_used_event_hooks,
-    resolve_expired_hidden_events,
-    expire_engaged_events_workflow,
+    activate_used_events,
+    resolve_expired_staged_events,
+    expire_active_events_workflow,
 )
 from app.core.text import normalize_compact_key
 from app.domain.npc_profile.identity_resolver import archive_alias_surfaces, project_used_npcs
@@ -518,7 +518,7 @@ def setting_appearance_update_node(state: ConfirmationState) -> ConfirmationStat
     }
 
 
-def director_hook_consumption_node(state: ConfirmationState) -> ConfirmationState:
+def director_event_activation_node(state: ConfirmationState) -> ConfirmationState:
     if not state.get("write_db", True):
         return {}
     pipeline_input = state["pipeline_input"]
@@ -527,22 +527,22 @@ def director_hook_consumption_node(state: ConfirmationState) -> ConfirmationStat
     if not used or stage is None:
         return {}
     with state["runtime_services"].stores.director_event as store:
-        consumed = consume_used_event_hooks(
+        activated = activate_used_events(
             materials=stage.materials, used_resource_ids=used,
             turn_index=pipeline_input.turn_index, store=store,
         )
-    return {"events": [{"step": "director_hooks_consumed", "data": {"hooks": consumed}}]}
+    return {"events": [{"step": "director_events_activated", "data": {"event_ids": activated}}]}
 
 
-def director_hidden_expiry_node(state: ConfirmationState) -> ConfirmationState:
+def director_staged_expiry_node(state: ConfirmationState) -> ConfirmationState:
     if not state.get("write_db", True):
         return {}
     with state["runtime_services"].stores.director_event as store:
-        resolved = resolve_expired_hidden_events(
+        resolved = resolve_expired_staged_events(
             current_clock=state["updated_state"].world_clock,
             turn_index=state["pipeline_input"].turn_index, store=store,
         )
-    return {"events": [{"step": "director_hidden_events_expired", "data": {"event_ids": resolved}}]}
+    return {"events": [{"step": "director_staged_events_expired", "data": {"event_ids": resolved}}]}
 
 
 def director_event_expiry_node(state: ConfirmationState) -> ConfirmationState:
@@ -575,34 +575,12 @@ def director_event_expiry_node(state: ConfirmationState) -> ConfirmationState:
         ]
         due_events = [
             event for event in active_events
-            if event.stage == "engaged"
+            if event.stage == "active"
             and state["updated_state"].world_clock.has_reached(event.deadline_clock)
         ]
-        executions = state.get("director_executions")
-        newly_engaged = {
-            execution.output["event_id"]
-            for execution in (executions.executions if executions is not None else [])
-            if execution.skill == "maintain_event"
-            and execution.output.get("stage_before") == "hidden"
-            and execution.output.get("stage_after") == "engaged"
-        }
-        for event in list(due_events):
-            if event.event_id not in newly_engaged:
-                continue
-            event_store.resolve_event(
-                event.event_id, turn_index=turn_index,
-                resolved_reason="事件到期时玩家本轮首次介入，退出导演后台管理。",
-                final_world_impact=None,
-            )
-            reviews.append({"event_id": event.event_id,
-                            "active_before": model_data(event),
-                            "active_after": model_data(event_store.get_by_id(event.event_id)),
-                            "review_result": None,
-                            "notes": ["resolved_due_event_with_active_player"]})
-        due_events = [event for event in due_events if event.event_id not in newly_engaged]
         if due_events:
             try:
-                engaged_results = expire_engaged_events_workflow(
+                active_results = expire_active_events_workflow(
                     due_events=due_events,
                     user_input=pipeline_input.user_input,
                     scene_facts=scene_facts_json,
@@ -625,7 +603,7 @@ def director_event_expiry_node(state: ConfirmationState) -> ConfirmationState:
             else:
                 reviews.extend(
                     result.model_dump(mode="json")
-                    for result in engaged_results
+                    for result in active_results
                 )
 
     diagnostics = _diagnostics(state)

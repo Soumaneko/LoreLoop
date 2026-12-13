@@ -30,13 +30,12 @@ def collect_scheduled_npcs(materials, npc_store, director_npc_store) -> list[Sch
     ``DirectorStageResult.materials``, so both derive the identical list from
     this single helper rather than from a new field.
 
-    All skills are treated uniformly: engaged events contribute their stored
-    actors, ``present_event`` contributes the actors it explicitly declares,
-    ``introduce_npc`` contributes its draft/spontaneous card, and
-    legacy disclosure upgrades contribute the profile they promote. Secret
-    authorizations supply dialogue material without arranging an appearance. Reserved
-    temporary characters that have no profile yet still yield a name-based
-    entry for confirmation-side identity binding.
+    All skills are treated uniformly: ``trigger_event`` contributes the event
+    actors it explicitly arranges, ``introduce_npc`` contributes its
+    draft/spontaneous card, and legacy disclosure upgrades contribute the
+    profile they promote. Secret authorizations supply dialogue material without
+    arranging an appearance. Reserved temporary characters that have no profile
+    yet still yield a name-based entry for confirmation-side identity binding.
     """
     scheduled: list[ScheduledNpc] = []
     seen_ids: set[str] = set()
@@ -90,13 +89,13 @@ def collect_scheduled_npcs(materials, npc_store, director_npc_store) -> list[Sch
 
     for material in materials or []:
         payload = material.payload or {}
-        if material.kind in {"event", "engaged_event"}:
+        if material.kind == "event":
             for raw in payload.get("actors") or []:
                 name = (
                     raw if isinstance(raw, str) else str(raw.get("name") or "")
                 ).strip()
                 profile = resolve_actor(raw)
-                if profile is None and (material.kind == "engaged_event" or not name):
+                if profile is None and not name:
                     continue
                 add(ScheduledNpc(
                     name=profile.name if profile is not None else name,
@@ -104,8 +103,7 @@ def collect_scheduled_npcs(materials, npc_store, director_npc_store) -> list[Sch
                     appearance=profile.appearance if profile is not None else None,
                     personality_trait=profile.personality_trait if profile is not None else None,
                     guidance=material.guidance,
-                    source=("present_event" if material.kind == "event"
-                            else "intrude_engaged_event"),
+                    source="trigger_event",
                     npc_id=profile.npc_id if profile is not None else None,
                     draft_id=profile.source_director_npc_id if profile is not None else None,
                     profile=profile,

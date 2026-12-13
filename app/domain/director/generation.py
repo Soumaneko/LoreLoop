@@ -24,11 +24,14 @@ from app.domain.director import (
 from app.domain.director.skills import DirectorRequestRejected, DirectorWarning
 from app.domain.director.skill_specs import (
     IntroduceNPCArguments,
-    IntrudeEngagedEventArguments,
     NPC_VIEW_ALWAYS_KEPT,
-    PresentEventArguments,
     RevealNPCSecretArguments,
+    TriggerEventArguments,
     register_skill,
+)
+from app.domain.director_event.views import (
+    composer_event_view,
+    generation_event_view,
 )
 from app.domain.npc_profile.identity_resolver import resolve_scene_participant_ids
 from app.domain.npc_profile.schemas import (
@@ -57,7 +60,6 @@ class DirectorGenerationExecutor:
         recent_summaries: list[SceneSummary],
         turn_index: int,
         trace_id: str,
-        touched_event_candidates: list[str] | None = None,
         npc_profiles: list[NPCProfile],
     ):
         self._gateway = gateway
@@ -69,14 +71,12 @@ class DirectorGenerationExecutor:
         self._recent_summaries = recent_summaries
         self._turn_index = turn_index
         self._trace_id = trace_id
-        self._touched_event_candidates = touched_event_candidates or []
         self._npc_profiles = npc_profiles
         self.last_warnings: list[DirectorWarning] = []
 
     def run(self) -> tuple[DirectorStageResult, DirectorDecisionBatch]:
         self.last_warnings = []
         service = DirectorSkillService()
-        touched_event_ids = set(self._touched_event_candidates)
         # The stores object is owned by the caller (an operation UoW or test
         # fixture); do not enter/exit it here because context exit now closes
         # the UoW permanently.
@@ -84,18 +84,7 @@ class DirectorGenerationExecutor:
         event_store = uow.director_event
         director_npc_store = uow.director_npc
         npc_profile_store = uow.npc_profile
-        active_events = event_store.list_active()
-        hidden_events = [
-            event
-            for event in active_events
-            if event.event_id not in touched_event_ids
-            and event.stage == "hidden"
-        ]
-        engaged_events = [
-            event
-            for event in active_events
-            if event.stage == "engaged" or event.event_id in touched_event_ids
-        ]
+        events = event_store.list_active()
         # Only not-yet-introduced Director NPC drafts are observable during
         # generation. Introduced Director NPCs are already regular NPC
         # Profiles and stay visible through the profile channel.
@@ -111,20 +100,17 @@ class DirectorGenerationExecutor:
         log_store = uow.director_log
         recent_director_log = log_store.recent()
 
-        if any(not hook.consumed for event in hidden_events for hook in event.hook_pool):
+        if any(event.stage == "staged" for event in events):
             register_skill(
                 service,
-                "present_event",
-                handler=lambda args, guidance=None: _present_event(
+                "trigger_event",
+                handler=lambda args, guidance=None: _trigger_event(
                     event_store,
                     args,
                     guidance=guidance,
-                    touched_event_ids=touched_event_ids,
                 ),
-                arguments_validator=lambda args: _get_present_event_hook(
-                    event_store,
-                    args,
-                    touched_event_ids=touched_event_ids,
+                arguments_validator=lambda args: _trigger_event_actors(
+                    _get_staged_event(event_store, args.event_id), args.actors,
                 ),
             )
         player_name = (
@@ -168,23 +154,6 @@ class DirectorGenerationExecutor:
                     candidate_ids=secret_candidate_ids,
                 ),
             )
-        if engaged_events:
-            register_skill(
-                service,
-                "intrude_engaged_event",
-                handler=lambda args, guidance=None: _intrude_engaged_event(
-                    event_store,
-                    args,
-                    guidance=guidance,
-                    touched_event_ids=touched_event_ids,
-                ),
-                arguments_validator=lambda args: _engaged_event_actors(
-                    _get_engaged_event(
-                        event_store, args.event_id, touched_event_ids=touched_event_ids
-                    ).semantic_view()["actors"],
-                    args.actors,
-                ),
-            )
         observation = DirectorObservation(
             phase="generation",
             turn_index=self._turn_index,
@@ -199,34 +168,8 @@ class DirectorGenerationExecutor:
             ],
             resources={
                 "events": [
-                    {
-                        **event.semantic_view(),
-                        "hook_pool": [
-                            {
-                                "hook_id": hook.hook_id,
-                                "kind": hook.kind,
-                                "content": hook.content,
-                            }
-                            for hook in event.hook_pool
-                            if not hook.consumed
-                        ],
-                    }
-                    for event in hidden_events
-                ],
-                "engaged_events": [
-                    {
-                        **event.semantic_view(),
-                        "stage": "engaged",
-                        "touched_this_turn": (
-                            event.event_id in touched_event_ids
-                        ),
-                        "world_impact": (
-                            event.world_impact.model_dump(mode="json")
-                            if event.world_impact is not None
-                            else None
-                        ),
-                    }
-                    for event in engaged_events
+                    generation_event_view(event)
+                    for event in events
                 ],
                 "drafts": [
                     {
@@ -283,32 +226,22 @@ class DirectorGenerationExecutor:
             ),
             decision,
         )
-def _present_event(
+
+def _trigger_event(
     store,
-    args: PresentEventArguments,
+    args: TriggerEventArguments,
     *,
     guidance: str | None,
-    touched_event_ids: set[str] | None = None,
 ) -> DirectorStageMaterial:
-    event, hook = _get_present_event_hook(
-        store, args, touched_event_ids=touched_event_ids
-    )
-    payload = {
-        "event_id": event.event_id,
-        "title": event.title,
-        "stage": "hidden",
-        "hook": {
-            "hook_id": hook.hook_id,
-            "kind": hook.kind,
-            "content": hook.content,
-        },
-        "actors": [
-            name.strip() for name in args.actors if name.strip()
-        ],
-    }
+    event = _get_staged_event(store, args.event_id)
+    payload = composer_event_view(event)
+    payload["actors"] = [
+        actor.model_dump(mode="json")
+        for actor in _trigger_event_actors(event, args.actors)
+    ]
     return DirectorStageMaterial(
         kind="event",
-        resource_id=f"{event.event_id}:{hook.hook_id}",
+        resource_id=event.event_id,
         guidance=_require_generation_guidance(guidance),
         payload=payload,
     )
@@ -389,42 +322,20 @@ def _reveal_npc_secret(
     )
 
 
-def _intrude_engaged_event(
-    store,
-    args: IntrudeEngagedEventArguments,
-    *,
-    guidance: str | None,
-    touched_event_ids: set[str] | None = None,
-) -> DirectorStageMaterial:
-    event = _get_engaged_event(
-        store, args.event_id, touched_event_ids=touched_event_ids
-    )
-    view = event.semantic_view()
-    view["actors"] = _engaged_event_actors(view["actors"], args.actors)
-    payload = {
-        **view,
-        "stage": "engaged",
-    }
-    return DirectorStageMaterial(
-        kind="engaged_event",
-        resource_id=event.event_id,
-        guidance=_require_generation_guidance(guidance),
-        payload=payload,
-    )
-
-
-def _engaged_event_actors(cast: list[dict], requested_names: list[str]) -> list[dict]:
-    wanted = {normalize_compact_key(name) for name in requested_names}
-    if "" in wanted:
-        raise DirectorRequestRejected("intrude_engaged_event actors must contain non-blank names")
-    available = {normalize_compact_key(actor["name"]) for actor in cast}
-    unknown = [name for name in requested_names if normalize_compact_key(name) not in available]
+def _trigger_event_actors(event, requested_names: list[str]):
+    cast = list(event.actors)
+    names = [name.strip() for name in requested_names]
+    if any(not name for name in names):
+        raise DirectorRequestRejected("trigger_event actors must contain non-blank names")
+    wanted = {normalize_compact_key(name) for name in names}
+    available = {normalize_compact_key(actor.name) for actor in cast}
+    unknown = [name for name in names if normalize_compact_key(name) not in available]
     if unknown:
         raise DirectorRequestRejected(
-            f"intrude_engaged_event actors not in event cast: {unknown!r}; "
-            f"use event actor names: {[actor['name'] for actor in cast]!r}"
+            f"trigger_event actors not in event cast: {unknown!r}; "
+            f"use event actor names: {[actor.name for actor in cast]!r}"
         )
-    return [actor for actor in cast if normalize_compact_key(actor["name"]) in wanted]
+    return [actor for actor in cast if normalize_compact_key(actor.name) in wanted]
 
 
 def _require_generation_guidance(guidance: str | None) -> str:
@@ -434,48 +345,11 @@ def _require_generation_guidance(guidance: str | None) -> str:
     return clean
 
 
-def _get_present_event_hook(
-    store,
-    args: PresentEventArguments,
-    *,
-    touched_event_ids: set[str] | None = None,
-):
-    event = store.get_by_id(args.event_id)
-    if event is None or event.stage != "hidden":
-        raise DirectorRequestRejected(
-            "present_event requires a hidden event (engaged events are "
-            "steered via intrude_engaged_event)"
-        )
-    touched_event_ids = touched_event_ids or set()
-    if event.event_id in touched_event_ids:
-        raise DirectorRequestRejected(
-            "present_event is only for indirect contact; directly engaged "
-            "events are steered via intrude_engaged_event"
-        )
-    hook = next(
-        (hook for hook in event.hook_pool if hook.hook_id == args.hook_id),
-        None,
-    )
-    if hook is None:
-        raise DirectorRequestRejected("present_event references an unknown hook_id")
-    if hook.consumed:
-        raise DirectorRequestRejected("present_event references a consumed hook_id")
-    return event, hook
-
-
-def _get_engaged_event(
-    store,
-    event_id: str,
-    touched_event_ids: set[str] | None = None,
-):
+def _get_staged_event(store, event_id: str):
     event = store.get_by_id(event_id)
-    if event is None:
-        raise DirectorRequestRejected("intrude_engaged_event references an unknown event")
-    touched_event_ids = touched_event_ids or set()
-    if event.stage != "engaged" and event.event_id not in touched_event_ids:
+    if event is None or event.stage != "staged":
         raise DirectorRequestRejected(
-            "intrude_engaged_event requires an engaged event (hidden and "
-            "resolved events are not intrudable)"
+            "trigger_event requires a staged event"
         )
     return event
 

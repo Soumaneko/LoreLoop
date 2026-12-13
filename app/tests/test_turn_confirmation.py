@@ -201,7 +201,7 @@ def _prepare_persistence_test(monkeypatch, *, opening_pending=None, pending_turn
         runtime.pending_turns.add(pending)
 
     def computed_wave(_graph, state):
-        # Replay LLM outputs, retaining deterministic Hook writes and finalization.
+        # Replay LLM outputs, retaining deterministic Event activation writes and finalization.
         base_state = pending.current_state if opening_pending else pending.state_before
         state["scene_facts"] = SceneFactSet(scene_focus=state["effective_scene_text"])
         state["updated_state"] = base_state if opening_pending else base_state.model_copy(update={
@@ -220,7 +220,7 @@ def _prepare_persistence_test(monkeypatch, *, opening_pending=None, pending_turn
         )
         if _graph is confirmation_graph.build_confirmation_director_graph():
             events = confirmation_graph.merge_confirmation_node_update(
-                state, confirmation_graph.director_hook_consumption_node(state),
+                state, confirmation_graph.director_event_activation_node(state),
             )
             return iter(events)
         return iter(())
@@ -274,7 +274,7 @@ def test_selected_edited_variant_survives_undo_redo_and_reconfirmation(campaign_
     assert load_confirmation_outcome(runtime.campaign_id, pending.turn_id)["outcome"] != "confirmed"
 
 
-@pytest.mark.parametrize("failure", ["proposal", "storage", "cancelled"])
+@pytest.mark.parametrize("failure", ["storage", "cancelled"])
 def test_director_partial_write_respects_confirmation_transaction(campaign_runtime, monkeypatch, failure):
     import hashlib
     import sqlite3
@@ -282,31 +282,23 @@ def test_director_partial_write_respects_confirmation_transaction(campaign_runti
 
     from app.domain.director.schemas import DirectorStageMaterial, DirectorStageResult
     from app.domain.director_event.store import DirectorEventStore
-    from app.runtime.director_mutation import DirectorPlanRejected
-    from app.tests.factories.director import ScriptedDirectorGateway, make_review_selection
+    from app.tests.factories.director import ScriptedDirectorGateway, make_event
 
     stream_graph = confirmation_graph.stream_confirmation_graph
     runtime, pending = _prepare_persistence_test(monkeypatch)
-    event = make_review_selection("北门暗号").to_event(
-        turn_index=0, current_clock=_state().world_clock,
-    )
+    event = make_event(turn_index=0, current_clock=_state().world_clock)
     with runtime.uow(write=True) as uow:
         uow.director_event.save(event)
-    material_id = f"{event.event_id}:hook_sound"
     scene_text = "玩家在北门听见暗号。"
     pending.scene_result = SceneWriterResult(
-        scene_text=scene_text, director_usages=[material_id],
+        scene_text=scene_text, director_usages=[event.event_id],
         npc_usages_text_hash=hashlib.sha256(scene_text.encode()).hexdigest(),
     )
     pending.director_stage = DirectorStageResult(reasoning="呈现北门暗号。", materials=[
-        DirectorStageMaterial(kind="event", resource_id=material_id, guidance="呈现北门暗号。",
-                              payload={"event_id": event.event_id, "hook": {"hook_id": "hook_sound"}}),
+        DirectorStageMaterial(kind="event", resource_id=event.event_id, guidance="呈现北门暗号。",
+                              payload={"event_id": event.event_id}),
     ])
-    gateway = ScriptedDirectorGateway(decision={"reasoning": "记录玩家介入。", "requests": [{
-        "request_id": "engage", "skill": "maintain_event",
-        "arguments": {"event_id": event.event_id, "tasks": ["engage"], "fact_changes": ""},
-        "guidance": "玩家听见暗号并介入事件。",
-    }]})
+    gateway = ScriptedDirectorGateway(decision={"reasoning": "记录玩家介入。", "requests": []})
     monkeypatch.setattr(type(runtime.services), "gateway", lambda *args, **kwargs: gateway)
     replay_waves = confirmation_graph.stream_confirmation_graph
 
@@ -318,35 +310,27 @@ def test_director_partial_write_respects_confirmation_transaction(campaign_runti
 
     monkeypatch.setattr(confirmation_graph, "stream_confirmation_graph", with_director)
     error_type = {
-        "proposal": DirectorPlanRejected, "storage": sqlite3.OperationalError, "cancelled": CancelledError,
+        "storage": sqlite3.OperationalError, "cancelled": CancelledError,
     }[failure]
     save_event = DirectorEventStore.save
     written = []
 
     def fail_after_event_write(store, updated):
         result = save_event(store, updated)
-        if updated.stage == "engaged":
+        if updated.stage == "active":
             written.append(store.get_by_id(updated.event_id).stage)
             raise error_type("injected Director write failure")
         return result
 
     monkeypatch.setattr(DirectorEventStore, "save", fail_after_event_write)
-    if failure == "proposal":
-        events = list(confirmation_graph.confirm_stream(pending.turn_id, scene_text=scene_text))
-        director = next(item["data"] for item in events if item["step"] == "director_agent_confirmed")
-        assert director["warning_codes"] == ["director_execution_fallback"]
-        assert director["director_executions"]["executions"] == []
-        assert runtime.history.get_transaction(pending.turn_id)["scene_text"] == scene_text
-    else:
-        with pytest.raises(error_type, match="injected Director write failure"):
-            list(confirmation_graph.confirm_stream(pending.turn_id, scene_text=scene_text))
-        assert runtime.pending_turns.get(pending.turn_id) is pending
-    assert written == ["engaged"]
+    with pytest.raises(error_type, match="injected Director write failure"):
+        list(confirmation_graph.confirm_stream(pending.turn_id, scene_text=scene_text))
+    assert runtime.pending_turns.get(pending.turn_id) is pending
+    assert written == ["active"]
     with runtime.uow() as uow:
         saved_event = uow.director_event.get_by_id(event.event_id)
-        assert saved_event.stage == "hidden"
-        assert saved_event.hook_pool[0].consumed == (failure == "proposal")
-        assert uow.confirmed_history.turn_count() == (1 if failure == "proposal" else 0)
+        assert saved_event.stage == "staged"
+        assert uow.confirmed_history.turn_count() == 0
 
 
 def test_confirmation_failure_rolls_back_fact_and_domain_writes_then_retries(campaign_runtime, monkeypatch):
@@ -362,24 +346,23 @@ def test_confirmation_failure_rolls_back_fact_and_domain_writes_then_retries(cam
         uow.world_setting.save(setting)
     import hashlib
     from app.domain.director.schemas import DirectorStageMaterial, DirectorStageResult
-    from app.tests.factories.director import make_director_npc, make_review_selection, ScriptedDirectorGateway
+    from app.tests.factories.director import make_director_npc, make_event, ScriptedDirectorGateway
     from app.domain.director_event.schemas import DirectorEventFact
 
-    event = make_review_selection("北门暗号").to_event(
-        turn_index=0, current_clock=_state().world_clock,
-    ).model_copy(update={"deadline_clock": _state().world_clock})
+    event = make_event(title="北门暗号", turn_index=0, current_clock=_state().world_clock).model_copy(
+        update={"deadline_clock": _state().world_clock.advance_phase(10)},
+    )
     initial_fact = DirectorEventFact(fact="医生尚未抵达北门。")
     event.current_situation = [initial_fact]
     with runtime.uow(write=True) as uow:
         uow.director_event.save(event)
-    material_id = f"{event.event_id}:hook_sound"
 
     gateway = ScriptedDirectorGateway(
-        decision={"reasoning": "记录医生抵达及玩家介入。", "requests": [{
+        decision={"reasoning": "记录医生抵达。", "requests": [{
             "request_id": "maintain", "skill": "maintain_event",
-            "arguments": {"event_id": event.event_id, "tasks": ["update_situation", "engage"],
+            "arguments": {"event_id": event.event_id, "tasks": ["update_situation"],
                           "fact_changes": "医生已随玩家抵达北门。"},
-            "guidance": "医生已随玩家抵达北门，记录此事实并确认玩家介入。",
+            "guidance": "医生已随玩家抵达北门，记录此事实。",
         }]},
         event_update_output={"reason": "正文确认医生已抵达北门，原先尚未抵达的事实失效。",
                              "add_facts": ["医生已随玩家抵达北门。"],
@@ -394,7 +377,7 @@ def test_confirmation_failure_rolls_back_fact_and_domain_writes_then_retries(cam
     scene_text = "玩家和一名医生走到了北门，谈起了孙百草。"
     pending.scene_result = SceneWriterResult(
         scene_text=scene_text,
-        director_usages=[material_id],
+        director_usages=[event.event_id],
         npc_usages=[
             {"name": draft.name, "surfaces": ["医生"], "presence": "appeared"},
             {"name": "孙百草", "surfaces": ["孙百草"], "presence": "mentioned_only"},
@@ -402,8 +385,8 @@ def test_confirmation_failure_rolls_back_fact_and_domain_writes_then_retries(cam
         npc_usages_text_hash=hashlib.sha256(scene_text.encode()).hexdigest(),
     )
     pending.director_stage = DirectorStageResult(reasoning="让医生同行。", materials=[DirectorStageMaterial(
-        kind="event", resource_id=material_id, guidance="让医生同行。",
-        payload={"event_id": event.event_id, "hook": {"hook_id": "hook_sound"},
+        kind="event", resource_id=event.event_id, guidance="让医生同行。",
+        payload={"event_id": event.event_id,
                  "actors": [{"name": draft.name, "ref": {
             "kind": "npc", "resource_id": draft.draft_id,
         }}]},
@@ -424,10 +407,9 @@ def test_confirmation_failure_rolls_back_fact_and_domain_writes_then_retries(cam
         if graph is confirmation_graph.build_confirmation_director_graph():
             for node in (confirmation_graph.director_agent_confirm_node,
                          confirmation_graph.director_event_expiry_node,
-                         confirmation_graph.director_hidden_expiry_node):
+                         confirmation_graph.director_staged_expiry_node):
                 yield from confirmation_graph.merge_confirmation_node_update(state, node(state))
-            assert state["runtime_services"].stores.director_event.get_by_id(event.event_id).hook_pool[0].consumed
-            assert state["runtime_services"].stores.director_event.get_by_id(event.event_id).stage == "resolved"
+            assert state["runtime_services"].stores.director_event.get_by_id(event.event_id).stage == "active"
 
     monkeypatch.setattr(confirmation_graph, "stream_confirmation_graph", wave_with_setting_write)
     original = runtime.history.record_confirmation
@@ -445,9 +427,9 @@ def test_confirmation_failure_rolls_back_fact_and_domain_writes_then_retries(cam
         assert uow.world_setting.get_by_id(setting.setting_id).hit_count == 0
         assert uow.npc_profile.list_all() == []
         assert uow.director_npc.get_by_id(draft.draft_id).status == "prepared"
-        assert not uow.director_event.get_by_id(event.event_id).hook_pool[0].consumed
-        assert uow.director_event.get_by_id(event.event_id).stage == "hidden"
-        assert uow.director_event.get_by_id(event.event_id).current_situation == [initial_fact]
+        rolled_back = uow.director_event.get_by_id(event.event_id)
+        assert rolled_back.stage == "staged"
+        assert rolled_back.current_situation == [initial_fact]
     assert runtime.history.get_transaction(pending.turn_id)["status"] == "failed"
     assert runtime.pending_turns.get(pending.turn_id) is pending
     save_canon_validation({"enabled": True})
@@ -458,9 +440,9 @@ def test_confirmation_failure_rolls_back_fact_and_domain_writes_then_retries(cam
         assert uow.world_setting.get_by_id(setting.setting_id).hit_count == 1
         assert {profile.name for profile in uow.npc_profile.list_all()} == {draft.name, "孙百草"}
         assert uow.director_npc.get_by_id(draft.draft_id).status == "introduced"
-        assert uow.director_event.get_by_id(event.event_id).hook_pool[0].consumed_turn == pending.turn_index
-        assert uow.director_event.get_by_id(event.event_id).stage == "resolved"
-        facts = uow.director_event.get_by_id(event.event_id).current_situation
+        saved_event = uow.director_event.get_by_id(event.event_id)
+        assert saved_event.stage == "active"
+        facts = saved_event.current_situation
         assert facts[0].fact_id == initial_fact.fact_id and not facts[0].active
         assert facts[1].fact == "医生已随玩家抵达北门。" and facts[1].active
     assert gateway.tasks == ["npc_profile_backfill", "director_agent_decide_confirmation",

@@ -18,9 +18,8 @@ def summarize_decision(decision: DirectorDecisionBatch, stores) -> str:
 def summarize_executions(executions, stores) -> str:
     """Summarize the ACTUAL Director confirmation results from the execution batch.
 
-    The confirmation decision only records request intent (e.g. "create_event
-    with 2 actors"); the created event id/title and actor names live in each
-    execution's ``output`` and are what the next generation turn must know.
+    Event creation has no Agent request. The successful execution carries
+    the event ID and cast for the next generation turn.
     """
     lines = []
     for execution in (executions.executions if executions is not None else []):
@@ -31,21 +30,14 @@ def summarize_executions(executions, stores) -> str:
                 stores, output.get("npc_id")
             )
             lines.append(f"创建NPC「{name}」")
-        elif skill == "create_event":
+        elif skill in {"create_event", "activate_prepared_event"}:
             event_id = output.get("event_id")
             title = _event_title(stores, event_id)
             actors = output.get("actor_names") or []
             actor_text = "、".join(str(actor) for actor in actors)
+            action = "启用预设事件" if skill == "activate_prepared_event" else "创建事件"
             lines.append(
-                f"创建事件「{title}」({event_id}, 演员:{actor_text})"
-            )
-        elif skill == "activate_prepared_event":
-            event_id = output.get("event_id")
-            title = _event_title(stores, event_id)
-            actors = output.get("actor_names") or []
-            actor_text = "、".join(str(actor) for actor in actors)
-            lines.append(
-                f"启用备用事件「{title}」({event_id}, 演员:{actor_text})"
+                f"{action}「{title}」({event_id}, 演员:{actor_text})"
             )
         elif skill == "reveal_npc_secret":
             name = _npc_name(stores, output.get("npc_id") or output.get("resource_id"))
@@ -100,22 +92,12 @@ def _summarize_request(request, stores) -> str:
         name = _npc_name(stores, arguments.get("npc_id"))
         new_level = arguments.get("new_disclosure_level")
         return f"披露升级「{name}」→{new_level}" if new_level else f"披露升级「{name}」"
-    if skill == "present_event":
-        title = _event_title(stores, arguments.get("event_id"))
-        hook = arguments.get("hook_id")
-        return f"呈现事件「{title}」" + (f"(hook:{hook})" if hook else "")
-    if skill == "intrude_engaged_event":
+    if skill == "trigger_event":
         title = _event_title(stores, arguments.get("event_id"))
         return f"引入事件「{title}」"
     if skill == "create_npc":
         name = _structured_name(request.guidance) or "未知"
         return f"创建NPC「{name}」依托{_setting_kind(arguments)}"
-    if skill == "create_event":
-        actors = arguments.get("actors") or []
-        return f"创建事件 演员{len(actors)} 依托{_setting_kind(arguments)}"
-    if skill == "activate_prepared_event":
-        title = _prepared_event_title(stores, arguments.get("template_id"))
-        return f"启用备用事件「{title}」"
     if skill == "maintain_event":
         return _summarize_maintenance(arguments, stores)
     return skill
@@ -123,7 +105,7 @@ def _summarize_request(request, stores) -> str:
 
 def _summarize_maintenance(details, stores) -> str:
     title = _event_title(stores, details.get("event_id"))
-    labels = {"update_situation": "更新现状", "engage": "介入", "resolve": "了结"}
+    labels = {"update_situation": "更新现状", "resolve": "了结"}
     actions = [labels[task] for task in details.get("tasks", []) if task in labels]
     actors = details.get("bound_actor_names") or []
     if actors:
@@ -182,17 +164,3 @@ def _event_title(stores, event_id) -> str:
     except Exception:
         pass
     return event_id
-
-
-def _prepared_event_title(stores, template_id) -> str:
-    template_id = str(template_id or "")
-    if not template_id:
-        return "?"
-    try:
-        with stores.prepared_event as store:
-            template = store.get_by_id(template_id)
-            if template is not None:
-                return template.event.title
-    except Exception:
-        pass
-    return template_id

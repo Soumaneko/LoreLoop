@@ -269,3 +269,166 @@ def test_generation_director_introduce_spontaneous_npc_name_collision_rejected(t
 
     # Name collision causes validation failure; rejected from stage.materials
     assert len(stage.materials) == 0
+
+
+def _make_v2_event(*, stage="staged", actors=None):
+    from app.domain.director_event.schemas import (
+        DirectorActorRef,
+        DirectorEvent,
+        StakesAndResolution,
+        WorldClock,
+    )
+
+    return DirectorEvent(
+        title="暗巷交易",
+        stage=stage,
+        subject="走私网络",
+        conflict_core="货物与盘查正面冲突。",
+        entry_point="巡夜队突然封住巷口，货箱还来不及转移。",
+        active_obstacles=["巡夜队封锁退路。", "货箱夹层随时会被撬开。"],
+        stakes_and_resolution=StakesAndResolution(
+            resolution_criteria="货箱被带离巷口即结束。",
+            player_rewards="取得夹层里的通行印签。",
+            failure_or_ignore_impact="走私线暴露并被连根拔起。",
+        ),
+        current_situation=[],
+        actors=list(actors or []),
+        deadline_clock=WorldClock(),
+        created_turn=1,
+        updated_turn=1,
+    )
+
+
+def test_generation_observation_exposes_staged_event_projection(tmp_path):
+    stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
+    event = _make_v2_event()
+    with stores.director_event as store:
+        store.save(event)
+    gateway = ScriptedDirectorGateway(
+        decision={"reasoning": "本轮按兵不动。", "requests": []},
+    )
+
+    stage, _ = run_generation_director_agent(
+        gateway=gateway,
+        stores=stores,
+        core_memory=CoreMemory(items=[]),
+        current_state=make_current_state(),
+        user_input="在巷口观察。",
+        context_facts=[],
+        recent_summaries=[],
+        turn_index=3,
+        trace_id="generation-director",
+        npc_profiles=[],
+    )
+
+    observation = json.loads(
+        gateway.input_data[0]["director_observation_json"]
+    )
+    projected, = observation["resources"]["events"]
+    assert projected["event_id"] == event.event_id
+    assert projected["stage"] == "staged"
+    assert projected["entry_point"] == event.entry_point
+    assert projected["conflict_core"] == event.conflict_core
+    assert "stakes_and_resolution" not in projected
+    assert "engaged_events" not in observation["resources"]
+    assert stage.materials == []
+
+
+def test_generation_trigger_event_material_carries_actor_refs(tmp_path):
+    from app.domain.npc_profile.schemas import NPCProfile
+
+    stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
+    with stores.npc_profile as store:
+        profile_id = store.upsert(NPCProfile(
+            name="萨缪尔·灰潮",
+            role="走私联络人",
+            appearance="深灰色旧风衣。",
+        ))
+    event = _make_v2_event(actors=[{
+        "name": "萨缪尔·灰潮",
+        "ref": {"kind": "npc", "resource_id": profile_id},
+    }])
+    with stores.director_event as store:
+        store.save(event)
+    gateway = ScriptedDirectorGateway(
+        decision={
+            "reasoning": "玩家已靠近暗巷，切入事件。",
+            "requests": [{
+                "request_id": "event_1",
+                "skill": "trigger_event",
+                "arguments": {
+                    "event_id": event.event_id,
+                    "actors": ["萨缪尔·灰潮"],
+                },
+                "guidance": "萨缪尔从巷尾逼近，逼玩家表态。",
+            }],
+        },
+    )
+
+    stage, decision = run_generation_director_agent(
+        gateway=gateway,
+        stores=stores,
+        core_memory=CoreMemory(items=[]),
+        current_state=make_current_state(),
+        user_input="跟进暗巷。",
+        context_facts=[],
+        recent_summaries=[],
+        turn_index=3,
+        trace_id="generation-director",
+        npc_profiles=[],
+    )
+
+    assert [request.skill for request in decision.requests] == ["trigger_event"]
+    material, = stage.materials
+    assert material.kind == "event"
+    assert material.resource_id == event.event_id
+    assert material.guidance == "萨缪尔从巷尾逼近，逼玩家表态。"
+    assert material.payload["event_id"] == event.event_id
+    assert material.payload["entry_point"] == event.entry_point
+    assert material.payload["player_rewards"] == "取得夹层里的通行印签。"
+    actor, = material.payload["actors"]
+    assert actor["name"] == "萨缪尔·灰潮"
+    assert actor["ref"] == {"kind": "npc", "resource_id": profile_id}
+
+
+def test_generation_does_not_register_trigger_event_without_staged_event(tmp_path):
+    stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
+    event = _make_v2_event(stage="active")
+    with stores.director_event as store:
+        store.save(event)
+    gateway = ScriptedDirectorGateway(
+        decision={
+            "reasoning": "尝试重复切入进行中的事件。",
+            "requests": [{
+                "request_id": "event_1",
+                "skill": "trigger_event",
+                "arguments": {
+                    "event_id": event.event_id,
+                    "actors": [],
+                },
+                "guidance": "重新切入。",
+            }],
+        },
+    )
+
+    stage, decision = run_generation_director_agent(
+        gateway=gateway,
+        stores=stores,
+        core_memory=CoreMemory(items=[]),
+        current_state=make_current_state(),
+        user_input="继续观察。",
+        context_facts=[],
+        recent_summaries=[],
+        turn_index=3,
+        trace_id="generation-director",
+        npc_profiles=[],
+    )
+
+    observation = json.loads(
+        gateway.input_data[0]["director_observation_json"]
+    )
+    active, = observation["resources"]["events"]
+    assert active["resolution_criteria"] == event.stakes_and_resolution.resolution_criteria
+    assert "entry_point" not in active and "stakes_and_resolution" not in active
+    assert decision.requests == []
+    assert stage.materials == []

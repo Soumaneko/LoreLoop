@@ -13,11 +13,8 @@
     - 任何涉及势力、地域、抽象概念的构思，必须建立在 `resources.settings` 中真实存在的资产上。{creation_setting_reference}
     - 在任何技能的 `guidance` 中，若需提及具体的势力或地域，必须且只能使用设定库中已有的专有名词。严禁凭空捏造未备案的专有名词。{creation_setting_rules}
 
-世界扩展与当前处境：
-    为背景空白的角色构思动机，或创建事件时，让事件有独立起因，并让 guidance 交付一个可回应的局势：谁为达成什么目的、准备对哪个具体对象采取什么行动，这使主角当前或近期可达的场景多出了什么请求、条件、冲突或机会。
-
-主动造物与长线布局：
-    - 当主角处于相对安全的“长草期”或做重复性行动时，让第三方开始行动，使主角当前或近期可达的场景出现新的请求、条件、冲突或机会。{create_npc_rules}{create_event_rules}{maintain_event_rules}{activate_prepared_event_rules}
+人物与事件：
+    为背景空白的角色构思具体动机。{create_npc_rules}{maintain_event_rules}
 
 只输出符合 Schema 的 JSON。
 

@@ -16,8 +16,21 @@ from app.tests.factories.director import make_event_selection_output
 from app.tests.factories.director_schemas import SkillEventSelectionArguments
 
 
+def _seed_event_setting(stores):
+    from app.domain.world_setting import WorldSetting
+    setting = WorldSetting(kind="location", name="寒川驿", summary="交通节点",
+                           hidden_facts=["地下仓道通往废弃河港。"], created_turn=0)
+    stores.world_setting.save(setting)
+    return setting
+
+
+def _event_source(setting):
+    from app.domain.director_event.selector import hidden_fact_id
+    return dict(event_mode="contextual", setting_id=setting.setting_id,
+                selected_hidden_fact_id=hidden_fact_id(setting.hidden_facts[0]))
+
+
 def test_created_setting_mention_in_same_confirmation_is_counted(tmp_path):
-    from app.domain.world_setting import WorldSettingStore
 
     def run_with(scene_text, data_dir):
         stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(data_dir))
@@ -98,137 +111,38 @@ def test_created_setting_mention_in_same_confirmation_is_counted(tmp_path):
     assert unmatched.hit_count == 0
 
 
-def test_setting_requirements_accepts_exactly_one_entry_with_optional_id():
-    from app.domain.director.skill_specs import CreateEventArguments
+@pytest.mark.parametrize("invalid", [
+    {"event_mode": "other"}, {"setting_id": " "}, {"selected_hidden_fact_id": " "},
+    {"direction": " "}, {"actors": []}, {"actors": [{"npc_id": None, "brief": " "}]},
+    {"actors": [{"npc_id": "x", "brief": "船工"}] * 2},
+    {"actors": [{"npc_id": None, "brief": "船工"}] * 4},
+    {"actors": [{"npc_id": str(i), "brief": "船工"} for i in range(7)]},
+])
+def test_planner_rejects_invalid_plan(invalid):
+    from app.domain.director_event.planner import DirectorEventPlan
 
-    validated = CreateEventArguments.model_validate({
-        "setting_requirements": [
-            {
-                "kind": "location",
-                "setting_description": "需要一个山道驿站。",
-                "matched_setting_id": "setting_known",
-            },
-        ],
-        "actors": [{"source": "existing", "npc_id": "npc_known"}],
-    })
-    assert [item.kind for item in validated.setting_requirements] == ["location"]
-    assert validated.setting_requirements[0].matched_setting_id == "setting_known"
-
-    with pytest.raises(ValidationError, match="at most 1 item"):
-        CreateEventArguments.model_validate({
-            "setting_requirements": [
-                {"kind": "lore", "guidance": "规则一。"},
-                {"kind": "item", "guidance": "规则二。"},
-            ],
-            "actors": [{"source": "existing", "npc_id": "npc_known"}],
-        })
-
+    values = dict(event_mode="contextual", setting_id="setting", selected_hidden_fact_id="fact",
+                  direction="封锁渡口", actors=[{"npc_id": None, "brief": "船工"}])
     with pytest.raises(ValidationError):
-        CreateEventArguments.model_validate({
-            "setting_requirements": [
-                {"kind": "lore", "guidance": f"抽象规则 {index}"}
-                for index in range(5)
-            ],
-            "actors": [{"source": "existing", "npc_id": "npc_known"}],
-        })
+        DirectorEventPlan.model_validate({**values, **invalid})
 
 
-def test_create_event_requires_at_least_one_real_actor():
-    from app.domain.director.skill_specs import CreateEventArguments
-
-    base = {
-        "setting_requirements": [
-            {"kind": "location", "setting_description": "依托山道驿站。"},
-        ],
-    }
-    with pytest.raises(ValidationError, match="at least one real actor"):
-        CreateEventArguments.model_validate(base)
-    with pytest.raises(ValidationError, match="at least one real actor"):
-        CreateEventArguments.model_validate({**base, "actors": []})
-
-    existing = CreateEventArguments.model_validate({
-        **base,
-        "actors": [{"source": "existing", "npc_id": "npc_1"}],
-    })
-    assert existing.actors[0].source == "existing"
-
-    mixed = CreateEventArguments.model_validate({
-        **base,
-        "actors": [
-            {"source": "existing", "npc_id": "npc_1"},
-            {"source": "new", "guidance": "新人物。"},
-        ],
-    })
-    assert [actor.source for actor in mixed.actors] == ["existing", "new"]
-
-
-@pytest.mark.parametrize("actor_case", ["existing", "full_actor_list", "free_guidance"])
-def test_confirmation_agent_creates_settings_then_runs_wave_b_for_all_requests(
-    tmp_path, actor_case,
-):
+def test_planner_binds_existing_profiles_and_creates_new_actor(tmp_path):
     stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
 
-    def setting_output(data):
-        if data["kind"] == "faction":
-            return {
-                "name": "北陆商盟",
-                "summary": "控制北境货运节点并协调沿途商队的松散联盟。",
-                "public_facts": ["联盟在主要驿站设有货栈。"],
-                "hidden_facts": ["部分执事私下垄断紧缺货物。"],
-            }
-        return {
-            "name": "寒川驿",
-            "summary": "连接北境山道和河运的交通节点。",
-            "public_facts": ["商旅会在此更换车马。"],
-            "hidden_facts": ["地下仓道通往废弃河港。"],
-        }
-
+    setting = _seed_event_setting(stores)
     existing_actor = NPCProfile(name="寒川驿丞", role="驿站主管")
     with stores.npc_profile as store:
         store.upsert(existing_actor)
 
-    actors = [{"source": "existing", "npc_id": existing_actor.npc_id}]
-    if actor_case == "full_actor_list":
-        for index in range(5):
-            profile = NPCProfile(name=f"驿站伙计{index}", role="伙计")
-            with stores.npc_profile as store:
-                store.upsert(profile)
-            actors.append({"source": "existing", "npc_id": profile.npc_id})
-    expected_count = 7 if actor_case == "full_actor_list" else 2
+    expected_guidance = "沈栖舟负责货路交涉。"
     gateway = ScriptedDirectorGateway(
-        decision={
-            "reasoning": "为事件准备一名新演员与所需的 Setting。",
-            "requests": [
-                {
-                    "request_id": "npc_1",
-                    "skill": "create_npc",
-                    "arguments": {
-                        "setting_requirements": [{
-                            "kind": "faction",
-                            "setting_description": "agent 需要的北境势力。",
-                        }],
-                    },
-                    "guidance": {
-                        "name": "沈栖舟",
-                        "purpose": "负责货路交涉。",
-                        "description": "不应传递的人物背景。",
-                    },
-                },
-                {
-                    "request_id": "event_1",
-                    "skill": "create_event",
-                    "arguments": {
-                        "setting_requirements": [{
-                            "kind": "location",
-                            "setting_description": "agent 需要的交通节点。",
-                        }],
-                        "actors": actors,
-                    },
-                        "guidance": "建立独立环境事件。",
-                },
-            ],
+        event_plan={
+            **_event_source(setting),
+            "actors": [{"npc_id": existing_actor.npc_id, "brief": "驿站主管"},
+                       {"npc_id": None, "brief": expected_guidance}],
+            "direction": "建立独立环境事件。",
         },
-        setting_output=setting_output,
         npc_output={
             "creation_reason": "北境商路需要一个长期活动的人物。",
             "identity": {
@@ -250,16 +164,10 @@ def test_confirmation_agent_creates_settings_then_runs_wave_b_for_all_requests(
         },
         event_selection_output=make_event_selection_output([
             {"actor_key": f"actor_{index}", "role_in_event": "处置驿站往来"}
-            for index in range(1, expected_count + 1)
+            for index in range(1, 3)
         ]),
     )
 
-    # The Director may list the event before the NPC it needs.
-    expected_guidance = "沈栖舟: 负责货路交涉。"
-    if actor_case == "free_guidance":
-        expected_guidance = "行" * 500
-        gateway.decision["requests"][0]["guidance"] = expected_guidance + "商"
-    gateway.decision["requests"].reverse()
     decision, executions = DirectorConfirmationExecutor(
         gateway=gateway,
         stores=stores,
@@ -273,7 +181,8 @@ def test_confirmation_agent_creates_settings_then_runs_wave_b_for_all_requests(
         trace_id="confirmation-director",
     ).run()
 
-    assert [request.skill for request in decision.requests] == ["create_event"]
+    assert not decision.requests
+    assert gateway.tasks[0] == "director_event_plan"
     assert [execution.skill for execution in executions.executions] == ["create_event"]
     assert executions.executions[0].output["event_id"].startswith("director_event_")
     with stores.world_setting as store:
@@ -286,59 +195,46 @@ def test_confirmation_agent_creates_settings_then_runs_wave_b_for_all_requests(
     with stores.director_event as store:
         events = store.list_all()
     assert len(events) == 1
-    assert len(events[0].actors) == expected_count
+    assert len(events[0].actors) == 2
     assert [actor.ref.resource_id for actor in events[0].actors].count(draft.draft_id) == 1
     assert draft.source_setting_ids == events[0].source_setting_ids
     assert gateway.tasks.index("director_event_design") < gateway.tasks.index("director_npc_create")
     selector_input = gateway.input_data[gateway.tasks.index("director_event_design")]
     required = json.loads(selector_input["required_actors_json"])
     assert required[-1] == {
-        "actor_key": f"actor_{expected_count}", "source": "new",
+        "actor_key": "actor_2", "source": "new",
         "guidance": expected_guidance,
     }
-    assert "不应传递的人物背景" not in json.dumps(selector_input, ensure_ascii=False)
+    assert required[0]["npc_id"] == existing_actor.npc_id
+    assert events[0].actors[0].ref.resource_id == existing_actor.npc_id
     assert executions.executions[0].output["new_npc_ids"] == [draft.draft_id]
     npc_input = gateway.input_data[gateway.tasks.index("director_npc_create")]
     assert "寒川驿" in npc_input["settings_json"]
-    assert "不应传递的人物背景" not in json.dumps(npc_input, ensure_ascii=False)
     assert expected_guidance in npc_input["director_guidance"]
     assert gateway.event_selection_output["conception"] in npc_input["batch_recent_creations_json"]
     assert "寒川驿" in selector_input["settings_json"]
-    from app.domain.director_event.creative_brief import EVENT_CREATIVE_POOLS
-
-    description = next(
-        spec["description"] for spec in json.loads(gateway.input_data[0]["available_skills_json"])
-        if spec["name"] == "create_event"
-    )
-    remaining = stores.event_creative_decks.load().model_dump()
-    for key, pool in EVENT_CREATIVE_POOLS.items():
-        drawn = set(pool) - set(remaining[key])
-        assert len(drawn) == 1
-        assert pool[drawn.pop()] in description
+    assert "director_setting_create" not in gateway.tasks
 
 
-@pytest.mark.parametrize("actor_state", ["missing", "inactive", "retired"])
+@pytest.mark.parametrize("actor_state", ["missing", "inactive", "prepared"])
 def test_create_event_rejects_unavailable_actor_before_setting_creation(tmp_path, actor_state):
     from app.tests.factories.director import make_director_npc
 
     stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
+    setting = _seed_event_setting(stores)
     npc_id = "missing"
     if actor_state == "inactive":
         profile = NPCProfile(name="旧渡船工", role="船工", active=False)
         stores.npc_profile.upsert(profile)
         npc_id = profile.npc_id
-    if actor_state == "retired":
-        draft = make_director_npc().model_copy(update={"status": "retired"})
+    if actor_state == "prepared":
+        draft = make_director_npc()
         stores.director_npc.save(draft)
         npc_id = draft.draft_id
-    gateway = ScriptedDirectorGateway(decision={"reasoning": "建立渡口事件。", "requests": [{
-        "request_id": "event", "skill": "create_event",
-        "arguments": {
-            "actors": [{"source": "existing", "npc_id": npc_id}],
-            "setting_requirements": [{"kind": "location", "setting_description": "渡口。"}],
-        },
-        "guidance": "跟进渡船的下落。",
-    }]})
+    gateway = ScriptedDirectorGateway(event_plan={
+        "actors": [{"npc_id": npc_id, "brief": "渡船船工"}],
+        **_event_source(setting), "direction": "跟进渡船的下落。",
+    })
     executor = DirectorConfirmationExecutor(
         gateway=gateway, stores=stores, core_memory=CoreMemory(items=[]),
         current_state=make_current_state(), user_input="调查渡口。",
@@ -347,9 +243,9 @@ def test_create_event_rejects_unavailable_actor_before_setting_creation(tmp_path
     )
     decision, executions = executor.run()
     assert decision.requests == [] and executions.executions == []
-    assert gateway.tasks == ["director_agent_decide_confirmation"]
+    assert gateway.tasks == ["director_event_plan"]
     assert any("unknown active NPC" in warning.message for warning in executor.last_warnings)
-    assert stores.world_setting.list_all() == []
+    assert len(stores.world_setting.list_all()) == 1
     assert stores.director_event.list_all() == []
 
 
@@ -408,7 +304,7 @@ def test_skill_guidance_flows_through_to_execution_handler():
         return {"presented_event_id": arguments.event_id}
 
     service.register(
-        name="present_event",
+        name="trigger_event",
         description="让已有事件进入本轮舞台。",
         phases={"generation"},
         mutates=False,
@@ -420,13 +316,13 @@ def test_skill_guidance_flows_through_to_execution_handler():
         requests=[
             DirectorSkillRequest(
                 request_id="request_1",
-                skill="present_event",
+                skill="trigger_event",
                 arguments={"event_id": "event_a"},
                 guidance="以压迫感为导向呈现该事件。",
             ),
             DirectorSkillRequest(
                 request_id="request_2",
-                skill="present_event",
+                skill="trigger_event",
                 arguments={"event_id": "event_b"},
                 guidance="以疏离感呈现该事件。",
             ),
@@ -456,7 +352,7 @@ def test_skill_guidance_is_forwarded_into_create_npc_prompt(tmp_path):
         name="醉花楼",
         summary="城中最大的歌舞酒楼，也是大额生意往来的地点。",
         public_facts=["二楼雅间常谈大宗买卖。"],
-        hidden_facts=["掌柜暗中把持着几条商路。"],
+        hidden_facts=[],
         created_turn=1,
     )
     with stores.world_setting as store:

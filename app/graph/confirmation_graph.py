@@ -24,8 +24,8 @@ from .confirmation_nodes import (
     continuity_project_node,
     director_agent_confirm_node,
     director_event_expiry_node,
-    director_hook_consumption_node,
-    director_hidden_expiry_node,
+    director_event_activation_node,
+    director_staged_expiry_node,
     npc_profile_update_node,
     scene_fact_extract_node,
     scene_summarize_node,
@@ -129,9 +129,9 @@ def build_confirmation_second_wave_graph():
 def build_confirmation_director_graph():
     graph = StateGraph(ConfirmationState)
     graph.add_node(
-        "director_hook_consumption",
+        "director_event_activation",
         capture_confirmation_node_errors(
-            "director_hook_consumption", director_hook_consumption_node,
+            "director_event_activation", director_event_activation_node,
         ),
     )
     graph.add_node(
@@ -142,9 +142,9 @@ def build_confirmation_director_graph():
         ),
     )
     graph.add_node(
-        "director_hidden_expiry",
+        "director_staged_expiry",
         capture_confirmation_node_errors(
-            "director_hidden_expiry", director_hidden_expiry_node,
+            "director_staged_expiry", director_staged_expiry_node,
         ),
     )
     graph.add_node(
@@ -154,11 +154,11 @@ def build_confirmation_director_graph():
             director_agent_confirm_node,
         ),
     )
-    graph.add_edge(START, "director_hook_consumption")
-    graph.add_edge("director_hook_consumption", "director_agent_confirm")
+    graph.add_edge(START, "director_event_activation")
+    graph.add_edge("director_event_activation", "director_agent_confirm")
     graph.add_edge("director_agent_confirm", "director_event_expiry")
-    graph.add_edge("director_event_expiry", "director_hidden_expiry")
-    graph.add_edge("director_hidden_expiry", END)
+    graph.add_edge("director_event_expiry", "director_staged_expiry")
+    graph.add_edge("director_staged_expiry", END)
     return graph.compile()
 
 

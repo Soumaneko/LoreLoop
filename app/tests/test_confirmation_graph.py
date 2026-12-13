@@ -276,7 +276,7 @@ def test_edited_scene_preview_drops_original_directions_and_uses_scene_facts(
 @pytest.mark.parametrize("material_kind,receipt,presence,expected", [
     ("npc", "used", "appeared", True),
     ("event", "used", "appeared", True),
-    ("engaged_event", "used", "mentioned_only", True),
+    ("event", "used", "mentioned_only", True),
     ("npc", "unused", "appeared", False),
     ("npc", "unknown", "appeared", False),
     ("npc", "legacy", "appeared", False),

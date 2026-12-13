@@ -16,7 +16,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Annotated, Literal, Union
+from typing import Literal, Union
 
 from pydantic import (
     BaseModel,
@@ -28,7 +28,6 @@ from pydantic import (
 )
 
 from app.domain.director.schemas import (
-    DIRECTOR_GUIDANCE_SOFT_LIMIT,
     DirectorPhase,
 )
 from app.domain.npc_profile.schemas import (
@@ -50,30 +49,7 @@ NPCViewMode = NPCDisclosureLevel
 NPC_VIEW_ALWAYS_KEPT = frozenset({"source", "npc_id", "draft_id", "name"})
 
 
-class PresentEventArguments(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    event_id: str = Field(min_length=1)
-    hook_id: str = Field(
-        min_length=1,
-        max_length=80,
-        description=(
-            "本技能只服务潜伏期(hidden)事件且只能通过 hook 间接泄露："
-            "必须指定要呈现给 Composer 的 hook_id；不指定即视为非法请求。"
-        ),
-    )
-    actors: list[str] = Field(
-        default_factory=list,
-        max_length=6,
-        description=(
-            "可选：本轮随该演出安排出场的 NPC 姓名。用于把 hidden 事件相关的"
-            "已有 NPC 纳入本轮'安排参与人物'，供 Composer 补齐档案、确认端识别身份；"
-            "省略则本次演出不额外安排人物。"
-        ),
-    )
-
-
-class IntrudeEngagedEventArguments(BaseModel):
+class TriggerEventArguments(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     event_id: str = Field(min_length=1)
@@ -188,80 +164,11 @@ class CreateNPCArguments(BaseModel):
     )
 
 
-class ExistingEventActorInput(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-    source: Literal["existing"]
-    npc_id: str = Field(min_length=1)
-    guidance: str = Field(default="", max_length=500)
-
-
-class NewEventActorInput(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-    source: Literal["new"]
-    guidance: str = Field(min_length=1, max_length=DIRECTOR_GUIDANCE_SOFT_LIMIT)
-
-
-EventActorInput = Annotated[
-    ExistingEventActorInput | NewEventActorInput,
-    Field(discriminator="source"),
-]
-
-
-class CreateEventArguments(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-    setting_requirements: list[SettingRequirement] = Field(
-        min_length=1,
-        max_length=1,
-    )
-    actors: list[EventActorInput] = Field(min_length=1, max_length=6)
-
-    @model_validator(mode="before")
-    @classmethod
-    def _require_actors(cls, data):
-        if isinstance(data, dict) and not data.get("actors"):
-            raise ValueError(
-                "create_event requires at least one real actor: use "
-                "source='existing' with a real npc_id, or source='new' with a "
-                "creation request; an organization name cannot replace an actor "
-                "and actor-less events are not allowed"
-            )
-        return data
-
-    @model_validator(mode="after")
-    def _validate_actor_mix(self):
-        new_count = sum(actor.source == "new" for actor in self.actors)
-        if new_count > 3:
-            raise ValueError("create_event supports at most 3 new actors")
-        existing_ids = [
-            actor.npc_id
-            for actor in self.actors
-            if actor.source == "existing"
-        ]
-        if len(existing_ids) != len(set(existing_ids)):
-            raise ValueError("create_event has duplicate existing npc_id")
-        return self
-
-
-class ActivatePreparedEventArguments(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-    template_id: str = Field(
-        min_length=1,
-        description=(
-            "从 resources.prepared_events 中选取的备用事件模板稳定 ID。"
-            "只能使用当前观察中列出的 template_id；不要编造或改写。"
-        ),
-    )
-
-
 class MaintainEventArguments(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     event_id: str = Field(min_length=1)
-    tasks: list[Literal["update_situation", "engage", "resolve"]] = Field(min_length=1, max_length=3)
+    tasks: list[Literal["update_situation", "resolve"]] = Field(min_length=1, max_length=2)
     fact_changes: str = Field(description=(
         "本轮已确认剧情中，后续处理该事件必须依据的重要事实变化。"
         "说明发生了什么变化；没有重要事实变化时填空字符串。"
@@ -279,14 +186,9 @@ def maintain_event_arguments(events) -> type[BaseModel]:
         create_model(
             f"MaintainEvent{index}", __base__=MaintainEventArguments,
             event_id=(Literal[event.event_id], Field(description="要维护的事件 ID")),
-            tasks=(list[Literal[tuple(
-                ["update_situation", "engage", "resolve"] if event.stage == "hidden"
-                else ["update_situation", "resolve"]
-            )]], Field(min_length=1, max_length=3, description=(
-                "update_situation：补入后续处理事件必须依据的已确认事实，或使旧事实失效；"
-                "resolve：核心冲突已收束。"
-                + ("engage：主角本轮已直接接触事件。" if event.stage == "hidden" else "")
-            ))),
+            tasks=(list[Literal["resolve"]] if event.stage == "staged"
+                   else list[Literal["update_situation", "resolve"]],
+                   Field(min_length=1, max_length=1 if event.stage == "staged" else 2)),
         )
         for index, event in enumerate(events) if event.is_active()
     ]
@@ -320,53 +222,31 @@ _CONFIRMATION: frozenset[DirectorPhase] = frozenset({"confirmation"})
 
 
 _CREATION_SETTING_RULES = {
-    "creation_setting_reference": "\n    - `create_event` 与 `create_npc` 都通过 `setting_requirements` 声明创作所依托的 Setting。",
+    "creation_setting_reference": "\n    - `create_npc` 通过 `setting_requirements` 声明创作所依托的 Setting。",
     "creation_setting_rules": """\n\n创作目标与 Setting 需求声明：
-    当你试图 `create_event` 或 `create_npc` 时，在 `arguments.setting_requirements` 中声明该创作所依托的 1 个 Setting：
-    - 每一项都填写 `kind` （类型包括 location/faction/item/lore）与该 Setting 本身的 `setting_description`（描述这个 Setting 是什么、为何它是这个人或这个事件的土壤，而非描述 NPC 或事件；必须符合 `kind`）。
+    当你调用 `create_npc` 时，在 `arguments.setting_requirements` 中声明该创作所依托的 1 个 Setting：
+    - 每一项都填写 `kind` （类型包括 location/faction/item/lore）与该 Setting 本身的 `setting_description`（描述这个 Setting 是什么、为何它是这个人的土壤，而非描述 NPC 或事件；必须符合 `kind`）。
     - 如果这一项能直接命中 `resources.settings` 中已有的某个 Setting，将其 `matched_setting_id` 原样填入；**此时必须填真实的 ID，绝对禁止错填、乱填或编造不存在的 ID**。
     - 如果设定库中暂时没有合适的 Setting，将这一项的 `matched_setting_id` 留空（`null`）。把留空视为完全正常、正当的创作操作。
-    - `guidance` 有两种形态：`create_event` 等使用自由文本方向说明；`create_npc` 使用结构化 guidance（含 name、purpose、description 三字段），其中 `name` 填角色姓名、`purpose` 填剧情目的、`description` 只填一行以内的简短背景设想。""",
+    - `create_npc` 使用结构化 guidance（含 name、purpose、description 三字段），其中 `name` 填角色姓名、`purpose` 填剧情目的、`description` 只填一行以内的简短背景设想。""",
 }
 
 
 _DIRECTOR_SKILL_SPECS: tuple[DirectorSkillSpec, ...] = (
     DirectorSkillSpec(
-        name="present_event",
+        name="trigger_event",
         description=(
-            "将一个 hidden 事件通过间接接触泄露进本轮上下文。适用场景："
-            "主角通过传闻、异象、信件、远程通讯或现场遗留痕迹，间接接触到了与该事件相关的信息。"
-            "必须用 arguments.hook_id 选择本轮要呈现的 Hook；"
-            "不指定 hook_id 时不呈现任何内容。必须在请求级 guidance 中说明具体表现方式。"
-            "可用可选的 arguments.actors 声明本轮随该演出安排出场的已有 NPC 姓名。"
-            "注意：engaged 事件无需也不允许用本技能"
-            "重复引入；本技能仅限 hidden 且本轮未被玩家直接行动触及的事件。"
+            "切入 staged 事件。只要玩家未明显离开可触达范围，默认本轮按 entry_point 积极切入。"
+            "actors 仅选本轮出场的事件演员姓名。guidance 说明现场变化，保留主角的应对自由。"
         ),
         phases=_GENERATION,
         mutates=False,
-        arguments_model=PresentEventArguments,
-    ),
-    DirectorSkillSpec(
-        name="intrude_engaged_event",
-        description=(
-            "强行引入某个 engaged 事件。"
-            "仅当主角本轮没有直接面对事件方（如事件演员不在场，或主角正在处理其他事务），"
-            "需要事件方从场外/暗处主动切入、安排未在场演员入场或制造外部突发变数时调用；"
-            "若事件核心演员已在当前场景且主角本轮正在直接与之交互，事件背景已由系统自动提供给编剧，无需调用本技能。"
-            "必须提供 arguments.actors：列出本轮出场的事件演员姓名，或用 [] 明确不安排 NPC；未列出的演员不会自动入场。"
-            "满足上述触发条件时，严禁以‘事件方尚未直接影响主角’为理由拒绝调用，如果类似语句出现在reasoning中，视为非法输出。"
-            "此 skill 是将脱离接触的 engaged 事件重新作用于主角的唯一途径，因此只要满足条件且时机合适，你必须进行事件引入。"
-        ),
-        phases=_GENERATION,
-        mutates=False,
-        arguments_model=IntrudeEngagedEventArguments,
+        arguments_model=TriggerEventArguments,
+        prompt_rules={"trigger_event_rules": """\n\n事件切入规则：
+- 针对 `resources.events` 中的 `staged` 事件，只要玩家本轮输入没有明显离开该事件可触达的范围，就默认积极调用 `trigger_event`，按 `entry_point` 在本轮把事态摆到主角面前；不要因为“主角还没主动靠近”而放弃切入。
+- `trigger_event` 的 `actors` 只填写本轮实际出场的事件演员姓名；空数组 `[]` 明确表示不安排任何演员入场。不得填写演员表之外或空白的姓名。
+- `guidance` 要基于事件的 `conflict_core` 与 `entry_point`，在 `current_situation` 之上写清现场如何推进出新一步动作或变数，保留主角的应对自由。"""},
         max_requests_per_batch=1,
-        prompt_rules={
-            "intrude_engaged_event_rules": """\n\n`intrude_engaged_event` 的职责是在主角本轮没有直接面对事件方时（例如事件演员不在场，或主角正在处理其他事务），把事件方正在做的事以直接影响的形式从场外/暗处切入当前场景，或安排未在场演员入场制造外部变数。
-- 若事件核心演员已在当前场景且主角本轮正在直接与之交互，事件背景已由系统自动提供，无需调用本 skill，也不要强行给已受控的事件方编造额外反扑。
-- 当主角确已脱离事件直接影响时，“事件方尚未对主角形成直接影响”不是不调用的理由；这正是本 skill 要解决的状态。只要时机合适，就必须调用，并具体写明：事件方正在场景中具体做什么、采取什么行动、带来什么现实影响。
-- 注意：`guidance` 只负责定义事件方的行为与场景现场状态，绝对不得替主角预设失败（如不得直接断定隐蔽潜行/观察的主角必然被发现或必然被近身堵截），具体交互结果由下游 TR 根据骰子成败裁决。""",
-        },
     ),
     DirectorSkillSpec(
         name="introduce_npc",
@@ -415,50 +295,6 @@ _DIRECTOR_SKILL_SPECS: tuple[DirectorSkillSpec, ...] = (
         },
     ),
     DirectorSkillSpec(
-        name="create_event",
-        description=(
-            "让第三方按自身目的行动，触及主角附近的人与目标，带来可回应的局势，保留玩家选择。"
-            "guidance 聚焦核心冲突的骨架，写清谁想做什么、采取什么行动及造成的变化，"
-            "无需铺陈 Setting 中的环境背景人物，具体细节留给下游创建模块补全。"
-            "actors 至少一名真实演员，组织名不能代替人物。依托 1 个 Setting，"
-            "matched_setting_id 仅选 event_creation_available=true 的已有项，否则留空。"
-        ),
-        phases=_CONFIRMATION,
-        mutates=True,
-        arguments_model=CreateEventArguments,
-        max_requests_per_batch=1,
-        prompt_rules={
-            **_CREATION_SETTING_RULES,
-            "create_event_rules": """\n\n事件演员契约：
-    `create_event` 的 `actors` 是该事件因果过程的强制参与者清单。
-    - `source=existing` 必须引用上下文中已存在的 npc_id。
-    - `source=new` 必须给出新演员的独立创建方向。""",
-        },
-    ),
-    DirectorSkillSpec(
-        name="activate_prepared_event",
-        description=(
-            "从 resources.prepared_events 中启用一个已规划的备用事件模板。"
-            "当前没有活动事件且存在可用备用模板时，优先使用本技能，不要另行创建新事件。"
-            "模板已经写清计划、演员、事实引用、触发线索与预期影响；"
-            "arguments.template_id 必须原样使用观察中列出的稳定 ID。"
-            "在请求级 guidance 中说明本轮启用该模板的时机与落点；"
-            "若本轮没有合适的模板，返回空 requests 略过即可。"
-        ),
-        phases=_CONFIRMATION,
-        mutates=True,
-        arguments_model=ActivatePreparedEventArguments,
-        max_requests_per_batch=1,
-        prompt_rules={
-            "activate_prepared_event_rules": """\n\n备用事件优先：
-    当 `resources.prepared_events` 非空且当前没有活动事件时，只能用 `activate_prepared_event` 启用其中一个模板，不要创建新事件。
-    - 从候选中挑选与本轮正文最相关、时机最合适的一个，`template_id` 必须原样使用观察中给出的稳定 ID。
-    - 模板已经写好计划、演员、事实引用、触发线索与预期影响；`guidance` 只说明本轮启用它的时机与落点，不要重写模板内容。
-    - 若无合适模板，返回空 `requests` 略过；不要为了用掉模板而强行启用。
-    - 只有在可用技能中没有 `activate_prepared_event` 时，才使用 `create_event`。""",
-        },
-    ),
-    DirectorSkillSpec(
         name="create_npc",
         description=(
             "基于未来可能的剧情需求，在幕后招募一名新的导演 NPC 草案。"
@@ -479,10 +315,10 @@ _DIRECTOR_SKILL_SPECS: tuple[DirectorSkillSpec, ...] = (
         name="maintain_event",
         description=(
             "本轮出现后续处理事件必须依据的重要事实、已有事实不再成立、"
-            "主角首次直接介入或核心冲突已经收束时，调用本技能。"
+            "主角已脱离冲突或核心冲突已经收束时，调用本技能。"
             "event_id 选择事件，tasks 选择处理事项，fact_changes 描述重要事实变化；"
             "guidance 说明选择这些操作的原因。"
-            "update_situation 更新事件的重要已发生事实；engage 记录主角介入；resolve 结束事件。"
+            "update_situation 更新事件的重要已发生事实；resolve 结束事件。"
         ),
         phases=_CONFIRMATION,
         mutates=True,
@@ -490,7 +326,7 @@ _DIRECTOR_SKILL_SPECS: tuple[DirectorSkillSpec, ...] = (
         prompt_rules={
             "maintain_event_rules": """\n\n事件维护的事实依据与收束边界：
     维护已有事件时，区分已经发生的事实与对事件走向的判断。fact_changes 描述正文确认的重要事实变化，guidance 说明操作选择的原因。以事件为单位说明，省去场景中的零碎动作和日常互动。创作背景与未来安排的权限用于创建任务，维护任务依据已确认剧情，保留事实实际成立的范围。
-    单个事件以自身 `subject` 的行动与当前 `plan` 为边界，不以幕后宏观局势或全部衍生线索终结为条件。当事件主体已失去继续推进该 `plan` 的条件、或本事件的局部冲突已告一段落时，即应选择 `resolve`，将后续余波交由新事件或备用事件承接。""",
+    对照 `stakes_and_resolution.resolution_criteria` 判断收束。局部冲突结束、主角主动或被迫脱离冲突、或尚未切入的事件已彻底失去接触机会时，选择 `resolve`。仅 active 事件可以更新当前事实。""",
         },
     ),
 )

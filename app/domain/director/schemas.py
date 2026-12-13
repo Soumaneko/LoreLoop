@@ -9,7 +9,7 @@ from app.domain.npc_profile.schemas import discard_legacy_npc_attitude
 
 
 DirectorPhase = Literal["generation", "confirmation"]
-DirectorResourceKind = Literal["event", "npc", "setting", "engaged_event"]
+DirectorResourceKind = Literal["event", "npc", "setting"]
 MAX_DIRECTOR_SKILL_REQUESTS = 6
 
 # 三级长度契约（H <= A <= S）：Prompt 目标 / 首轮免重试接收上限 /
@@ -167,7 +167,7 @@ class DirectorStageMaterial(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    kind: Literal["event", "npc", "engaged_event"]
+    kind: Literal["event", "npc"]
     resource_id: str = Field(min_length=1)
     guidance: str = Field(min_length=1, max_length=DIRECTOR_GUIDANCE_SOFT_LIMIT)
     payload: dict[str, Any]

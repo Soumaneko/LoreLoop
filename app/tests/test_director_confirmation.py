@@ -54,9 +54,7 @@ def test_confirmation_agent_observation_prepends_current_turn_gen_entry(
     )
     assert log_payload[0] == gen_entry
     assert log_payload[1]["turn_index"] == 1
-    assert stores.event_creative_decks.load().model_dump() == {
-        "cause": [], "opposition": [], "tone": [],
-    }
+    assert not observation["resources"]["settings"]
 
 
 def test_confirmation_agent_rejects_npc_creation_without_setting(tmp_path):
@@ -119,6 +117,8 @@ def test_confirmation_agent_passes_existing_setting_to_npc_creator(tmp_path):
     from app.domain.world_setting import WorldSetting
 
     stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
+    from app.tests.factories.director import make_event
+    stores.director_event.save(make_event(stage="active"))
     setting = WorldSetting(
         kind="location",
         name="盐雾港",
@@ -290,9 +290,11 @@ def test_confirmation_observation_two_tier_npcs(tmp_path):
     event = DirectorEvent(
         title="旧桥封锁",
         subject="河务署",
-        intent="控制渡河通道",
-        method="封锁旧桥",
-        macro_intent="改变商路格局",
+        conflict_core="控制渡河通道",
+        entry_point="旧桥被封。",
+        active_obstacles=["桥面设卡", "渡船停运"],
+        stakes_and_resolution=dict(resolution_criteria="解除封锁", player_rewards="恢复通行",
+                                   failure_or_ignore_impact="商旅改道"),
         deadline_clock=WorldClock().advance_phase(3),
         created_turn=1,
         updated_turn=1,

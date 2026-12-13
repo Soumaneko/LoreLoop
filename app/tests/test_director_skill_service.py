@@ -1,10 +1,7 @@
 import json
 import pytest
 
-import threading
-from pydantic import ValidationError
 from app.core.llm import MockLLM
-from app.core.llm.errors import LLMProviderError
 from app.domain.director import DirectorAgent
 from app.domain.director import DirectorSkillRequest
 from app.domain.director import DirectorSkillService
@@ -23,8 +20,8 @@ from app.tests.factories.director_schemas import (
 def test_skill_service_exposes_only_skills_available_in_phase():
     service = DirectorSkillService()
     service.register(
-        name="present_event",
-        description="让已有事件进入本轮舞台。",
+        name="trigger_event",
+        description="切入 staged 事件。",
         phases={"generation", "confirmation"},
         mutates=False,
         arguments_model=SkillEventSelectionArguments,
@@ -41,26 +38,10 @@ def test_skill_service_exposes_only_skills_available_in_phase():
 
     assert [
         spec.name for spec in service.specs_for_phase("generation")
-    ] == ["present_event"]
+    ] == ["trigger_event"]
     assert [
         spec.name for spec in service.specs_for_phase("confirmation")
-    ] == ["present_event", "create_event"]
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    ] == ["trigger_event", "create_event"]
 
 
 def test_skill_service_rejects_duplicate_requests_and_invalid_resources():
@@ -71,8 +52,8 @@ def test_skill_service_rejects_duplicate_requests_and_invalid_resources():
             raise ValueError("unknown event")
 
     service.register(
-        name="present_event",
-        description="让已有事件进入本轮舞台。",
+        name="trigger_event",
+        description="切入 staged 事件。",
         phases={"generation"},
         mutates=False,
         arguments_model=SkillEventSelectionArguments,
@@ -84,15 +65,15 @@ def test_skill_service_rejects_duplicate_requests_and_invalid_resources():
         requests=[
             DirectorSkillRequest(
                 request_id="one",
-                skill="present_event",
+                skill="trigger_event",
                 arguments={"event_id": "event_1"},
-                guidance="呈现事件影响。",
+                guidance="切入事件。",
             ),
             DirectorSkillRequest(
                 request_id="two",
-                skill="present_event",
+                skill="trigger_event",
                 arguments={"event_id": "event_1"},
-                guidance="呈现事件影响。",
+                guidance="切入事件。",
             ),
         ],
     )
@@ -105,16 +86,14 @@ def test_skill_service_rejects_duplicate_requests_and_invalid_resources():
         requests=[
             DirectorSkillRequest(
                 request_id="three",
-                skill="present_event",
+                skill="trigger_event",
                 arguments={"event_id": "event_missing"},
-                guidance="呈现事件影响。",
+                guidance="切入事件。",
             ),
         ],
     )
     with pytest.raises(ValueError, match="unknown event"):
         service.validate_batch(unknown, phase="generation")
-
-
 
 
 def test_structured_guidance_forwards_name_purpose_and_discards_description():
@@ -151,17 +130,11 @@ def test_structured_guidance_forwards_name_purpose_and_discards_description():
     assert "蜜罐" not in executed.executions[0].guidance
 
 
-
-
-
-
-
-
 def test_director_agent_uses_registered_skill_and_validates_selection():
     service = DirectorSkillService()
     service.register(
-        name="present_event",
-        description="让已有事件进入本轮舞台。",
+        name="trigger_event",
+        description="切入 staged 事件。",
         phases={"generation"},
         mutates=False,
         arguments_model=SkillEventSelectionArguments,
@@ -171,13 +144,13 @@ def test_director_agent_uses_registered_skill_and_validates_selection():
     mock.set_responses([
         """
         {
-          "reasoning": "码头行动适合呈现已有事件。",
+          "reasoning": "码头行动适合切入已有事件。",
           "requests": [
             {
               "request_id": "request_1",
-              "skill": "present_event",
+              "skill": "trigger_event",
               "arguments": {"event_id": "event_1"},
-              "guidance": "通过码头异动侧面呈现事件。"
+              "guidance": "通过码头异动直接切入事件现场。"
             }
           ]
         }
@@ -189,17 +162,19 @@ def test_director_agent_uses_registered_skill_and_validates_selection():
         trace_id="director-agent-test",
     )
 
-    assert result.requests[0].skill == "present_event"
+    assert result.requests[0].skill == "trigger_event"
     assert result.requests[0].arguments == {"event_id": "event_1"}
 
 
 @pytest.mark.parametrize("phase,available,rejected,historical,shown_rule,hidden_rule", [
-    ("generation", ["introduce_npc", "reveal_npc_secret"], "intrude_engaged_event",
-     "create_event", "Draft-First 优先法则", "绝对不得替主角预设失败"),
-    ("generation", ["intrude_engaged_event"], "present_event",
-     "maintain_event", "绝对不得替主角预设失败", "Draft-First 优先法则"),
-    ("confirmation", ["create_npc", "activate_prepared_event"], "create_event",
-     "present_event", "不要为了用掉模板而强行启用", "事件演员契约"),
+    ("generation", ["introduce_npc", "reveal_npc_secret"], "trigger_event",
+     "create_event", "Draft-First 优先法则", "事件切入规则"),
+    ("generation", ["trigger_event"], "create_event",
+     "maintain_event", "事件切入规则", "Draft-First 优先法则"),
+    ("confirmation", ["create_npc"], "create_event",
+     "trigger_event", "绝不用于正文已出场角色", "主动造物与局势推进"),
+    ("confirmation", ["create_npc", "maintain_event"], "create_event",
+     "trigger_event", "绝不用于正文已出场角色", "Draft-First 优先法则"),
 ])
 def test_decision_prompt_and_retry_use_current_skill_registry(
     monkeypatch, phase, available, rejected, historical, shown_rule, hidden_rule,
@@ -244,36 +219,26 @@ def test_decision_prompt_and_retry_use_current_skill_registry(
     assert hidden_rule not in first
     assert all(shown_rule not in spec["description"] for spec in registered)
     assert f"unknown director skill: {rejected}; available skills: {available}" in retry
-    if phase == "confirmation":
-        assert "并让 guidance 交付一个可回应的局势" in first
-        assert "绝不用于正文已出场角色" in first
-
-
-
-
 
 
 def test_batch_validation_surfaces_real_arguments_error():
     from app.domain.director.agent import _batch_valid
-    from app.domain.director.skill_specs import CreateEventArguments
+    from app.domain.director.skill_specs import CreateNPCArguments
 
     service = DirectorSkillService()
     service.register(
-        name="create_event",
-        description="创建新的导演事件。",
+        name="create_npc",
+        description="创建人物。",
         phases={"confirmation"},
         mutates=True,
-        arguments_model=CreateEventArguments,
+        arguments_model=CreateNPCArguments,
         handler=lambda arguments, guidance=None: {},
     )
     request = DirectorSkillRequest(
         request_id="event_1",
-        skill="create_event",
+        skill="create_npc",
         arguments={
-            "setting_requirements": [
-                {"kind": "location", "setting_description": "依托山道驿站。"},
-            ],
-            "actors": [],
+            "setting_requirements": [],
         },
         guidance="建立独立环境事件。",
     )
@@ -282,7 +247,7 @@ def test_batch_validation_surfaces_real_arguments_error():
 
     assert valid is False
     assert message is not None
-    assert "at least one real actor" in message
+    assert "setting_requirements" in message
 
     valid, message = _batch_valid(service, [request, request], "confirmation")
     assert not valid
