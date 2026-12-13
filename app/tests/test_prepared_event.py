@@ -169,7 +169,11 @@ def test_prepared_event_is_validated_when_read(tmp_path, damage):
 
 
 def test_prepared_events_follow_author_order_before_planning(tmp_path):
+    from types import SimpleNamespace
     from app.domain.director.log import assemble_director_log_entry
+    from app.domain.scene_writer import SceneWriterResult
+    from app.graph.confirmation_graph import build_confirmation_director_graph
+    from app.tests.factories.director import make_review_node_state
 
     stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
     setting = seed_setting(stores)
@@ -185,7 +189,18 @@ def test_prepared_events_follow_author_order_before_planning(tmp_path):
     stores.prepared_event.save(second)
     gateway = ScriptedDirectorGateway(decision={"reasoning": "无需干预。", "requests": []})
     for turn, template in [(1, first), (4, second)]:
-        _, decision, executions = run_executor(stores, gateway, turn_index=turn)
+        if turn == 1:
+            graph_gateway = ScriptedDirectorGateway()
+            state = make_review_node_state(stores, graph_gateway, turn_index=turn)
+            state["pipeline_input"].scene_result = SceneWriterResult(scene_text="来到盐仓。")
+            state.update(pending=SimpleNamespace(director_stage=None), effective_scene_text="来到盐仓。")
+            result = build_confirmation_director_graph().invoke(state)
+            assert not result.get("node_errors")
+            assert graph_gateway.tasks == ["director_setting_replenish"]
+            assert stores.world_setting.count() == 2
+            decision, executions = result["director_decision"], result["director_executions"]
+        else:
+            _, decision, executions = run_executor(stores, gateway, turn_index=turn)
         assert not gateway.tasks and not decision.requests
         execution, = executions.executions
         event = stores.director_event.get_by_id(execution.output["event_id"])

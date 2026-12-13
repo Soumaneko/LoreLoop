@@ -12,6 +12,8 @@ from app.domain.views import (
 
 from .schemas import DirectorEvent, EventMode
 
+EVENT_SETTING_WINDOW_SIZE = 4
+
 
 def recent_resolved_events(events: list[DirectorEvent]) -> list[dict]:
     resolved = sorted(

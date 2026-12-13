@@ -407,7 +407,8 @@ def test_confirmation_failure_rolls_back_fact_and_domain_writes_then_retries(cam
         if graph is confirmation_graph.build_confirmation_director_graph():
             for node in (confirmation_graph.director_agent_confirm_node,
                          confirmation_graph.director_event_expiry_node,
-                         confirmation_graph.director_staged_expiry_node):
+                         confirmation_graph.director_staged_expiry_node,
+                         confirmation_graph.setting_replenishment_node):
                 yield from confirmation_graph.merge_confirmation_node_update(state, node(state))
             assert state["runtime_services"].stores.director_event.get_by_id(event.event_id).stage == "active"
 
@@ -424,6 +425,7 @@ def test_confirmation_failure_rolls_back_fact_and_domain_writes_then_retries(cam
     with runtime.uow() as uow:
         assert uow.current_state.load() == _state()
         assert uow.confirmed_history.turn_count() == 0
+        assert len(uow.world_setting.list_all()) == 1
         assert uow.world_setting.get_by_id(setting.setting_id).hit_count == 0
         assert uow.npc_profile.list_all() == []
         assert uow.director_npc.get_by_id(draft.draft_id).status == "prepared"
@@ -437,6 +439,7 @@ def test_confirmation_failure_rolls_back_fact_and_domain_writes_then_retries(cam
     list(confirmation_graph.confirm_stream(pending.turn_id, scene_text=scene_text))
     assert runtime.history.get_transaction(pending.turn_id)["scene_text"] == scene_text
     with runtime.uow() as uow:
+        assert {s.name for s in uow.world_setting.list_all()} == {"北门", "雁群岛"}
         assert uow.world_setting.get_by_id(setting.setting_id).hit_count == 1
         assert {profile.name for profile in uow.npc_profile.list_all()} == {draft.name, "孙百草"}
         assert uow.director_npc.get_by_id(draft.draft_id).status == "introduced"
@@ -446,7 +449,7 @@ def test_confirmation_failure_rolls_back_fact_and_domain_writes_then_retries(cam
         assert facts[0].fact_id == initial_fact.fact_id and not facts[0].active
         assert facts[1].fact == "医生已随玩家抵达北门。" and facts[1].active
     assert gateway.tasks == ["npc_profile_backfill", "director_agent_decide_confirmation",
-                             "director_event_update"] * 2
+                             "director_event_update", "director_setting_replenish"] * 2
 
 
 def test_opening_from_independent_identical_setup_cannot_be_confirmed(campaign_runtime, tmp_path):

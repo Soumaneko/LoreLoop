@@ -30,6 +30,7 @@ from .confirmation_nodes import (
     scene_fact_extract_node,
     scene_summarize_node,
     setting_appearance_update_node,
+    setting_replenishment_node,
     state_update_node,
 )
 from .confirmation_state import ConfirmationPipelineInput, ConfirmationState
@@ -154,18 +155,25 @@ def build_confirmation_director_graph():
             director_agent_confirm_node,
         ),
     )
+    graph.add_node(
+        "setting_replenishment",
+        capture_confirmation_node_errors("setting_replenishment", setting_replenishment_node),
+    )
     graph.add_edge(START, "director_event_activation")
     graph.add_edge("director_event_activation", "director_agent_confirm")
     graph.add_edge("director_agent_confirm", "director_event_expiry")
     graph.add_edge("director_event_expiry", "director_staged_expiry")
-    graph.add_edge("director_staged_expiry", END)
+    graph.add_edge("director_staged_expiry", "setting_replenishment")
+    graph.add_edge("setting_replenishment", END)
     return graph.compile()
 
 
 def stream_confirmation_graph(graph, state: ConfirmationState):
     for update in graph.stream(state, stream_mode="updates"):
         for node_update in update.values():
-            yield from merge_confirmation_node_update(state, node_update)
+            # LangGraph streams an empty node update as None.
+            if node_update is not None:
+                yield from merge_confirmation_node_update(state, node_update)
     if state.get("node_errors"):
         raise state["node_errors"][0]["exception"]
 

@@ -7,6 +7,7 @@ from app.runtime.uow import CampaignUnitOfWork
 from app.tests.factories.director import (
     ScriptedDirectorGateway,
     make_review_node_state,
+    replenishment_output,
     seed_deadline_event,
 )
 
@@ -55,7 +56,7 @@ def test_staged_event_deadline_resolves_without_contact_review(
         )
     assert gateway.tasks == (
         [] if case in {"dry_run", "director_failure"}
-        else ["director_agent_decide_confirmation"]
+        else ["director_agent_decide_confirmation", "director_setting_replenish"]
     )
     saved = stores.director_event.get_by_id(event_id)
     state["pipeline_input"].turn_index += 1
@@ -92,6 +93,7 @@ def test_active_event_deadline_resolves(
         json.dumps({"reviews": [{"event_id": event_id, "reason": reason,
             "player_still_involved": player_still_involved,
             "final_world_impact": final_world_impact}]}, ensure_ascii=False),
+        json.dumps(replenishment_output(), ensure_ascii=False),
     ])
     gateway = mock.build_gateway()
     calls = []
@@ -108,9 +110,11 @@ def test_active_event_deadline_resolves(
     state.update(pending=SimpleNamespace(director_stage=None), effective_scene_text="玩家在码头行动。")
     result = build_confirmation_director_graph().invoke(state)
     assert not result.get("node_errors")
-    assert [call["task"] for call in calls] == ["director_agent_decide_confirmation", "director_event_expire"]
-    assert json.loads(calls[-1]["input_data"]["scene_summaries_json"])[-1]["content"] == turn_summary.content
-    expiry_schema = json.loads(calls[-1]["input_data"]["output_schema_json"])
+    assert [call["task"] for call in calls] == [
+        "director_agent_decide_confirmation", "director_event_expire", "director_setting_replenish",
+    ]
+    assert json.loads(calls[1]["input_data"]["scene_summaries_json"])[-1]["content"] == turn_summary.content
+    expiry_schema = json.loads(calls[1]["input_data"]["output_schema_json"])
     result_fields = expiry_schema["$defs"]["DirectorEventExpiryResult"]["properties"]
     assert set(result_fields) == {"event_id", "reason", "player_still_involved", "final_world_impact"}
     [maintenance] = [skill for skill in json.loads(calls[0]["input_data"]["available_skills_json"])

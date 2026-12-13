@@ -42,7 +42,8 @@ def test_pending_opening_is_restored_after_runtime_restart(tmp_path, legacy):
         version_index=1,
         initialization_fingerprint="fingerprint-1",
         config=config,
-        rules=CampaignRules(experience_mode="creator", canon_validation_enabled=True),
+        rules=CampaignRules(experience_mode="creator", canon_validation_enabled=True,
+                            setting_replenishment="on_exhaustion"),
         current_state=build_initial_current_state(
             config,
             location="泰瑞大陆",

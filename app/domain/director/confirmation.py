@@ -46,6 +46,7 @@ from app.domain.director.skill_specs import (
 )
 from app.domain.director_event.schemas import DirectorActorRef, DirectorEvent, utc_now
 from app.domain.director_event.selector import (
+    EVENT_SETTING_WINDOW_SIZE,
     build_event_creation_inputs,
     recent_resolved_events,
     unused_hidden_facts,
@@ -290,7 +291,7 @@ class DirectorConfirmationExecutor:
         matches.sort(key=lambda m: (
             m.score, self._settings_by_id[m.setting_id].created_turn, m.setting_id,
         ), reverse=True)
-        return {m.setting_id: inventory[m.setting_id] for m in matches[:4]}
+        return {m.setting_id: inventory[m.setting_id] for m in matches[:EVENT_SETTING_WINDOW_SIZE]}
 
     def _register_skills(self, *, active_events) -> None:
         register_skill(self._service, "create_npc", handler=self._create_npc)

@@ -66,25 +66,26 @@ class SettingCreateOutput(BaseModel):
 
     name: str = Field(min_length=1, max_length=10)
     summary: str = Field(min_length=1, max_length=100)
-    public_facts: list[SettingFact] = Field(default_factory=list, max_length=5)
-    hidden_facts: list[SettingFact] = Field(default_factory=list, max_length=3)
+    public_facts: list[SettingFact] = Field(min_length=3, max_length=5)
+    hidden_facts: list[SettingFact] = Field(min_length=2, max_length=3)
 
     @field_validator("public_facts", "hidden_facts")
     @classmethod
     def _clean_facts(cls, values: list[str]) -> list[str]:
-        cleaned = [str(value).strip() for value in values if str(value).strip()]
-        if len(cleaned) != len(set(cleaned)):
+        if len(values) != len(set(values)):
             raise ValueError("setting facts must be unique")
-        return cleaned
+        return values
 
     @model_validator(mode="after")
     def _require_concrete_facts(self):
-        if not self.public_facts and not self.hidden_facts:
-            raise ValueError("setting requires at least one concrete fact")
         overlap = set(self.public_facts) & set(self.hidden_facts)
         if overlap:
             raise ValueError("a setting fact cannot be both public and hidden")
         return self
+
+
+class SettingReplenishOutput(SettingCreateOutput):
+    related_setting_ids: list[SettingID] = Field(max_length=3)
 
 
 class WorldSetting(BaseModel):

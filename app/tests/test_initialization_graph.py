@@ -104,17 +104,20 @@ class RecordingGateway:
                 "faction": {
                     "name": "北境商盟",
                     "summary": "掌控北境商路的商会联盟。",
-                    "public_facts": ["统一收取过路费。"],
+                    "public_facts": ["统一收取过路费。", "定期议价。", "商队结伴同行。"],
+                    "hidden_facts": ["账目有亏空。", "商盟保有一份旧海图。"],
                 },
                 "location": {
                     "name": "白塔港",
                     "summary": "依山而建的贸易港，入城需登记。",
-                    "public_facts": ["入城需在登记大厅办理手续。"],
+                    "public_facts": ["入城需在登记大厅办理手续。", "依山而建。", "港内有灯塔。"],
+                    "hidden_facts": ["港湾有暗流。", "灯塔下有古碑。"],
                 },
                 "lore": {
                     "name": "大陆律法",
                     "summary": "帝国以成文律法维系边境秩序。",
-                    "public_facts": ["帝国扩张持续挤压边境诸国。"],
+                    "public_facts": ["帝国扩张持续挤压边境诸国。", "法令成文。", "各地设有法庭。"],
+                    "hidden_facts": ["旧律允许港口自治。", "流民仍有军役豁免权。"],
                 },
             }
             canned = canned_by_kind.get(input_data["kind"])

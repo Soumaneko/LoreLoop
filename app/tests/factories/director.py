@@ -160,6 +160,15 @@ def make_review_node_state(
     }
 
 
+def replenishment_output(**changes):
+    return {
+        "name": "雁群岛", "summary": "北方海岸外的群岛。",
+        "public_facts": ["每年秋季有雁群迁徙。", "岛民以养殖为生。", "海礁终年可见。"],
+        "hidden_facts": ["西岛有温泉。", "东部礁群附近的潮流方向改变了。"],
+        "related_setting_ids": [], **changes,
+    }
+
+
 class ScriptedDirectorGateway:
     """A scripted gateway that answers each Director task from a fixed payload.
 
@@ -226,6 +235,8 @@ class ScriptedDirectorGateway:
             )
         elif task == "npc_profile_backfill" and self.backfill_output is not None:
             payload = self.backfill_output
+        elif task == "director_setting_replenish":
+            payload = replenishment_output()
         elif task == "director_setting_create" and self.setting_output is not None:
             payload = (
                 self.setting_output(kwargs.get("input_data") or {})

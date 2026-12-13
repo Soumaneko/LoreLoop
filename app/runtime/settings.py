@@ -52,6 +52,7 @@ class CampaignRules:
     max_chars: int = 1500
     canon_validation_enabled: bool = DEFAULT_CANON_VALIDATION_ENABLED
     experience_mode: str = DEFAULT_EXPERIENCE_MODE
+    setting_replenishment: str = "threshold"
 
     @classmethod
     def from_settings(cls, settings: dict[str, Any]) -> "CampaignRules":
@@ -63,6 +64,10 @@ class CampaignRules:
                 settings.get("canon_validation_enabled"), default=DEFAULT_CANON_VALIDATION_ENABLED,
             ),
             experience_mode=normalize_experience_mode(settings.get("experience_mode")),
+            setting_replenishment=(
+                "on_exhaustion" if settings.get("setting_replenishment") == "on_exhaustion"
+                else "threshold"
+            ),
         )
 
 

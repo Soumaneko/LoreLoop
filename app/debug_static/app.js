@@ -1132,6 +1132,8 @@ function stepTasks(scope, stepName) {
       "director_npc_create",
       "director_setting_create",
     ],
+    setting_replenished: ["director_setting_replenish"],
+    setting_replenishment_failed: ["director_setting_replenish"],
     finish: ["*"],
   };
   const maintenance = {};

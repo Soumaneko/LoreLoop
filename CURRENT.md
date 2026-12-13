@@ -492,15 +492,17 @@ prepare and validate pending scene
    └─ NPC extraction/Profile update and transient-alias pruning
    join -> exact-name World Setting appearance count
 -> Director subsystem
-   Director Event review -> Director Agent confirmation stage
+   Event activation -> Event creation or Director Agent confirmation
+   -> active then staged expiry -> Setting replenishment
 -> domain writes and saved confirmation in one transaction
 -> pending cleanup and undo publication
 -> background summary condensation
 ```
 
 The Director subsystem runs for every real confirmation (`write_db=true`); a
-dry-run (`write_db=false`) skips it. All pre-existing active Events are reviewed
-first, followed by the confirmation Agent. The Agent observes updated CurrentState, Scene Facts, compact
+dry-run (`write_db=false`) skips it. After activation, the director graph chooses
+the creation or regular path described in section 13. The Agent observes
+updated CurrentState, Scene Facts, compact
 resource catalogs, selected detailed NPCs, and the current turn's newly detected
 NPCs.
 
@@ -551,13 +553,12 @@ Initialization creates identity, world style, ability system, protagonist,
 story-expectation, failure-severity, currency, public power, peoples, conflict,
 power-group, and civilization items from the validated setup contracts.
 
-World-setting creation receives only the `world_premise` projection:
-`world_invariant` and `system_convention` items plus the `campaign_setup`
-public ability baseline. A player-authored `ability_rule` is protagonist-private
-and is excluded, so neither `OpeningSettingAgent` nor `WorldSettingCreator`
-(opening and director-side) can build a setting from the player's protagonist
-identity, personal abilities, or protagonist-facing narrative preferences. This
-is a deterministic input boundary, not a prompt instruction.
+Opening and NPC-driven Setting creation receive the `world_premise` projection
+of CoreMemory. It includes world invariants, system conventions, and the
+campaign setup's public ability baseline. Replenishment also includes the
+`core_story_expectation` item. All three paths exclude the protagonist's
+identity and personal ability items from CoreMemory. Section 16 describes
+which replenishment directions additionally receive current scene state.
 
 ## 7. Current State and Scene Facts
 
@@ -1638,8 +1639,7 @@ mentioned in dialogue is not registered as a scene participant.
 
 World Setting is the reusable non-character world-knowledge layer. Ordinary
 one-off objects, places, and organizations remain in confirmed prose/history
-unless initialization or the confirmation Director explicitly creates a durable
-Setting.
+unless initialization, NPC creation or replenishment creates a durable Setting.
 
 `WorldSetting` contains:
 
@@ -1651,15 +1651,44 @@ Setting.
 - optional explicit relationships to existing Settings;
 - creation turn, timestamps, and a persistent `hit_count`.
 
-Settings are static in the current contract. They are created by the Opening
-Setting flow or confirmation Director through the same specialist Setting
-Creator; ordinary scene text never semantically extracts, creates, or evolves a
-Setting. When an eligible Setting name or alias occurs in accepted scene text,
+Settings are static. The shared Setting Creator handles opening, NPC and
+replenishment requests. Ordinary scene text does not automatically create or
+evolve a Setting. When an eligible Setting name or alias occurs in accepted scene text,
 its `hit_count` is incremented once for that turn. A Setting created later in the
 same confirmation starts with `hit_count=1` if its generated name already occurs
 in the accepted text. The Setting Creator leaves aliases empty. Old saves load
 with empty Setting aliases and retain their existing counts. The same eligible
 terms link current and historical prose to the public Setting card.
+
+Both generation tasks require 3–5 public facts and 2–3 hidden facts. They
+target 80 characters per fact and summary, retry above 100 and truncate on
+the final attempt. Uniqueness and public/hidden separation still apply after
+truncation. Existing saves and authored assets keep the storage contract above.
+
+**Replenishment during confirmation**
+
+After Event expiry the graph counts Settings with at least one unused hidden
+fact across the whole catalog. Each confirmation can create at most one
+replenishment Setting for use from the next turn. The `setting_replenishment`
+key in `campaign_settings.json` is frozen in the pending turn's CampaignRules.
+The default `threshold` triggers below the Planner window size of four.
+`on_exhaustion` triggers when a newly created Event consumes a Setting's
+last unused fact. Both strategies also trigger for an empty pool. A prepared
+Event activates without a model call and can independently cause replenishment.
+
+The current total Setting count selects location or faction modulo two and
+deepen, connect or expand modulo three. An empty catalog starts with expand
+and location. The task receives a compact catalog of IDs, kinds, names and
+summaries and may link zero to three distinct existing IDs. Deepen and connect
+receive current state, recent summaries including this turn, unfinished Events
+and up to three recently resolved Events. Deepen alone receives one anchor's
+full public facts, preferring a newly exhausted Setting and otherwise using
+public relevance. Expand receives only the current location as scene context.
+No direction receives a catalog of hidden facts.
+
+The new Setting uses the confirmation transaction and a write-scoped cache
+entry. Recoverable output or provider failures leave earlier changes intact.
+Cancellation and storage failures propagate and rollback clears the cache entry.
 
 Static Fact strings remain the canonical Setting storage format. The private
 Event window exposes only unused hidden facts. Public facts stay unnumbered
@@ -1680,8 +1709,8 @@ names, aliases, and link kinds. These contributions add to the other retrieval
 signals. Relation metadata stays internal. Director and Composer share the same
 public projection, and the relation does not establish character knowledge.
 Hidden facts never reach retrieved context through retrieval.
-Setting Creator deduplication uses compact references. The confirmation
-Director's private selection window is described in section 13. Undisclosed
+Setting Creator deduplication uses compact references. The Event
+Planner's private selection window is described in section 13. Undisclosed
 facts reach prose only through authorized disclosure or observable consequences.
 
 ## 17. Narrative Composition and Rewrite

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from app.core.cancellation import raise_if_cancelled
 from app.core.diagnostics import diagnostics_from_state as _diagnostics
 from app.core.llm.errors import (
     LLMOutputParseError,
@@ -12,6 +13,7 @@ from app.domain.action_preview.agent import ActionPreviewAgent
 from app.domain.confirmed_history import build_turn_documents
 from app.domain.continuity import ContinuityProjector
 from app.domain.current_state import StateChangeSet, StateUpdater
+from app.domain.director.skills import DIRECTOR_MODEL_FAILURES
 from app.domain.director_event.reviewer import (
     DirectorEventExpiryReviewer,
 )
@@ -32,7 +34,12 @@ from app.domain.scene_facts import (
 )
 from app.domain.scene_summary.summarizer import SceneSummarizer
 from app.domain.views import project_scene_facts
+from app.domain.world_setting.creator import WorldSettingCreator
+from app.domain.world_setting.replenishment import replenishment_inputs
 from app.domain.world_setting.schemas import setting_matches_text
+from app.runtime.director_mutation import (
+    DirectorPendingMutationPlan, DirectorPlanRejected, apply_director_mutations,
+)
 from app.runtime.serialization import model_data
 
 from .confirmation_cache import ConfirmationCache
@@ -626,3 +633,54 @@ def director_event_expiry_node(state: ConfirmationState) -> ConfirmationState:
             },
         }],
     }
+
+
+def setting_replenishment_node(state: ConfirmationState) -> ConfirmationState:
+    """Recheck inventory after the Director and expiry writes in this transaction."""
+    if not state.get("write_db", True) or state.get("node_errors"):
+        return {}
+    cache = ConfirmationCache(state["cache"])
+    if cache.produced("replenished_setting_id"):
+        return {}
+
+    pipeline = state["pipeline_input"]
+    stores = state["runtime_services"].stores
+    settings = stores.world_setting.list_all()
+    rules = getattr(state["pending"], "rules", None)
+    inputs = replenishment_inputs(
+        settings=settings, events=stores.director_event.list_all(), turn_index=pipeline.turn_index,
+        strategy=getattr(rules, "setting_replenishment", "threshold"),
+        current_state=state["updated_state"], summaries=state.get("selection_summaries", []),
+        user_input=pipeline.user_input,
+    )
+    if inputs is None:
+        cache.set_result("replenished_setting_id", None)
+        return {}
+
+    def warn(code, message):
+        _diagnostics(state).warning(
+            source="world_setting", code=code, message=message, trace_id=state["trace_id"],
+            task="director_setting_replenish", turn_index=pipeline.turn_index,
+        )
+
+    try:
+        raise_if_cancelled()
+        creator = WorldSettingCreator(_gateway_for(state))
+        setting = creator.replenish(
+            core_memory=state["core_memory"], existing_settings=settings,
+            turn_index=pipeline.turn_index, trace_id=state["trace_id"], **inputs,
+        )
+        if setting_matches_text(setting, state["effective_scene_text"].casefold()):
+            setting.hit_count = 1
+        raise_if_cancelled()
+        apply_director_mutations(DirectorPendingMutationPlan(settings=[setting]), stores)
+    except (*DIRECTOR_MODEL_FAILURES, DirectorPlanRejected) as exc:
+        warn("setting_replenishment_failed", str(exc))
+        cache.set_result("replenished_setting_id", None)
+        return {"events": [{"step": "setting_replenishment_failed", "data": {}}]}
+    for message in creator.last_warnings:
+        warn("setting_replenishment_truncated", message)
+    cache.set_result("replenished_setting_id", setting.setting_id)
+    return {"events": [{"step": "setting_replenished", "data": {
+        "setting_id": setting.setting_id, "kind": setting.kind,
+    }}]}

@@ -53,8 +53,8 @@ def test_created_setting_mention_in_same_confirmation_is_counted(tmp_path):
             setting_output={
                 "name": "北陆商盟",
                 "summary": "掌控北境商路的商会联盟。",
-                "public_facts": ["统一收取过路费。"],
-                "hidden_facts": ["商会暗中资助边境私军。"],
+                "public_facts": ["统一收取过路费。", "成员多为商人。", "每月举行集市。"],
+                "hidden_facts": ["商会暗中资助边境私军。", "北方货栈濒临倒塌。"],
             },
             npc_output={
                 "creation_reason": "主角走访北境商路。",

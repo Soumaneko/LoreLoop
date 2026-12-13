@@ -27,6 +27,7 @@ const TASK_LABELS = {
   director_event_design: "事件构想",
   director_event_compose: "事件创作",
   director_setting_create: "世界设定生成",
+  director_setting_replenish: "世界设定补充",
 };
 
 const PIPELINE_LABELS = {

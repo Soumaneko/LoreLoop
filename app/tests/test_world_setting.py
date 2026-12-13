@@ -107,8 +107,8 @@ def test_creator_freely_builds_complete_setting_from_limited_guidance():
     gateway = _Gateway({
         "name": "听潮院",
         "summary": "沿海城镇间共享航路情报的松散组织。",
-        "public_facts": ["成员多为船主与领航员。"],
-        "hidden_facts": ["核心议事人刻意隐瞒一条废弃航道。"],
+        "public_facts": ["成员多为船主与领航员。", "每月举办集市。", "主事每年轮换。"],
+        "hidden_facts": ["核心议事人刻意隐瞒一条废弃航道。", "潮汐账册里存有古代海图。"],
     })
     core_memory = CoreMemory(items=[CoreMemoryItem(
         id="world",
@@ -201,7 +201,8 @@ def test_world_setting_creator_receives_only_world_premise():
     gateway = _Gateway({
         "name": "临江渡口",
         "summary": "大乾东南水路枢纽。",
-        "public_facts": ["码头由漕帮管理。"],
+        "public_facts": ["码头由漕帮管理。", "货船日落停靠。", "周围遍布盐田。"],
+        "hidden_facts": ["河底有古船。", "漕帮仓库遭潮水侵蚀。"],
     })
 
     WorldSettingCreator(gateway).create(
@@ -250,8 +251,8 @@ def test_setting_requires_concrete_non_overlapping_facts():
         SettingCreateOutput(
             name="冲突",
             summary="事实冲突。",
-            public_facts=["同一事实"],
-            hidden_facts=["同一事实"],
+            public_facts=["同一事实", "乙", "丙"],
+            hidden_facts=["同一事实", "丁"],
         )
 
 
@@ -337,3 +338,72 @@ def test_setting_public_view_exposes_aliases_without_hidden_facts():
     assert view["public_facts"] == setting.public_facts
     assert "hidden_facts" not in view
     assert "aliases" not in setting.director_view()
+
+
+@pytest.mark.parametrize("count,direction,kind", [
+    (1, "横向关联", "faction"), (2, "向外拓展", "location"),
+    (3, "纵向深化", "faction"), (4, "横向关联", "location"),
+    (5, "向外拓展", "faction"), (6, "纵向深化", "location"),
+])
+def test_replenishment_rotates_by_total_and_isolates_context(count, direction, kind):
+    import json
+    from app.domain.scene_summary.schemas import SceneSummary
+    from app.domain.world_setting.replenishment import replenishment_inputs
+    from app.tests.factories.director import make_current_state, make_event, replenishment_output
+
+    settings = [_setting(name=f"码头{i}", hidden_facts=[]) for i in range(count)]
+    settings[0].hidden_facts = ["不能出现在补货输入中的秘密"]
+    state = make_current_state()
+    gateway = _Gateway(replenishment_output(related_setting_ids=[settings[0].setting_id]))
+    inputs = replenishment_inputs(
+        settings=settings, events=[make_event()], strategy="threshold", turn_index=4,
+        current_state=state, user_input="调查码头0",
+        summaries=[SceneSummary(content="刚刚确认的摘要", level=1, turn_start=4, turn_end=4)],
+    )
+    result = WorldSettingCreator(gateway).replenish(
+        core_memory=_premise_core_memory(), existing_settings=settings, turn_index=4, **inputs,
+    )
+    assert result.kind == kind and result.related_setting_ids == [settings[0].setting_id]
+    data = gateway.calls[0]["input_data"]
+    assert data["kind"] == kind and data["growth_direction_rule"].startswith(direction)
+    assert "了愿客" in data["core_memory_json"]
+    assert "顾平生" not in data["core_memory_json"] and "执念拓印" not in data["core_memory_json"]
+    assert "不能出现在补货输入中的秘密" not in str(data)
+    assert json.loads(data["existing_settings_json"]) == [s.reference_view() for s in settings]
+    context = json.loads(data["growth_context"])
+    if direction == "向外拓展":
+        assert context == {"location": state.scene.location}
+        return
+    assert context["current_state"]["scene"]["location"] == state.scene.location
+    assert context["recent_summaries"][0]["content"] == "刚刚确认的摘要"
+    assert context["recent_events"][0]["title"] == "无灯船"
+    if direction == "纵向深化":
+        assert context["anchor_setting"] == {
+            **settings[0].reference_view(), "public_facts": settings[0].public_facts,
+        }
+    else:
+        assert "anchor_setting" not in context
+
+
+@pytest.mark.parametrize("invalid", [
+    {"public_facts": ["甲", "乙"]}, {"hidden_facts": ["甲"]},
+    {"related_setting_ids": ["missing"]}, {"related_setting_ids": ["s", "s"]},
+    {"name": "听 潮院"},
+])
+def test_replenishment_retries_invalid_output_before_truncating_soft_text(invalid):
+    import json
+    from app.core.llm import MockLLM
+    from app.tests.factories.director import replenishment_output
+
+    mock = MockLLM()
+    mock.set_responses([
+        json.dumps(replenishment_output(**invalid), ensure_ascii=False),
+        json.dumps(replenishment_output(summary="长" * 101), ensure_ascii=False),
+    ])
+    creator = WorldSettingCreator(mock.build_gateway())
+    result = creator.replenish(
+        core_memory=_premise_core_memory(), existing_settings=[_setting(setting_id="s")],
+        turn_index=4, growth_direction_rule="横向关联", growth_context={},
+    )
+    assert result.summary == "长" * 100
+    assert creator.last_warnings == ["summary truncated to 100"]

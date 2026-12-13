@@ -406,3 +406,99 @@ def test_used_npc_projection_includes_old_profiles_and_omits_unused():
     assert projected[0]["personality_trait"] == "寡言"
     assert projected[0]["surfaces"] == ["中年汉子"]
     assert projected[1]["presence"] == "mentioned_only"
+
+
+@pytest.mark.parametrize("strategy,count,consume,expected", [
+    ("threshold", 4, False, False), ("threshold", 4, True, True),
+    ("threshold", 17, True, False), ("on_exhaustion", 3, False, False),
+    ("on_exhaustion", 6, True, True),
+])
+def test_replenishment_checks_remaining_settings_after_consumption(
+    tmp_path, strategy, count, consume, expected,
+):
+    import json
+    from app.graph.confirmation_graph import build_confirmation_director_graph, stream_confirmation_graph
+    from app.domain.director_event.selector import hidden_fact_id
+    from app.domain.world_setting import WorldSetting
+    from app.runtime.paths import CampaignPaths
+    from app.runtime.settings import CampaignRules
+    from app.runtime.uow import CampaignUnitOfWork
+    from app.tests.factories.director import ScriptedDirectorGateway, make_event, make_review_node_state
+
+    with CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path)) as stores:
+        settings = [WorldSetting(
+            name=f"码头{i}", kind="location", summary="水陆要道", created_turn=0,
+            hidden_facts=["甲", "乙"] if i or not consume else ["甲"],
+        ) for i in range(count)]
+        stores.world_setting.save_many(settings)
+        stores.director_event.save(make_event(
+            turn_index=3, source_setting_ids=[settings[0].setting_id],
+            source_setting_fact_ids=[hidden_fact_id("甲")],
+        ))
+        gateway = ScriptedDirectorGateway(decision={"reasoning": "无需干预。", "requests": []})
+        state = make_review_node_state(stores, gateway)
+        rules = CampaignRules.from_settings({"setting_replenishment": strategy})
+        state.update(pending=SimpleNamespace(rules=rules), effective_scene_text="听说了雁群岛。")
+        state["pipeline_input"].user_input = "去码头1。"
+        state["pipeline_input"].scene_result = SceneWriterResult(scene_text=state["effective_scene_text"])
+        list(stream_confirmation_graph(build_confirmation_director_graph(), state))
+        confirmation_nodes.setting_replenishment_node(state)
+        assert gateway.tasks == ["director_agent_decide_confirmation"] + (
+            ["director_setting_replenish"] if expected else []
+        )
+        assert len(stores.world_setting.list_all()) == count + int(expected)
+        if expected:
+            assert stores.world_setting.list_all()[-1].hit_count == 1
+            if count == 6:
+                context = json.loads(gateway.input_data[-1]["growth_context"])
+                assert context["anchor_setting"]["setting_id"] == settings[0].setting_id
+
+
+def test_empty_pool_recovers_next_turn_and_failed_refill_keeps_new_event(tmp_path):
+    import json
+    from app.core.llm import MockLLM
+    from app.domain.director_event.selector import hidden_fact_id
+    from app.domain.npc_profile.schemas import NPCProfile
+    from app.graph.confirmation_graph import build_confirmation_director_graph
+    from app.runtime.paths import CampaignPaths
+    from app.runtime.settings import CampaignRules
+    from app.runtime.uow import CampaignUnitOfWork
+    from app.tests.factories.director import (
+        make_review_node_state, make_event_selection_output, replenishment_output,
+    )
+
+    with CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path)) as stores:
+        def confirm(turn, responses, strategy):
+            mock = MockLLM()
+            mock.set_responses([json.dumps(r, ensure_ascii=False) for r in responses])
+            state = make_review_node_state(stores, mock.build_gateway(), turn_index=turn)
+            state["pipeline_input"].scene_result = SceneWriterResult(scene_text="来到海边。")
+            state.update(effective_scene_text="来到海边。", pending=SimpleNamespace(
+                director_stage=None, rules=CampaignRules(setting_replenishment=strategy),
+            ))
+            result = build_confirmation_director_graph().invoke(state)
+            assert not result.get("node_errors")
+            return result
+
+        confirm(1, [{"reasoning": "无需干预。", "requests": []}, replenishment_output()], "on_exhaustion")
+        setting, = stores.world_setting.list_all()
+        assert setting.kind == "location" and not stores.director_event.list_all()
+        profile = NPCProfile(name="船家", role="船工")
+        stores.npc_profile.upsert(profile)
+        from app.domain.director_event.composition import DirectorEventComposition
+        from app.domain.director_event.design import DirectorEventDesign
+        output = make_event_selection_output([{"actor_key": "actor_1", "role_in_event": "引路"}])
+        invalid = replenishment_output(name="新港", related_setting_ids=["unknown"])
+        result = confirm(2, [
+            {"event_mode": "contextual", "setting_id": setting.setting_id,
+             "selected_hidden_fact_id": hidden_fact_id(setting.hidden_facts[0]),
+             "actors": [{"npc_id": profile.npc_id, "brief": "引路"}], "direction": "探访群岛"},
+            {k: output[k] for k in DirectorEventDesign.model_fields},
+            {k: output[k] for k in DirectorEventComposition.model_fields},
+            invalid, invalid,
+        ], "threshold")
+        event, = stores.director_event.list_all()
+        assert event.stage == "staged" and event.source_setting_ids == [setting.setting_id]
+        assert stores.world_setting.list_all() == [setting]
+        assert result["cache"]["replenished_setting_id"] is None
+        assert result["events"][-1]["step"] == "setting_replenishment_failed"

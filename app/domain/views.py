@@ -38,13 +38,13 @@ def project_npc_profiles(
     )
 
 
-def project_scene_summaries(summaries: list[SceneSummary]) -> str:
+def scene_summary_rows(summaries: list[SceneSummary]) -> list[dict]:
     exclude = {"id", "scene_ids", "source_ids", "created_at", "active", "condensed_into"}
-    return json.dumps(
-        [s.model_dump(mode="json", exclude=exclude) for s in summaries],
-        ensure_ascii=False,
-        indent=2,
-    )
+    return [s.model_dump(mode="json", exclude=exclude) for s in summaries]
+
+
+def project_scene_summaries(summaries: list[SceneSummary]) -> str:
+    return json.dumps(scene_summary_rows(summaries), ensure_ascii=False, indent=2)
 
 
 def project_scene_facts(facts: Any) -> str:
