@@ -4,13 +4,17 @@ from app.domain.current_state import WorldClock
 from app.graph import confirmation_nodes
 from app.runtime.paths import CampaignPaths
 from app.runtime.uow import CampaignUnitOfWork
-from app.tests.factories.director import ScriptedDirectorGateway
-from app.tests.factories.director import seed_deadline_event
-from app.tests.factories.director import make_review_node_state
+from app.tests.factories.director import (
+    ScriptedDirectorGateway,
+    make_review_node_state,
+    seed_deadline_event,
+)
 
 
-@pytest.mark.parametrize("case", ["hidden_due", "engaged_due", "not_due", "dry_run", "director_failure"])
-def test_hidden_event_deadline_resolves_after_contact_review(tmp_path, monkeypatch, case):
+@pytest.mark.parametrize("case", ["staged_due", "not_due", "dry_run", "director_failure"])
+def test_staged_event_deadline_resolves_without_contact_review(
+    tmp_path, monkeypatch, case,
+):
     from types import SimpleNamespace
     from app.core.llm.errors import LLMOutputParseError
     from app.domain.scene_writer import SceneWriterResult
@@ -18,35 +22,44 @@ def test_hidden_event_deadline_resolves_after_contact_review(tmp_path, monkeypat
 
     stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
     event_id = seed_deadline_event(stores)
-    decision = {"reasoning": "检查已有事件。", "requests": []}
-    if case == "engaged_due":
-        decision["requests"] = [{"request_id": "engage", "skill": "maintain_event",
-            "arguments": {"event_id": event_id, "tasks": ["engage"], "fact_changes": ""},
-            "guidance": "玩家正在直接调查事件主体。"}]
-    gateway = ScriptedDirectorGateway(decision=decision)
+    gateway = ScriptedDirectorGateway(
+        decision={"reasoning": "检查已有事件。", "requests": []},
+    )
     if case == "director_failure":
         def fail_decision(**kwargs):
             raise LLMOutputParseError("invalid director JSON")
         monkeypatch.setattr(gateway, "run", fail_decision)
     state = make_review_node_state(
         stores, gateway,
-        world_clock=WorldClock(day=1, phase="深夜") if case == "not_due" else WorldClock(day=2, phase="清晨"),
+        world_clock=(
+            WorldClock(day=1, phase="深夜")
+            if case == "not_due"
+            else WorldClock(day=2, phase="清晨")
+        ),
     )
     state["pipeline_input"].scene_result = SceneWriterResult(scene_text="码头暂无新变化。")
     state.update(pending=SimpleNamespace(director_stage=None),
                  effective_scene_text="码头暂无新变化。", write_db=case != "dry_run")
-    should_resolve = case in {"hidden_due", "engaged_due", "director_failure"}
+    should_resolve = case in {"staged_due", "director_failure"}
 
     result = confirmation_graph.build_confirmation_director_graph().invoke(state)
     assert not result.get("node_errors")
     saved = stores.director_event.get_by_id(event_id)
-    assert saved.stage == ("resolved" if should_resolve else "hidden")
-    assert (saved.final_world_impact == saved.world_impact) == (case in {"hidden_due", "director_failure"})
-    assert gateway.tasks == ([] if case in {"dry_run", "director_failure"} else
-                             ["director_agent_decide_confirmation"])
+    assert saved is not None
+    assert saved.stage == ("resolved" if should_resolve else "staged")
+    if should_resolve:
+        assert saved.final_world_impact is not None
+        assert (
+            saved.final_world_impact.description
+            == saved.stakes_and_resolution.failure_or_ignore_impact
+        )
+    assert gateway.tasks == (
+        [] if case in {"dry_run", "director_failure"}
+        else ["director_agent_decide_confirmation"]
+    )
     saved = stores.director_event.get_by_id(event_id)
     state["pipeline_input"].turn_index += 1
-    confirmation_nodes.director_hidden_expiry_node(state)
+    confirmation_nodes.director_staged_expiry_node(state)
     assert stores.director_event.get_by_id(event_id) == saved
 
 
@@ -61,14 +74,17 @@ def test_hidden_event_deadline_resolves_after_contact_review(tmp_path, monkeypat
         ),
     ],
 )
-def test_engaged_event_deadline_resolves(tmp_path, monkeypatch, player_still_involved, final_world_impact, reason):
+def test_active_event_deadline_resolves(
+    tmp_path, monkeypatch, player_still_involved, final_world_impact, reason,
+):
     import json
     from types import SimpleNamespace
     from app.domain.scene_summary.schemas import SceneSummary
     from app.domain.scene_writer import SceneWriterResult
     from app.graph.confirmation_graph import build_confirmation_director_graph
+
     stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
-    event_id = seed_deadline_event(stores, stage="engaged")
+    event_id = seed_deadline_event(stores, stage="active")
     from app.core.llm import MockLLM
     mock = MockLLM()
     mock.set_responses([
@@ -99,7 +115,9 @@ def test_engaged_event_deadline_resolves(tmp_path, monkeypatch, player_still_inv
     assert set(result_fields) == {"event_id", "reason", "player_still_involved", "final_world_impact"}
     [maintenance] = [skill for skill in json.loads(calls[0]["input_data"]["available_skills_json"])
                      if skill["name"] == "maintain_event"]
-    assert maintenance["input_schema"]["properties"]["tasks"]["items"]["enum"] == ["update_situation", "resolve"]
+    assert maintenance["input_schema"]["properties"]["tasks"]["items"]["enum"] == [
+        "update_situation", "resolve",
+    ]
 
     with stores.director_event as store:
         resolved = store.get_by_id(event_id)

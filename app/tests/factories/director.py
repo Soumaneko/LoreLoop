@@ -4,6 +4,8 @@ from typing import Callable
 from app.domain.core_memory import CoreMemory
 from app.domain.current_state import CurrentState, PlayerState, SceneState, WorldClock
 from app.domain.director import DirectorDecisionBatch, DirectorObservation
+from app.domain.director_event.composition import DirectorEventComposition
+from app.domain.director_event.schemas import DirectorEvent
 from app.domain.director_npc import DirectorNPCDraft
 from app.domain.scene_facts.schemas import SceneFactSet
 
@@ -56,77 +58,76 @@ def make_director_npc() -> DirectorNPCDraft:
     )
 
 
-def make_event_selection_output(actor_roles: list[dict] | None = None) -> dict:
+def make_event_composition(
+    title: str = "无灯船",
+    *,
+    duration_phases: int = 7,
+    **changes,
+) -> DirectorEventComposition:
+    values: dict = dict(
+        subject="陷空山脚猎户",
+        conflict_core="猎户为封住山道与主角正面相撞。",
+        entry_point="下一回合，山道口的拒马与喊杀声逼近。",
+        active_obstacles=["山道被削尖木桩封死。", "猎户轮班放哨，惊动即合围。"],
+        pre_entry_facts=["猎户已在山道设卡。"],
+        stakes_and_resolution={
+            "resolution_criteria": "猎户撤去山道封锁",
+            "player_rewards": "一条可通行的山路与猎户的欠情",
+            "failure_or_ignore_impact": "山道彻底封闭，往来商旅绕行",
+        },
+        title=title,
+        duration_phases=duration_phases,
+    )
+    values.update(changes)
+    return DirectorEventComposition(**values)
+
+
+def make_event_selection_output(actor_roles: list[dict] | None = None, **changes) -> dict:
     return {
         "current_story_direction": "一条围绕河岸码头旧案的复仇线。",
-        "conception": "世界缺乏明确的长期目标。",
-        "title": "沉船账本",
-        "duration_phases": 7,
-        "selected_setting_fact_ids": ["fact_1"],
+        "conception": "山道猎户封锁要道，逼迫过往者选边。",
         "actor_roles": actor_roles or [],
         "additional_npcs": [],
-        "subject": "码头旧账房",
-        "intent": "追回被私吞的账目",
-        "method": "暗中盘查往来货船",
-        "macro_intent": "旧账房为保全码头世家的账目不择手段。",
-        "hook_pool": [
-            {
-                "hook_id": "hook_rumor",
-                "kind": "rumor",
-                "content": "码头流传有人在深夜打捞沉船残骸的传闻。",
-                "trigger_anchors": ["码头传闻", "河岸码头"],
-            }
-        ],
-        "world_impact": {
-            "description": "码头货运被旧账房势力暗中垄断。",
-        },
+        **make_event_composition().model_dump(mode="json"),
+        **changes,
     }
 
 
-def seed_deadline_event(stores, *, stage="hidden"):
-    from app.domain.director_event.schemas import DirectorEventSelectionResult
+def make_event(
+    *,
+    title: str = "无灯船",
+    turn_index: int = 1,
+    current_clock: WorldClock | None = None,
+    actors=None,
+    source_setting_ids=None,
+    source_setting_fact_ids=None,
+    stage: str | None = None,
+    **changes,
+) -> DirectorEvent:
+    event = make_event_composition(title=title, **changes).to_event(
+        turn_index=turn_index,
+        current_clock=current_clock or WorldClock(),
+        actors=actors or [],
+        source_setting_ids=source_setting_ids or [],
+        source_setting_fact_ids=source_setting_fact_ids or [],
+    )
+    if stage is not None:
+        event = event.model_copy(update={"stage": stage})
+    return event
 
-    selection = DirectorEventSelectionResult.model_validate(
-        make_event_selection_output()
-    )
-    event = selection.to_event(
-        turn_index=1,
-        current_clock=WorldClock(day=1, phase="清晨"),
-    )
+
+def make_review_selection(title: str = "无灯船", **changes) -> DirectorEventComposition:
+    return make_event_composition(title=title, **changes)
+
+
+def seed_deadline_event(stores, *, stage="staged"):
+    event = make_event(stage=stage)
     with stores.director_event as store:
-        event_id = store.save(event)
-        if stage == "engaged":
-            store.set_stage(event_id, "engaged", turn_index=2)
-    return event_id
+        return store.save(event)
 
 
 def make_intrude_event():
-    from app.domain.director_event.schemas import (
-        DirectorEventSelectionResult,
-        EventHook,
-        WorldImpact,
-    )
-
-    return DirectorEventSelectionResult(
-        current_story_direction="商路日益吃紧。",
-        conception="独立世界事件。",
-        title="商路封锁",
-        duration_phases=7,
-        actor_roles=[],
-        subject="河务署",
-        intent="控制渡河通道",
-        method="封锁旧桥",
-        macro_intent="改变商路格局。",
-        hook_pool=[
-            EventHook(
-                hook_id="hook_barrier",
-                kind="environment",
-                content="旧桥口设了新的盘查关卡。",
-                trigger_anchors=["旧桥"],
-            )
-        ],
-        world_impact=WorldImpact(description="渡河成本大涨。"),
-    ).to_event(turn_index=1, current_clock=WorldClock())
+    return make_event(title="商路封锁")
 
 
 def make_review_node_state(
@@ -169,7 +170,8 @@ class ScriptedDirectorGateway:
     def __init__(
         self,
         *,
-        decision: dict,
+        decision: dict | None = None,
+        event_plan: dict | None = None,
         npc_output: dict | Callable[[dict], dict] | None = None,
         backfill_output: dict | None = None,
         event_selection_output: dict | None = None,
@@ -177,6 +179,7 @@ class ScriptedDirectorGateway:
         event_update_output: dict | None = None,
         setting_output: dict | None = None,
     ):
+        self.event_plan = event_plan
         self.decision = decision
         self.npc_output = npc_output
         self.backfill_output = backfill_output
@@ -198,22 +201,18 @@ class ScriptedDirectorGateway:
         }:
             payload = dict(self.decision)
             payload.setdefault("requests", [])
+        elif task == "director_event_plan" and self.event_plan is not None:
+            payload = self.event_plan
         elif task == "director_event_design" and self.event_selection_output is not None:
             payload = {key: value for key, value in self.event_selection_output.items()
                        if key in kwargs["output_schema"].model_fields}
         elif task == "director_event_compose" and self.event_selection_output is not None:
             if self.event_composition_output is not None:
-                payload = (self.event_composition_output(kwargs["input_data"])
-                           if callable(self.event_composition_output) else self.event_composition_output)
+                output = self.event_composition_output
+                payload = output(kwargs["input_data"]) if callable(output) else output
             else:
                 payload = {key: value for key, value in self.event_selection_output.items()
                            if key in kwargs["output_schema"].model_fields}
-                payload.setdefault("plan", self.event_selection_output["method"])
-                payload.setdefault("current_situation", ["账房正在码头追查失踪账册。"])
-        elif task == "director_event_select" and (
-            self.event_selection_output is not None
-        ):
-            payload = self.event_selection_output
         elif task == "director_event_update" and self.event_update_output is not None:
             payload = self.event_update_output
         elif task == "director_event_expire" and (
@@ -240,34 +239,3 @@ class ScriptedDirectorGateway:
         if validator is not None:
             validator(result)
         return result
-
-
-def make_review_selection(title="无灯船", **changes):
-    from app.domain.director_event.schemas import (
-        DirectorEventSelectionResult,
-        EventHook,
-        WorldImpact,
-    )
-
-    values = dict(
-        current_story_direction=f"{title} 出现异常动静。",
-        conception="独立世界事件。",
-        title=title,
-        duration_phases=7,
-        actor_roles=[],
-        subject="陷空山脚猎户",
-        intent="查明灵气异动",
-        method="组队搜山",
-        macro_intent="猎户为了生存不择手段。",
-        hook_pool=[
-            EventHook(
-                hook_id="hook_sound",
-                kind="auditory",
-                content="深夜水面传来无人摇橹声。",
-                trigger_anchors=["旧码头"],
-            )
-        ],
-        world_impact=WorldImpact(description="外围变为凡人活动区。"),
-    )
-    values.update(changes)
-    return DirectorEventSelectionResult(**values)

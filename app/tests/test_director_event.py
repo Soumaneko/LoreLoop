@@ -1,81 +1,84 @@
-from app.tests.factories.stores import open_director_event_store
-from app.tests.factories.stores import open_world_setting_store
 import json
+
 import pytest
 from pydantic import ValidationError
+
 from app.domain.current_state import WorldClock
 from app.domain.director import DirectorResourceRef
-from app.domain.director_event import DirectorActorRef, DirectorEventActorRole, DirectorEventSelectionResult, EventHook, WorldImpact
+from app.domain.director_event import (
+    DirectorActorRef,
+    DirectorEventActorRole,
+    DirectorEventFact,
+    WorldImpact,
+)
+from app.domain.director_event.composition import DirectorEventComposition
+from app.domain.director_event.views import composer_event_view, generation_event_view
+from app.tests.factories.director import make_event, make_event_composition
+from app.tests.factories.stores import open_director_event_store
+from app.tests.factories.stores import open_world_setting_store
 
 
-def _event_selection() -> DirectorEventSelectionResult:
-    return DirectorEventSelectionResult(
-        current_story_direction="港口失踪案仍在扩大。",
-        conception="这是独立的长期世界活动。",
-        title="无灯船",
-        duration_phases=7,
-        actor_roles=[],
-        subject="陷空山脚猎户",
-        intent="查明灵气异动",
-        method="组队搜山",
-        macro_intent="猎户为了生存不择手段。",
-        hook_pool=[
-            EventHook(
-                hook_id="hook_sound",
-                kind="auditory",
-                content="深夜水面传来无人摇橹声。",
-                trigger_anchors=["旧码头"],
-            ),
-            EventHook(
-                hook_id="hook_rumor",
-                kind="rumor",
-                content="码头流传无灯货船靠岸的传闻。",
-                trigger_anchors=["旧码头", "港务署"],
-            ),
-        ],
-        world_impact=WorldImpact(
-            description="猎户带走了码头封存的一批物资，外围变为凡人活动区。",
-        ),
-    )
-
-
-def _event():
-    return _event_selection().to_event(
-        turn_index=3,
-        current_clock=WorldClock(),
+def _event(stage: str | None = None):
+    return make_event(
         actors=[DirectorActorRef(name="港务署")],
+        source_setting_ids=["setting_1"],
+        source_setting_fact_ids=["hidden_1"],
+        stage=stage,
     )
 
 
-def test_event_contract_has_generic_actor_refs_without_npc_dependency():
+def test_event_contract_uses_staged_lifecycle_and_stakes():
     event = _event()
 
     assert [actor.name for actor in event.actors] == ["港务署"]
     assert all(actor.ref is None for actor in event.actors)
-    assert event.stage == "hidden"
+    assert event.stage == "staged"
     assert event.subject == "陷空山脚猎户"
-    assert event.world_impact is not None
+    assert event.stakes_and_resolution.resolution_criteria
+    assert event.final_world_impact is None
+
+
+def test_composition_fields_are_generated_in_documented_order():
+    assert list(DirectorEventComposition.model_fields) == [
+        "subject",
+        "conflict_core",
+        "entry_point",
+        "active_obstacles",
+        "pre_entry_facts",
+        "stakes_and_resolution",
+        "title",
+        "duration_phases",
+    ]
+
+
+def test_pre_entry_facts_become_initial_current_situation_with_pins():
+    composition = make_event_composition(
+        pre_entry_facts=["猎户已在山道设卡。", "山脚客栈接到了求救。"],
+    )
+
+    event = composition.to_event(
+        turn_index=3,
+        current_clock=WorldClock(),
+        actors=[],
+        source_setting_ids=[],
+        source_setting_fact_ids=[],
+        pinned_fact_indices=[1],
+    )
+
+    assert [fact.fact for fact in event.current_situation] == [
+        "猎户已在山道设卡。",
+        "山脚客栈接到了求救。",
+    ]
+    assert [fact.pinned for fact in event.current_situation] == [False, True]
+    assert all(fact.active for fact in event.current_situation)
 
 
 def test_event_store_binds_existing_resources_without_owning_their_lifecycle():
-    from app.domain.director_event.schemas import DirectorActorRef
-
     store = open_director_event_store()
     event = _event()
-    # Load a pre-integration JSON record, then persist the new format and stable facts.
-    old_json = event.model_dump(mode="json")
-    old_json["method"] = old_json.pop("plan")
-    old_json.pop("current_situation")
     store.save(event)
-    store._conn.execute("UPDATE director_events SET event_json=? WHERE event_id=?",
-                        (json.dumps(old_json), event.event_id))
-    event = store.get_by_id(event.event_id)
-    assert event.plan == old_json["method"]
-    assert event.current_situation == []
-    from app.domain.director_event.schemas import DirectorEventFact
     fact = DirectorEventFact(fact="账房已经抵达码头。")
-    event = event.model_copy(update={"current_situation": [fact]})
-    store.save(event)
+    store.save(event.model_copy(update={"current_situation": [fact]}))
 
     updated = store.bind_actor(
         event.event_id,
@@ -91,63 +94,34 @@ def test_event_store_binds_existing_resources_without_owning_their_lifecycle():
     )
     assert store.get_by_id(event.event_id) == updated
     assert updated.current_situation == [fact]
-    assert updated.semantic_view()["plan"] == event.plan
     store.close()
 
 
-def test_hooks_are_stored_but_hidden_from_consumer_projections():
-    from app.domain.director_event.views import project_director_event
-
-    event = _event()
-    assert event.hook_pool
-    assert not event.hook_pool[0].consumed
-
-    stored = event.model_dump()
-    assert stored["hook_pool"]
-
-    projected = project_director_event(event)
-    assert "hook_sound" in projected
-    assert "intent" not in projected
-    assert "world_impact" not in projected
-
-
-def test_multiple_active_events_allowed_without_role_limit():
+def test_multiple_unresolved_events_can_be_stored_before_domain_gating():
     store = open_director_event_store()
-    first = _event_selection().to_event( turn_index=1, current_clock=WorldClock()
-    )
-    second = _event_selection().to_event( turn_index=2, current_clock=WorldClock()
-    )
+    first = make_event(turn_index=1)
+    second = make_event(turn_index=2)
     store.save(first)
     store.save(second)
 
-    assert first.stage == "hidden"
-    assert second.stage == "hidden"
+    assert first.stage == second.stage == "staged"
     assert len(store.list_active()) == 2
+    assert {event.event_id for event in store.list_staged()} == {
+        first.event_id,
+        second.event_id,
+    }
     store.close()
 
 
-def test_stage_transitions_and_hook_consumption():
+def test_stage_transitions_from_staged_to_active_to_resolved():
     store = open_director_event_store()
     event = _event()
     store.save(event)
 
-    assert store.set_stage(event.event_id, "engaged", turn_index=5)
-    engaged = store.get_by_id(event.event_id)
-    assert engaged is not None and engaged.stage == "engaged"
-
-    assert store.mark_hooks_consumed(
-        event.event_id,
-        ["hook_sound"],
-        turn_index=5,
-    )
-    consumed = store.get_by_id(event.event_id)
-    assert consumed is not None
-    assert {hook.hook_id for hook in consumed.hook_pool if hook.consumed} == {
-        "hook_sound"
-    }
-    assert {hook.hook_id for hook in consumed.hook_pool if not hook.consumed} == {
-        "hook_rumor"
-    }
+    assert store.set_stage(event.event_id, "active", turn_index=5)
+    active = store.get_by_id(event.event_id)
+    assert active is not None and active.stage == "active"
+    assert active.is_active()
 
     assert store.resolve_event(
         event.event_id,
@@ -157,134 +131,43 @@ def test_stage_transitions_and_hook_consumption():
     resolved = store.get_by_id(event.event_id)
     assert resolved is not None and resolved.stage == "resolved"
     assert resolved.resolved_turn == 6
+    assert not resolved.is_active()
     store.close()
 
 
-def test_world_impact_is_stored_but_not_applied_to_setting():
+def test_final_world_impact_is_stored_but_not_applied_to_setting():
     store = open_director_event_store()
     event = _event()
     store.save(event)
+    impact = WorldImpact(description="猎户带走了码头封存的一批物资。")
     store.resolve_event(
         event.event_id,
         turn_index=6,
         resolved_reason="猎户离开码头。",
+        final_world_impact=impact,
     )
 
+    resolved = store.get_by_id(event.event_id)
+    assert resolved is not None and resolved.final_world_impact == impact
     setting_store = open_world_setting_store()
     assert setting_store.count() == 0
     setting_store.close()
     store.close()
 
 
-def test_consuming_a_new_hook_does_not_reopen_previous_hook():
-    store = open_director_event_store()
-    event = _event()
-    store.save(event)
-
-    assert store.mark_hooks_consumed(
-        event.event_id,
-        ["hook_sound"],
-        turn_index=5,
-    )
-    assert store.mark_hooks_consumed(
-        event.event_id,
-        ["hook_rumor"],
-        turn_index=6,
-    )
-    persisted = store.get_by_id(event.event_id)
-    assert persisted is not None
-    assert {hook.hook_id for hook in persisted.hook_pool if hook.consumed} == {
-        "hook_sound",
-        "hook_rumor",
-    }
-    assert not any(not hook.consumed for hook in persisted.hook_pool)
-    store.close()
-
-
-def test_reconsuming_a_hook_preserves_original_consumed_turn():
-    store = open_director_event_store()
-    event = _event()
-    store.save(event)
-
-    assert store.mark_hooks_consumed(
-        event.event_id,
-        ["hook_sound"],
-        turn_index=5,
-    )
-    assert store.mark_hooks_consumed(
-        event.event_id,
-        ["hook_sound"],
-        turn_index=9,
-    )
-    persisted = store.get_by_id(event.event_id)
-    assert persisted is not None
-    hook_sound = next(
-        hook for hook in persisted.hook_pool if hook.hook_id == "hook_sound"
-    )
-    assert hook_sound.consumed is True
-    assert hook_sound.consumed_turn == 5
-    store.close()
-
-
-@pytest.mark.parametrize(("actor_keys", "additional_keys"), [
-    (["actor_1", "actor_1"], []),
-    ([], ["extra_1", "extra_1"]),
-    (["actor_1"], ["actor_1"]),
-])
-def test_selection_actor_roles_require_unique_keys_and_event_uses_bound_actors(
-    actor_keys, additional_keys,
-):
-    selection = _event_selection()
-    event = selection.to_event(
-        turn_index=3,
-        current_clock=WorldClock(),
-        actors=[DirectorActorRef(name="林澈"), DirectorActorRef(name="港务署")],
-    )
-    assert [actor.name for actor in event.actors] == ["林澈", "港务署"]
-
-    payload = selection.model_dump(mode="json")
-    payload["actor_roles"] = [
-        {"actor_key": key, "role_in_event": "调查"} for key in actor_keys
-    ]
-    payload["additional_npcs"] = [
-        {"actor_key": key, "role_in_event": "掩护"} for key in additional_keys
-    ]
-    with pytest.raises(ValidationError, match="duplicate actor_key"):
-        DirectorEventSelectionResult.model_validate(payload)
-
-
-def test_selection_rejects_duration_beyond_world_clock_limit():
-    payload = _event_selection().model_dump(mode="json")
-    payload["duration_phases"] = 141
-
-    with pytest.raises(ValidationError):
-        DirectorEventSelectionResult.model_validate(payload)
-
-
-def test_event_selector_output_requires_selected_setting_fact_ids():
-    from app.domain.director_event.schemas import DirectorEventSelectionOutput
-
-    payload = _event_selection().model_dump(
-        mode="json",
-        exclude={"selected_setting_fact_ids"},
-    )
-
-    with pytest.raises(ValidationError, match="selected_setting_fact_ids"):
-        DirectorEventSelectionOutput.model_validate(payload)
-
-
 def test_event_deadline_is_derived_from_required_current_clock():
-    event = _event_selection().to_event(
+    event = make_event_composition(duration_phases=7).to_event(
         turn_index=3,
         current_clock=WorldClock(day=4, phase="黄昏"),
+        actors=[],
+        source_setting_ids=[],
+        source_setting_fact_ids=[],
     )
 
     assert event.deadline_clock == WorldClock(day=5, phase="黄昏")
 
 
 def test_actor_role_rejects_blank_role_in_event():
-    from pydantic import ValidationError
-
     with pytest.raises(ValidationError):
         DirectorEventActorRole(
             actor_key="actor_1",
@@ -292,36 +175,112 @@ def test_actor_role_rejects_blank_role_in_event():
         )
 
 
-def test_event_selection_persists_conception():
-    event = _event_selection().to_event(
-        turn_index=3,
-        current_clock=WorldClock(),
+@pytest.mark.parametrize("obstacle_count", [1, 6])
+def test_composition_requires_two_to_five_active_obstacles(obstacle_count):
+    payload = make_event_composition().model_dump()
+    payload["active_obstacles"] = [f"障碍 {index}" for index in range(obstacle_count)]
+
+    with pytest.raises(ValidationError):
+        DirectorEventComposition.model_validate(payload)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("resolution_criteria", "封" * 81),
+        ("player_rewards", "赏" * 121),
+        ("failure_or_ignore_impact", "毁" * 121),
+    ],
+)
+def test_stakes_and_resolution_enforces_compact_bounds(field, value):
+    payload = make_event_composition().model_dump()
+    payload["stakes_and_resolution"][field] = value[:-1]
+    DirectorEventComposition.model_validate(payload)
+    payload["stakes_and_resolution"][field] = value
+    if field == "failure_or_ignore_impact":
+        from app.domain.director_event.schemas import StakesAndResolution
+        StakesAndResolution.model_validate(payload["stakes_and_resolution"])
+
+    with pytest.raises(ValidationError):
+        DirectorEventComposition.model_validate(payload)
+
+
+def test_event_design_conception_separates_prompt_target_from_hard_limit(monkeypatch):
+    from app.core.llm import MockLLM
+    from app.domain.director_event.design import (
+        CONCEPTION_HARD_LIMIT,
+        CONCEPTION_PROMPT_TARGET,
+        DirectorEventDesign,
+        DirectorEventDesigner,
     )
 
-    assert event.conception == "这是独立的长期世界活动。"
-    assert event.semantic_view()["conception"] == "这是独立的长期世界活动。"
+    captured = {}
+    conception_over_target = "构" * (CONCEPTION_PROMPT_TARGET + 15)
+    response = {
+        "current_story_direction": "主角停留在旅店准备赴约。",
+        "conception": conception_over_target,
+        "subject": "北口打手",
+        "actor_roles": [{"actor_key": "actor_1", "role_in_event": "现场拦阻"}],
+        "additional_npcs": [],
+        "conflict_core": "对方公开拦阻逼迫主角表态。",
+    }
+    mock = MockLLM()
+    mock.set_responses([json.dumps(response, ensure_ascii=False)])
+    gateway = mock.build_gateway()
+    original_run = gateway.run
+
+    def record(**kwargs):
+        captured["output_schema"] = json.loads(kwargs["input_data"]["output_schema_json"])
+        return original_run(**kwargs)
+
+    monkeypatch.setattr(gateway, "run", record)
+
+    result = DirectorEventDesigner(gateway).design(
+        input_data={
+            "event_mode": "contextual",
+            "core_memory_json": "{}",
+            "current_state_json": "{}",
+            "recent_summaries_json": "[]",
+            "settings_json": "[]",
+            "required_actors_json": json.dumps([{"actor_key": "actor_1"}]),
+            "events_json": "[]",
+            "director_guidance": "北口发生公开拦阻。",
+        }
+    )
+    assert result.conception == conception_over_target
+    assert captured["output_schema"]["properties"]["conception"]["maxLength"] == CONCEPTION_PROMPT_TARGET
+
+    DirectorEventDesign.model_validate({**response, "conception": "构" * CONCEPTION_HARD_LIMIT})
+    with pytest.raises(ValidationError):
+        DirectorEventDesign.model_validate({**response, "conception": "构" * (CONCEPTION_HARD_LIMIT + 1)})
 
 
-def test_legacy_event_without_conception_loads_with_empty_default():
-    from app.domain.director_event.schemas import DirectorEvent
-
-    payload = _event().model_dump(mode="json")
-    payload.pop("conception")
-
-    restored = DirectorEvent.model_validate(payload)
-
-    assert restored.conception == ""
-
-
-def test_player_event_projection_excludes_conception():
-    from app.domain.director_event.views import project_director_event
-
+def test_generation_view_separates_staged_entry_from_active_resolution():
     event = _event()
+    staged = generation_event_view(event)
+    assert staged["stage"] == "staged"
+    assert staged["entry_point"] == event.entry_point
+    assert "active_obstacles" not in staged
+    assert "resolution_criteria" not in staged
+    assert "stakes_and_resolution" not in staged
 
-    hidden = json.loads(project_director_event(event))
-    engaged = json.loads(
-        project_director_event(event, effective_stage="engaged")
-    )
+    active = generation_event_view(event.model_copy(update={"stage": "active"}))
+    assert active["stage"] == "active"
+    assert active["active_obstacles"] == event.active_obstacles
+    assert active["resolution_criteria"] == event.stakes_and_resolution.resolution_criteria
+    assert "entry_point" not in active
+    assert "failure_or_ignore_impact" not in json.dumps(active, ensure_ascii=False)
 
-    assert "conception" not in hidden
-    assert "conception" not in engaged
+
+def test_composer_view_exposes_rewards_and_only_staged_entry_point():
+    event = _event()
+    staged = composer_event_view(event)
+    assert staged["entry_point"] == event.entry_point
+    assert staged["player_rewards"] == event.stakes_and_resolution.player_rewards
+    assert "resolution_criteria" not in staged
+    assert "failure_or_ignore_impact" not in staged
+    assert "deadline_clock" not in staged
+
+    active = composer_event_view(event.model_copy(update={"stage": "active"}))
+    assert "entry_point" not in active
+    assert active["active_obstacles"] == event.active_obstacles

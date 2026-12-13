@@ -7,7 +7,6 @@ from app.domain.director_npc.schemas import DirectorNPCDraft, NPCCreationContext
 from app.domain.world_setting.schemas import WorldSetting
 
 from .design import DirectorEventDesign
-from .views import project_creation_settings
 
 
 class DirectorEventActorCreator:
@@ -29,13 +28,6 @@ class DirectorEventActorCreator:
         trace_id: str | None = None,
     ) -> dict[str, DirectorNPCDraft]:
         """Return newly created drafts by actor_key, without writing campaign state."""
-        settings = [
-            WorldSetting.model_validate(view)
-            for view in project_creation_settings(
-                [setting.director_view() for setting in settings],
-                design.selected_setting_fact_ids,
-            )
-        ]
         roles = {role.actor_key: role.role_in_event for role in design.actor_roles}
         if set(roles) != {actor["actor_key"] for actor in required_actors}:
             raise ValueError("actor_roles must cover exactly every required actor_key")

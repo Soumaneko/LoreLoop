@@ -23,14 +23,7 @@ def _expiry_inputs(
     core_memory: CoreMemory,
     scene_summaries: list[SceneSummary],
 ) -> dict:
-    event_views = []
-    for event in events:
-        view = event.semantic_view()
-        view["world_impact"] = (
-            event.world_impact.model_dump(mode="json")
-            if event.world_impact is not None else None
-        )
-        event_views.append(view)
+    event_views = [event.semantic_view() for event in events]
     return {
         "events_json": json.dumps(
             event_views,
@@ -46,7 +39,7 @@ def _expiry_inputs(
 
 
 class DirectorEventExpiryReviewer:
-    """判断已到期 engaged 事件的本轮参与情况及脱离后的最终影响。"""
+    """判断已到期 active 事件的本轮参与情况及脱离后的最终影响。"""
 
     def __init__(self, llm: LLMGateway):
         self.llm = llm
@@ -63,10 +56,10 @@ class DirectorEventExpiryReviewer:
         trace_id: str | None = None,
     ) -> DirectorEventExpiryBatch:
         if not events or any(
-            event.stage != "engaged" or not current_state.world_clock.has_reached(event.deadline_clock)
+            event.stage != "active" or not current_state.world_clock.has_reached(event.deadline_clock)
             for event in events
         ):
-            raise ValueError("expiry review requires due engaged Events")
+            raise ValueError("expiry review requires due active Events")
         inputs = _expiry_inputs(
             events=events,
             user_input=user_input,

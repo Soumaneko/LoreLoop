@@ -8,6 +8,7 @@ from app.domain.director_event.reviewer import (
 )
 from app.domain.director_event.schemas import (
     DirectorEvent,
+    WorldImpact,
     DirectorEventExpiryResult,
 )
 from app.domain.director_event.store import DirectorEventStore
@@ -22,54 +23,41 @@ class DirectorEventWorkflowResult(BaseModel):
     notes: list[str] = Field(default_factory=list)
 
 
-def consume_used_event_hooks(
+def activate_used_events(
     *, materials: list[DirectorStageMaterial], used_resource_ids: list[str],
     turn_index: int, store: DirectorEventStore,
-) -> list[dict[str, str]]:
-    """Map accepted Composer receipts back to their admitted Hooks."""
-    used = set(used_resource_ids)
-    hooks_by_resource: dict[str, set[tuple[str, str]]] = {}
+) -> list[str]:
+    activated = []
     for material in materials:
-        if material.kind != "event" or material.resource_id not in used:
+        if material.kind != "event" or material.resource_id not in used_resource_ids:
             continue
-        event_id = material.payload.get("event_id")
-        hook_id = (material.payload.get("hook") or {}).get("hook_id")
-        if event_id and hook_id:
-            hooks_by_resource.setdefault(material.resource_id, set()).add((event_id, hook_id))
-
-    consumed = []
-    for hooks in hooks_by_resource.values():
-        # Legacy event-level receipts cannot distinguish multiple admitted Hooks.
-        if len(hooks) != 1:
+        if material.payload.get("event_id") != material.resource_id:
             continue
-        event_id, hook_id = next(iter(hooks))
-        event = store.get_by_id(event_id)
-        if event is None or not event.is_active():
-            continue
-        if not any(hook.hook_id == hook_id and not hook.consumed for hook in event.hook_pool):
-            continue
-        store.mark_hooks_consumed(event_id, [hook_id], turn_index=turn_index)
-        consumed.append({"event_id": event_id, "hook_id": hook_id})
-    return consumed
+        event = store.get_by_id(material.resource_id)
+        if event and event.stage == "staged" and store.set_stage(
+            event.event_id, "active", turn_index=turn_index,
+        ):
+            activated.append(event.event_id)
+    return activated
 
 
-def resolve_expired_hidden_events(
+def resolve_expired_staged_events(
     *, current_clock: WorldClock, turn_index: int, store: DirectorEventStore,
 ) -> list[str]:
     resolved = []
-    for event in store.list_hidden():
+    for event in store.list_staged():
         if event.created_turn >= turn_index or not current_clock.has_reached(event.deadline_clock):
             continue
         if store.resolve_event(
             event.event_id, turn_index=turn_index,
-            resolved_reason="事件在潜伏期到期，按无人干预结果结算。",
-            final_world_impact=event.world_impact,
+            resolved_reason="事件在切入前到期，按无人干预结果结算。",
+            final_world_impact=WorldImpact(description=event.stakes_and_resolution.failure_or_ignore_impact),
         ):
             resolved.append(event.event_id)
     return resolved
 
 
-def expire_engaged_events_workflow(
+def expire_active_events_workflow(
     *,
     due_events: list[DirectorEvent],
     user_input: str,

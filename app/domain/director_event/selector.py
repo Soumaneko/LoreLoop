@@ -1,3 +1,4 @@
+import hashlib
 import json
 
 from app.domain.core_memory.schemas import CoreMemory
@@ -9,28 +10,19 @@ from app.domain.views import (
     project_scene_summaries,
 )
 
-from .schemas import DirectorEvent
+from .schemas import DirectorEvent, EventMode
 
 
-def _event_list_view(event: DirectorEvent) -> dict:
-    view = {
-        "stage": event.stage,
-        "title": event.title,
-        "conception": event.conception,
-        "subject": event.subject,
-        "intent": event.intent,
-        "plan": event.plan,
-        "current_situation": event.semantic_view()["current_situation"],
-        "actors": [actor.name for actor in event.actors],
-    }
-    if event.stage == "resolved":
-        view["resolved_reason"] = event.resolved_reason
-        view["final_world_impact"] = (
-            event.final_world_impact.model_dump(mode="json")
-            if event.final_world_impact is not None
-            else None
-        )
-    return view
+def recent_resolved_events(events: list[DirectorEvent]) -> list[dict]:
+    resolved = sorted(
+        (event for event in events if event.stage == "resolved"),
+        key=lambda event: event.resolved_turn or 0, reverse=True,
+    )
+    return [
+        {"title": event.title, "subject": event.subject, "conflict_core": event.conflict_core,
+         "resolved_reason": event.resolved_reason, "resolved_turn": event.resolved_turn}
+        for event in resolved[:3]
+    ]
 
 
 def _used_fact_ids_by_setting(
@@ -45,73 +37,39 @@ def _used_fact_ids_by_setting(
     return used
 
 
-def event_eligible_setting_ids(
-    settings: list[WorldSetting],
-    events: list[DirectorEvent],
-) -> set[str]:
+def hidden_fact_id(content: str) -> str:
+    # Editing or reordering other facts must not change what was consumed.
+    return "fact_" + hashlib.sha256(content.encode()).hexdigest()[:16]
+
+
+def unused_hidden_facts(
+    settings: list[WorldSetting], events: list[DirectorEvent],
+) -> dict[str, dict[str, str]]:
     used = _used_fact_ids_by_setting(events)
-    eligible: set[str] = set()
+    available = {}
     for setting in settings:
-        fact_count = len(setting.public_facts) + len(setting.hidden_facts)
-        current_fact_ids = {
-            f"fact_{index}"
-            for index in range(1, fact_count + 1)
-        }
-        if current_fact_ids - used.get(setting.setting_id, set()):
-            eligible.add(setting.setting_id)
-    return eligible
+        facts = {hidden_fact_id(text): text for text in setting.hidden_facts}
+        for fact_id in used.get(setting.setting_id, ()):
+            facts.pop(fact_id, None)
+        if facts:
+            available[setting.setting_id] = facts
+    return available
 
 
-def _setting_fact_view(
-    setting: WorldSetting,
-    *,
-    used_fact_ids: set[str],
-) -> dict:
-    view = setting.director_view()
-    next_id = 1
-    for field_name in ("public_facts", "hidden_facts"):
-        facts = []
-        for content in view[field_name]:
-            fact_id = f"fact_{next_id}"
-            next_id += 1
-            fact = {"content": content}
-            if fact_id not in used_fact_ids:
-                fact["fact_id"] = fact_id
-            facts.append(fact)
-        view[field_name] = facts
-    return view
+def event_eligible_setting_ids(
+    settings: list[WorldSetting], events: list[DirectorEvent],
+) -> set[str]:
+    return set(unused_hidden_facts(settings, events))
 
 
 def build_event_creation_inputs(
-    *, events: list[DirectorEvent], current_state: CurrentState,
-    core_memory: CoreMemory, recent_summaries: list[SceneSummary] | None = None,
-    settings: list[WorldSetting] | None = None,
-    required_actors: list[dict] | None = None, guidance: str | None = None,
+    *, recent_events: list[dict], current_state: CurrentState, core_memory: CoreMemory,
+    recent_summaries: list[SceneSummary], setting: WorldSetting, event_mode: EventMode,
+    required_actors: list[dict], guidance: str,
 ) -> dict:
-    required_actors = required_actors or []
-    settings = settings or []
-    if len(settings) != 1:
-        raise ValueError("event selection requires exactly one Setting")
-    used_fact_ids = _used_fact_ids_by_setting(events)
-    setting_views = [
-        _setting_fact_view(
-            setting,
-            used_fact_ids=used_fact_ids.get(setting.setting_id, set()),
-        )
-        for setting in settings
-    ]
-    available_fact_ids = {
-        fact["fact_id"]
-        for setting in setting_views
-        for field_name in ("public_facts", "hidden_facts")
-        for fact in setting[field_name]
-        if "fact_id" in fact
-    }
-    if not available_fact_ids:
-        raise ValueError("selected Setting has no unused facts")
     input_data = {
         "events_json": json.dumps(
-            [_event_list_view(event) for event in events],
+            recent_events,
             ensure_ascii=False,
             indent=2,
         ),
@@ -119,7 +77,7 @@ def build_event_creation_inputs(
         "core_memory_json": core_memory.model_dump_json(indent=2),
         "recent_summaries_json": project_scene_summaries(recent_summaries or []),
         "settings_json": json.dumps(
-            setting_views,
+            [setting.director_view()],
             ensure_ascii=False,
             indent=2,
         ),
@@ -128,6 +86,7 @@ def build_event_creation_inputs(
             ensure_ascii=False,
             indent=2,
         ),
-        "director_guidance": guidance or "",
+        "director_guidance": guidance,
+        "event_mode": event_mode,
     }
     return input_data

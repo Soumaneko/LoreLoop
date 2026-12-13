@@ -13,24 +13,24 @@ from app.domain.director_npc.schemas import DirectorNPCDraft
 from .design import DirectorEventDesign
 from app.domain.current_state.schemas import WorldClock
 
-from .schemas import MAX_ACTIVE_EVENT_FACTS, DirectorActorRef, DirectorEvent, DirectorEventFact, EventHook, WorldImpact, limit_active_event_facts
-from .views import project_creation_settings
+from .schemas import DirectorActorRef, DirectorEvent, DirectorEventFact, StakesAndResolution
+
+
+class CompositionStakes(StakesAndResolution):
+    failure_or_ignore_impact: str = Field(min_length=1, max_length=120)
 
 
 class DirectorEventComposition(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    conception: str = Field(min_length=1, max_length=800)
     subject: str = Field(min_length=1)
-    current_situation: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1)
-    intent: str = Field(min_length=1)
-    plan: str = Field(min_length=1)
-    macro_intent: str = Field(min_length=1)
-    hook_pool: list[EventHook] = Field(min_length=1)
-    world_impact: WorldImpact
+    conflict_core: str = Field(min_length=1)
+    entry_point: str = Field(min_length=1)
+    active_obstacles: list[Annotated[str, Field(min_length=1)]] = Field(min_length=2, max_length=5)
+    pre_entry_facts: list[Annotated[str, Field(min_length=1)]] = Field(max_length=4)
+    stakes_and_resolution: CompositionStakes
     title: str = Field(min_length=1)
     duration_phases: int = Field(ge=1, le=140)
-
 
     def to_event(
         self, *, turn_index: int, current_clock: WorldClock,
@@ -41,11 +41,11 @@ class DirectorEventComposition(BaseModel):
         pinned = set(pinned_fact_indices)
         facts = [
             DirectorEventFact(fact=fact, pinned=index in pinned)
-            for index, fact in enumerate(self.current_situation)
+            for index, fact in enumerate(self.pre_entry_facts)
         ]
         return DirectorEvent(
-            **self.model_dump(exclude={"current_situation", "duration_phases"}),
-            current_situation=limit_active_event_facts(facts),
+            **self.model_dump(exclude={"pre_entry_facts", "duration_phases"}),
+            current_situation=facts,
             actors=actors,
             source_setting_ids=source_setting_ids,
             source_setting_fact_ids=source_setting_fact_ids,
@@ -95,29 +95,17 @@ class DirectorEventComposer:
             for role in design.additional_npcs
         )
 
-        def validate_fact_count(result: DirectorEventComposition) -> None:
-            if len(result.current_situation) > MAX_ACTIVE_EVENT_FACTS:
-                raise ValueError(f"current_situation may contain at most {MAX_ACTIVE_EVENT_FACTS} facts")
-
         return cast(
             DirectorEventComposition,
             self.llm.run(
                 task="director_event_compose",
                 input_data={
                     **input_data,
-                    "settings_json": json.dumps(
-                        project_creation_settings(
-                            json.loads(input_data["settings_json"]),
-                            design.selected_setting_fact_ids,
-                        ),
-                        ensure_ascii=False, indent=2,
-                    ),
                     "event_design_json": design.model_dump_json(indent=2),
                     "actors_json": json.dumps(actors, ensure_ascii=False, indent=2),
                     "output_schema_json": schema_json(DirectorEventComposition),
                 },
                 output_schema=DirectorEventComposition,
-                output_validator=validate_fact_count,
                 temperature=0.3,
                 trace_id=trace_id,
             ),

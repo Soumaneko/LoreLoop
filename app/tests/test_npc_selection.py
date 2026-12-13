@@ -1,15 +1,15 @@
 import pytest
 
 from app.domain.context_facts.schemas import ContextHistoryEvidenceSet, RetrievedContext, RetrievedExcerpt
-from app.domain.current_state import WorldClock
 from app.domain.director import DirectorResourceRef
-from app.domain.director_event.schemas import DirectorActorRef, DirectorEvent
+from app.domain.director_event.schemas import DirectorActorRef
 from app.domain.npc_profile.schemas import NPCProfile
 from app.domain.npc_profile.selection import (
     merge_profile_selections,
     select_profiles_by_active_events,
     select_profiles_by_retrieved_context,
 )
+from app.tests.factories.director import make_event
 from app.tests.factories.stores import open_npc_profile_store
 
 
@@ -34,9 +34,8 @@ def test_active_event_actors_resolve_ids_names_and_promoted_drafts():
         NPCProfile(name="柴行简"), NPCProfile(name="林澈"),
         NPCProfile(name="江蓠", source_director_npc_id="draft-1"), NPCProfile(name="无关路人"),
     ]
-    active = DirectorEvent(
-        title="商路封锁", subject="河务署", intent="控制渡河通道", method="封锁旧桥",
-        macro_intent="改变商路格局", deadline_clock=WorldClock(), created_turn=1, updated_turn=1,
+    active = make_event(
+        title="商路封锁",
         actors=[
             DirectorActorRef(name=profiles[0].name, ref=DirectorResourceRef(kind="npc", resource_id=profiles[0].npc_id)),
             DirectorActorRef(name=profiles[1].name),

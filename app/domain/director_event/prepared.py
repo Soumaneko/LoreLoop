@@ -1,13 +1,7 @@
-"""Prepared Event templates that stay dormant until the Director activates one.
-
-A prepared Event stores a complete ``DirectorEventComposition`` plus the actors
-and Setting references resolved when the template is authored. It has no
-runtime stage, no absolute deadline, and does not occupy Setting facts until it
-is activated into a real ``DirectorEvent``.
-"""
+"""Authored preset templates activated in preset order after cooldown."""
 
 from functools import partial
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -15,8 +9,78 @@ from app.core.ids import new_hex_id
 from app.core.time import utc_now
 from app.domain.current_state.schemas import WorldClock
 
-from .composition import DirectorEventComposition
-from .schemas import MAX_ACTIVE_EVENT_FACTS, DirectorActorRef, DirectorEvent
+from .schemas import (
+    MAX_ACTIVE_EVENT_FACTS, DirectorActorRef, DirectorEvent, DirectorEventFact,
+    WorldImpact, limit_active_event_facts,
+)
+
+
+class PresetHook(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    hook_id: str = Field(min_length=1, max_length=80, pattern=r"^[\w.-]+$")
+    kind: Literal["auditory", "visual", "rumor", "item", "environment"]
+    content: str = Field(min_length=1, max_length=1200)
+    trigger_anchors: list[Annotated[str, Field(min_length=1, max_length=1200)]] = Field(min_length=1, max_length=20)
+
+
+def authored_situation(data: dict) -> dict:
+    # shortcut: v1 openings have no explicit rewards, remove this mapping at preset rebuild.
+    return dict(
+        conflict_core=data["macro_intent"], entry_point=data["hook_pool"][0]["content"],
+        active_obstacles=[data["intent"], data["plan"]],
+        stakes_and_resolution={
+            "resolution_criteria": "局部冲突结束或事件主体已无法继续推进计划。",
+            "player_rewards": "依照已发生的实际结果，不额外预设奖励。",
+            "failure_or_ignore_impact": data["world_impact"]["description"],
+        },
+    )
+
+
+def bundled_event(data: dict, settings) -> DirectorEvent:
+    if data.get("stage") != "hidden":
+        return DirectorEvent.model_validate(data)
+    from .selector import hidden_fact_id
+
+    setting, = settings
+    ids = {
+        f"fact_{index}": hidden_fact_id(text)
+        for index, text in enumerate(setting.hidden_facts, start=len(setting.public_facts) + 1)
+    }
+    return DirectorEvent.model_validate({
+        **{k: v for k, v in data.items() if k in DirectorEvent.model_fields},
+        **authored_situation(data), "stage": "staged",
+        "source_setting_fact_ids": [ids[key] for key in data["source_setting_fact_ids"]],
+    })
+
+
+class AuthoredEventComposition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1)
+    conception: str = Field(min_length=1, max_length=800)
+    subject: str = Field(min_length=1)
+    intent: str = Field(min_length=1)
+    plan: str = Field(min_length=1)
+    macro_intent: str = Field(min_length=1)
+    current_situation: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1)
+    hook_pool: list[PresetHook] = Field(min_length=1, max_length=20)
+    world_impact: WorldImpact
+    duration_phases: int = Field(ge=1, le=140)
+
+    def to_event(self, *, turn_index, current_clock, actors, source_setting_ids,
+                 source_setting_fact_ids, pinned_fact_indices=()) -> DirectorEvent:
+        return DirectorEvent(
+            title=self.title, subject=self.subject, **authored_situation(self.model_dump()),
+            current_situation=limit_active_event_facts([
+                DirectorEventFact(fact=text, pinned=index in pinned_fact_indices)
+                for index, text in enumerate(self.current_situation)
+            ]),
+            actors=actors, source_setting_ids=source_setting_ids,
+            source_setting_fact_ids=source_setting_fact_ids,
+            deadline_clock=current_clock.advance_phase(self.duration_phases),
+            created_turn=turn_index, updated_turn=turn_index,
+        )
 
 
 _new_id = partial(new_hex_id, prefix="prepared_event", length=12)
@@ -26,7 +90,7 @@ class PreparedEvent(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     template_id: str = Field(default_factory=_new_id)
-    event: DirectorEventComposition
+    event: AuthoredEventComposition
     actors: list[DirectorActorRef] = Field(default_factory=list)
     source_setting_ids: list[str] = Field(default_factory=list, max_length=4)
     source_setting_fact_ids: list[str] = Field(default_factory=list, max_length=8)
@@ -64,7 +128,7 @@ class PreparedEvent(BaseModel):
     @classmethod
     def from_composition(
         cls,
-        event: DirectorEventComposition,
+        event: AuthoredEventComposition,
         *,
         actors: list[DirectorActorRef] | None = None,
         source_setting_ids: list[str] | None = None,
@@ -111,19 +175,3 @@ class PreparedEvent(BaseModel):
             source_setting_ids=list(self.source_setting_ids),
             source_setting_fact_ids=list(self.source_setting_fact_ids),
         )
-
-    def candidate_view(self) -> dict:
-        """Private Director-facing candidate with the stable template id."""
-        composition = self.event
-        return {
-            "template_id": self.template_id,
-            "title": composition.title,
-            "conception": composition.conception,
-            "intent": composition.intent,
-            "actors": [actor.name for actor in self.actors],
-            "trigger_anchors": list(dict.fromkeys(
-                anchor for hook in composition.hook_pool for anchor in hook.trigger_anchors
-            )),
-            "source_setting_ids": list(self.source_setting_ids),
-            "activation_hint": self.activation_hint,
-        }

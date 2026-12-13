@@ -11,6 +11,7 @@ from app.domain.core_memory.schemas import CoreMemory
 from app.domain.current_state.schemas import CurrentState
 from app.domain.npc_profile.schemas import NPCProfile
 
+from .views import updater_event_view
 from .schemas import MAX_ACTIVE_EVENT_FACTS, DirectorEvent, DirectorEventFact, limit_active_event_facts
 
 
@@ -70,7 +71,7 @@ class DirectorEventFactUpdater:
         return cast(DirectorEventFactUpdate, self.llm.run(
             task="director_event_update",
             input_data={
-                "event_json": json.dumps(event.semantic_view(), ensure_ascii=False, indent=2),
+                "event_json": json.dumps(updater_event_view(event), ensure_ascii=False, indent=2),
                 "scene_text": scene_text,
                 "scene_facts_json": json.dumps(scene_facts, ensure_ascii=False, indent=2),
                 "user_input": user_input,

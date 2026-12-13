@@ -20,7 +20,6 @@ SUPPORTED_SCHEMA_VERSIONS = {
     "director_npc": 5,
     "npc_profile": 9,
     "prepared_event": 1,
-    "event_creative_decks": 1,
     "scene_summary": 1,
     "short_term_memory": 5,
     "world_setting": WORLD_SETTING_SCHEMA_VERSION,

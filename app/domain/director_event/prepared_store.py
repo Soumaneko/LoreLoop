@@ -53,14 +53,14 @@ class PreparedEventStore:
     def list_all(self) -> list[PreparedEvent]:
         rows = self._conn.execute(
             "SELECT * FROM prepared_events "
-            "ORDER BY created_at ASC, template_id ASC"
+            "ORDER BY created_at ASC, rowid ASC"
         ).fetchall()
         return [self._from_row(row) for row in rows]
 
     def list_available(self) -> list[PreparedEvent]:
         rows = self._conn.execute(
             "SELECT * FROM prepared_events WHERE used_turn IS NULL "
-            "ORDER BY created_at ASC, template_id ASC"
+            "ORDER BY created_at ASC, rowid ASC"
         ).fetchall()
         return [self._from_row(row) for row in rows]
 

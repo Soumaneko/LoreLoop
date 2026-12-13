@@ -1,4 +1,3 @@
-import json
 import sqlite3
 from contextlib import closing
 
@@ -7,17 +6,13 @@ import pytest
 from app.domain.core_memory import CoreMemory
 from app.domain.current_state import WorldClock
 from app.domain.director.confirmation import DirectorConfirmationExecutor
-from app.domain.director_event.composition import DirectorEventComposition
+from app.domain.director_event.prepared import AuthoredEventComposition, PresetHook
 from app.domain.director_event.prepared import PreparedEvent
 from app.domain.director_event.prepared_store import PreparedEventStore
-from app.domain.director.schemas import DirectorResourceRef
 from app.domain.director_event.schemas import (
     MAX_ACTIVE_EVENT_FACTS,
-    DirectorActorRef,
-    EventHook,
     WorldImpact,
 )
-from app.domain.npc_profile.schemas import NPCProfile
 from app.domain.world_setting import WorldSetting
 from app.runtime.campaign_migration import (
     ensure_campaign_database,
@@ -25,16 +20,13 @@ from app.runtime.campaign_migration import (
 )
 from app.runtime.paths import CampaignPaths
 from app.runtime.uow import CampaignUnitOfWork
-from app.graph import confirmation_graph
-from app.tests.test_turn_confirmation import _prepare_persistence_test
 from app.tests.factories.director import (
     ScriptedDirectorGateway,
     make_current_state,
-    make_director_npc,
 )
 
 
-def make_composition(**changes) -> DirectorEventComposition:
+def make_composition(**changes) -> AuthoredEventComposition:
     values = {
         "conception": "港口旧案背后的隐秘货路。",
         "subject": "旧盐仓",
@@ -43,7 +35,7 @@ def make_composition(**changes) -> DirectorEventComposition:
         "plan": "趁夜转移货物并抹去账目。",
         "macro_intent": "走私网络试图继续控制港口夜路。",
         "hook_pool": [
-            EventHook(
+            PresetHook(
                 hook_id="hook_wheels",
                 kind="rumor",
                 content="港口有人议论夜里的车轮声。",
@@ -55,7 +47,7 @@ def make_composition(**changes) -> DirectorEventComposition:
         "duration_phases": 3,
     }
     values.update(changes)
-    return DirectorEventComposition(**values)
+    return AuthoredEventComposition(**values)
 
 
 def seed_setting(stores, *, public_facts=None, hidden_facts=None) -> WorldSetting:
@@ -122,16 +114,6 @@ def run_executor(stores, gateway, *, turn_index=2, world_clock=None):
     return executor, decision, executions
 
 
-def available_skill_names(gateway) -> set[str]:
-    payload = json.loads(gateway.input_data[0]["available_skills_json"])
-    return {skill["name"] for skill in payload}
-
-
-def observation_resources(gateway) -> dict:
-    observation = json.loads(gateway.input_data[0]["director_observation_json"])
-    return observation["resources"]
-
-
 def test_old_database_and_snapshot_without_prepared_table_are_optional(tmp_path):
     paths = CampaignPaths.from_data_dir(tmp_path / "save")
     assert ensure_campaign_database(paths) == "created"
@@ -186,202 +168,53 @@ def test_prepared_event_is_validated_when_read(tmp_path, damage):
             stores.prepared_event.get_by_id(template_id)
 
 
-@pytest.mark.parametrize("turn_index", [0, 1])
-def test_prepared_pool_only_registers_activate_from_turn_one(tmp_path, turn_index):
+def test_prepared_events_follow_author_order_before_planning(tmp_path):
+    from app.domain.director.log import assemble_director_log_entry
+
     stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
     setting = seed_setting(stores)
-    template = seed_template(
-        stores,
-        setting=setting,
-        source_setting_fact_ids=["fact_1"],
-    )
-    gateway = ScriptedDirectorGateway(
-        decision={"reasoning": "本轮无需导演介入。", "requests": []},
-    )
+    from app.domain.director_event.selector import hidden_fact_id
 
-    _, decision, executions = run_executor(
-        stores, gateway, turn_index=turn_index,
-    )
-
-    names = available_skill_names(gateway)
-    assert executions.executions == []
-    if turn_index >= 1:
-        assert "activate_prepared_event" in names
-        assert "create_event" not in names
-        [candidate] = observation_resources(gateway)["prepared_events"]
-        assert candidate["template_id"] == template.template_id
-        assert candidate["title"] == "夜盐仓"
-        assert candidate["activation_hint"] == "玩家调查夜间异动时启用。"
-    else:
-        assert "activate_prepared_event" not in names
-        assert "create_event" in names
-
-
-def test_confirmed_activation_restores_template_and_same_deadline_on_undo_redo(campaign_runtime, monkeypatch):
-    runtime, pending = _prepare_persistence_test(monkeypatch)
-    with runtime.uow(write=True) as stores:
-        template = seed_template(stores)
-    gateway = ScriptedDirectorGateway(decision={
-        "reasoning": "本轮玩家靠近事件现场。",
-        "requests": [{
-            "request_id": "activate", "skill": "activate_prepared_event",
-            "arguments": {"template_id": template.template_id},
-            "guidance": "现在启用备用事件。",
-        }],
+    first = seed_template(stores, setting=setting,
+                          source_setting_fact_ids=[hidden_fact_id(setting.hidden_facts[0])])
+    # Equal timestamps and reverse ID order exercise preset insertion order.
+    second = first.model_copy(update={
+        "template_id": "aaa", "event": make_composition(title="第二条"),
+        "source_setting_fact_ids": [],
     })
-    monkeypatch.setattr(type(runtime.services), "gateway", lambda *args, **kwargs: gateway)
-    computed_wave = confirmation_graph.stream_confirmation_graph
-
-    def wave_with_director(graph, state):
-        yield from computed_wave(graph, state)
-        if graph is confirmation_graph.build_confirmation_director_graph():
-            yield from confirmation_graph.merge_confirmation_node_update(
-                state, confirmation_graph.director_agent_confirm_node(state),
-            )
-
-    monkeypatch.setattr(confirmation_graph, "stream_confirmation_graph", wave_with_director)
-    list(confirmation_graph.confirm_stream(pending.turn_id))
-    with runtime.uow() as stores:
-        event, = stores.director_event.list_active()
-        assert not stores.prepared_event.list_available()
-
-    runtime.undo()
-    with runtime.uow() as stores:
-        assert not stores.director_event.list_active()
-        assert stores.prepared_event.list_available()[0].template_id == template.template_id
-
-    runtime.redo()
-    with runtime.uow() as stores:
-        restored, = stores.director_event.list_active()
-        assert (restored.event_id, restored.deadline_clock) == (event.event_id, event.deadline_clock)
-        assert not stores.prepared_event.list_available()
-
-
-def test_activation_consumes_template_and_creates_hidden_event(tmp_path):
-    stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
-    source_fact = "白天有盐工进出"
-    other_fact = "仓门每天黄昏上锁"
-    setting = seed_setting(stores, public_facts=[source_fact, other_fact])
-    draft = make_director_npc()
-    with stores.director_npc as store:
-        store.save(draft)
-    promoted = NPCProfile(
-        name=draft.name,
-        role="新职务",
-        source_director_npc_id=draft.draft_id,
-    )
-    with stores.npc_profile as store:
-        store.upsert(promoted)
-    template = seed_template(
-        stores,
-        setting=setting,
-        actors=[
-            DirectorActorRef(
-                name=draft.name,
-                ref=DirectorResourceRef(
-                    kind="npc",
-                    resource_id=draft.draft_id,
-                ),
-            )
-        ],
-        source_setting_fact_ids=["fact_1"],
-        source_fact_texts={"fact_1": source_fact},
-    )
-    with stores.world_setting as store:
-        store.update(setting.model_copy(update={"public_facts": [other_fact, source_fact]}))
-    clock = WorldClock(day=2, phase="清晨")
-    gateway = ScriptedDirectorGateway(decision={
-        "reasoning": "备用事件的触发时机已经出现。",
-        "requests": [{
-            "request_id": "activate_1",
-            "skill": "activate_prepared_event",
-            "arguments": {"template_id": template.template_id},
-            "guidance": "主角靠近旧盐仓时启用该备用事件。",
-        }],
-    })
-
-    _, decision, executions = run_executor(
-        stores, gateway, turn_index=2, world_clock=clock,
-    )
-
-    output = executions.executions[0].output
-    assert output["template_id"] == template.template_id
-    with stores.director_event as store:
-        event = store.get_by_id(output["event_id"])
-    assert event is not None
-    assert event.stage == "hidden"
-    assert event.deadline_clock == clock.advance_phase(3)
-    assert event.title == "夜盐仓"
-    assert event.source_setting_ids == [setting.setting_id]
-    assert event.source_setting_fact_ids == ["fact_2"]
-    [actor] = event.actors
-    assert actor.ref is not None
-    assert actor.ref.resource_id == promoted.npc_id
-    assert actor.name == promoted.name
-
-    with stores.prepared_event as store:
-        saved = store.get_by_id(template.template_id)
-        assert store.list_available() == []
-    assert saved is not None
-    assert saved.used_turn == 2
-    assert saved.used_event_id == event.event_id
-    assert saved.source_fact_texts == {"fact_2": source_fact}
-    assert "create_event" not in available_skill_names(gateway)
-
-
-@pytest.mark.parametrize("case", ["empty", "exhausted", "missing_setting", "replaced_fact"])
-def test_pool_exhaustion_or_invalid_templates_fall_back_to_create_event(
-    tmp_path, case,
-):
-    stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
-    setting = seed_setting(stores)
-    if case == "exhausted":
-        template = seed_template(
-            stores, setting=setting, source_setting_fact_ids=["fact_1"],
-        )
-        with stores.prepared_event as store:
-            store.save(template.mark_used(
-                turn_index=1, event_id="director_event_used",
-            ))
-    elif case == "missing_setting":
-        seed_template(
-            stores,
-            source_setting_ids=["setting_missing"],
-            source_setting_fact_ids=["fact_1"],
-        )
-    elif case == "replaced_fact":
-        seed_template(
-            stores, setting=setting, source_setting_fact_ids=["fact_1"],
-            source_fact_texts={"fact_1": setting.public_facts[0]},
-        )
-        with stores.world_setting as store:
-            store.update(setting.model_copy(update={"public_facts": ["盐工久未到访"]}))
-    gateway = ScriptedDirectorGateway(
-        decision={"reasoning": "本轮无需导演介入。", "requests": []},
-    )
-
-    executor, _, _ = run_executor(stores, gateway, turn_index=2)
-
-    names = available_skill_names(gateway)
-    assert "create_event" in names
-    assert "activate_prepared_event" not in names
-    if case in {"missing_setting", "replaced_fact"}:
-        assert any(
-            warning.code == "prepared_event_unavailable"
-            for warning in executor.last_warnings
-        )
-        assert observation_resources(gateway)["prepared_events"] == []
+    stores.prepared_event.save(second)
+    gateway = ScriptedDirectorGateway(decision={"reasoning": "无需干预。", "requests": []})
+    for turn, template in [(1, first), (4, second)]:
+        _, decision, executions = run_executor(stores, gateway, turn_index=turn)
+        assert not gateway.tasks and not decision.requests
+        execution, = executions.executions
+        event = stores.director_event.get_by_id(execution.output["event_id"])
+        assert event.stage == "staged" and event.title == template.event.title
+        used = stores.prepared_event.get_by_id(template.template_id)
+        assert (used.used_turn, used.used_event_id) == (turn, event.event_id)
+        entry = assemble_director_log_entry(turn_index=turn, phase="confirmation",
+                                            decision=decision, stores=stores, executions=executions)
+        stores.director_log.save_entries([entry])
+        assert event.title in stores.director_log.recent()[0]["measures"]
+        if turn == 1:
+            stores.director_event.resolve_event(event.event_id, turn_index=2,
+                                               resolved_reason="结束", final_world_impact=None)
+            cooldown = ScriptedDirectorGateway(decision=gateway.decision)
+            run_executor(stores, cooldown, turn_index=3)
+            assert cooldown.tasks == ["director_agent_decide_confirmation"]
+            assert [t.template_id for t in stores.prepared_event.list_available()] == ["aaa"]
+    assert not stores.prepared_event.list_available()
 
 
 def test_prepared_event_stays_dormant_and_does_not_consume_setting_facts(tmp_path):
-    from app.domain.director_event.selector import event_eligible_setting_ids
-    from app.domain.director_event.workflows import resolve_expired_hidden_events
+    from app.domain.director_event.selector import event_eligible_setting_ids, hidden_fact_id
+    from app.domain.director_event.workflows import resolve_expired_staged_events
 
     stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
     setting = seed_setting(
         stores,
         public_facts=["白天有盐工进出"],
-        hidden_facts=[],
+        hidden_facts=["夜间仍有货车停靠"],
     )
     template = seed_template(
         stores,
@@ -389,12 +222,13 @@ def test_prepared_event_stays_dormant_and_does_not_consume_setting_facts(tmp_pat
         source_setting_fact_ids=["fact_1"],
     )
 
+    template.source_setting_fact_ids = [hidden_fact_id(setting.hidden_facts[0])]
     assert event_eligible_setting_ids(
         [setting], stores.director_event.list_all(),
     ) == {setting.setting_id}
     active_event = template.to_event(turn_index=1, current_clock=WorldClock())
     assert event_eligible_setting_ids([setting], [active_event]) == set()
-    assert resolve_expired_hidden_events(
+    assert resolve_expired_staged_events(
         current_clock=WorldClock(day=9, phase="深夜"),
         turn_index=9,
         store=stores.director_event,

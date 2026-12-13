@@ -11,7 +11,7 @@ from app.domain.context_facts.schemas import (
 )
 from app.domain.current_state import CurrentState
 from app.domain.world_setting import WorldSettingStore
-from app.domain.world_setting.schemas import setting_match_terms
+from app.domain.world_setting.schemas import WorldSetting, setting_match_terms
 
 
 class SettingRetriever:
@@ -35,6 +35,20 @@ class SettingRetriever:
         limit: int = 4,
     ) -> SettingSelection:
         settings = self.store.list_all()
+        matches = self.score_settings(
+            settings, user_input=user_input, current_state=current_state,
+            search_plan=search_plan, npcs=npcs, focus_npc_terms=focus_npc_terms,
+        )
+        matches = [match for match in matches if match.score > 0]
+        matches.sort(key=lambda match: (match.score, match.setting_id), reverse=True)
+        return SettingSelection(settings=matches[:limit], active_count=len(settings))
+
+    @staticmethod
+    def score_settings(
+        settings: Sequence[WorldSetting], *, user_input: str, current_state: CurrentState,
+        search_plan: ContextSearchPlan, npcs: Sequence[ContextNPC],
+        focus_npc_terms: Sequence[str] = (),
+    ) -> list[SettingMatch]:
         user_text = user_input.casefold()
         location = current_state.scene.location.strip().casefold()
         participant_terms = {
@@ -110,15 +124,6 @@ class SettingRetriever:
                 if _links_to_setting(npc, setting.setting_id, name)
             )
             matched_participants.difference_update(matched_focus_npcs)
-            if not (
-                matched_location
-                or matched_name_in_input
-                or matched_focus_npcs
-                or matched_entities
-                or matched_topics
-                or matched_participants
-            ):
-                continue
             score = (
                 (0.50 if matched_location else 0.0)
                 + (0.40 if matched_name_in_input else 0.0)
@@ -140,14 +145,7 @@ class SettingRetriever:
                 score=round(score, 6),
             ))
 
-        matches.sort(
-            key=lambda match: (match.score, match.setting_id),
-            reverse=True,
-        )
-        return SettingSelection(
-            settings=matches[:limit],
-            active_count=len(settings),
-        )
+        return matches
 
 
 def _links_to_setting(npc: ContextNPC, setting_id: str, setting_name: str) -> bool:

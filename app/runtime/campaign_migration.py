@@ -12,7 +12,6 @@ from app.domain.current_state.store import CurrentStateStore
 from app.domain.director.log_store import RecentDirectorLogStore
 from app.domain.director_event.store import DirectorEventStore
 from app.domain.director_event.prepared_store import PreparedEventStore
-from app.domain.director_event.creative_brief_store import EventCreativeDeckStore
 from app.domain.director_npc.store import DirectorNPCStore
 from app.domain.npc_profile.store import NPCProfileStore
 from app.domain.scene_summary.store import SceneSummaryStore
@@ -46,7 +45,6 @@ def _build_campaign_schema(conn: sqlite3.Connection) -> None:
     NPCProfileStore(conn)
     DirectorEventStore(conn)
     PreparedEventStore(conn)
-    EventCreativeDeckStore(conn)
     DirectorNPCStore(conn)
     RecentDirectorLogStore(conn)
     WorldSettingStore(conn)
@@ -91,7 +89,6 @@ def _create_empty(paths: CampaignPaths) -> None:
 
 _OPTIONAL_STORES = {
     "prepared_event": ("prepared_events", PreparedEventStore),
-    "event_creative_decks": ("event_creative_decks", EventCreativeDeckStore),
 }
 
 

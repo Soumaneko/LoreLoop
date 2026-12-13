@@ -2,55 +2,41 @@ import pytest
 from copy import deepcopy
 
 import json
-from pydantic import ValidationError
 from app.domain.core_memory import CoreMemory
-from app.domain.current_state import WorldClock
-from app.domain.npc_profile.schemas import NPCProfile
 from app.domain.director.confirmation import DirectorConfirmationExecutor
 from app.runtime.paths import CampaignPaths
 from app.runtime.uow import CampaignUnitOfWork
 from app.tests.factories.director import ScriptedDirectorGateway
 from app.tests.factories.director import make_current_state
 from app.tests.factories.director import make_event_selection_output
-from app.tests.factories.director import make_intrude_event
+from app.tests.factories.director import make_event
+from app.domain.director_event.selector import hidden_fact_id, unused_hidden_facts
+from app.domain.world_setting import WorldSetting
 
 
 @pytest.mark.parametrize("with_additional", [False, True])
-def test_confirmation_agent_can_create_event_with_new_actors(tmp_path, with_additional):
-    from app.domain.world_setting import WorldSetting
-
+def test_planner_creates_event_with_new_actors(tmp_path, with_additional):
     stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
     setting = WorldSetting(
         kind="location",
         name="盐雾港",
         summary="依靠潮汐盐田与近海货运生存的港镇。",
         public_facts=["港民熟悉潮汐航道"],
-        hidden_facts=["旧盐仓下有走私暗渠"],
+        hidden_facts=["旧盐仓下有走私暗渠", "码头堤坝年久失修"],
         created_turn=1,
     )
     with stores.world_setting as store:
         store.save(setting)
     gateway = ScriptedDirectorGateway(
-        decision={
-            "reasoning": "需要同时孕育一个事件与它的核心班底。",
-            "requests": [
-                {
-                    "request_id": "event_1",
-                    "skill": "create_event",
-                    "arguments": {
-                        "setting_requirements": [{
-                            "kind": "location",
-                            "setting_description": "事件依托该港镇的生态。",
-                            "matched_setting_id": setting.setting_id,
-                        }],
-                        "actors": [
-                            {"source": "new", "guidance": "码头把头，世代守着货路。"},
-                            {"source": "new", "guidance": "账房先生，暗中替世家管账。"},
-                        ],
-                    },
-                    "guidance": "以码头货运世家为核心演员班底。",
-                }
+        event_plan={
+            "event_mode": "contextual" if with_additional else "emergent",
+            "setting_id": setting.setting_id,
+            "selected_hidden_fact_id": hidden_fact_id(setting.hidden_facts[0]),
+            "actors": [
+                {"npc_id": None, "brief": "码头把头，世代守着货路。"},
+                {"npc_id": None, "brief": "账房先生，暗中替世家管账。"},
             ],
+            "direction": "以码头货运世家为核心演员班底。",
         },
         event_selection_output=make_event_selection_output([
             {"actor_key": "actor_1", "role_in_event": "控制码头货路"},
@@ -108,12 +94,18 @@ def test_confirmation_agent_can_create_event_with_new_actors(tmp_path, with_addi
         trace_id="confirmation-director",
     ).run()
 
+    from app.domain.director.log import assemble_director_log_entry
+    assert not decision.requests
+    log = assemble_director_log_entry(turn_index=3, phase="confirmation", decision=decision,
+                                      stores=stores, executions=executions)
+    assert gateway.event_selection_output["title"] in log["measures"]
+    assert "沈二爷" in log["measures"]
     assert executions.executions[0].skill == "create_event"
     output = executions.executions[0].output
     assert len(output["new_npc_ids"]) == expected_count
     assert len(output["actor_names"]) == expected_count
     assert gateway.tasks == [
-        "director_agent_decide_confirmation",
+        "director_event_plan",
         "director_event_design",
         "director_npc_create",
         "director_npc_create",
@@ -121,12 +113,14 @@ def test_confirmation_agent_can_create_event_with_new_actors(tmp_path, with_addi
 
     with stores.director_event as store:
         events = store.list_all()
-        assert [event.title for event in events] == ["沉船账本"]
+        assert [event.title for event in events] == [gateway.event_selection_output["title"]]
         bound = store.get_by_id(output["event_id"])
         assert bound is not None
-        assert bound.deadline_clock == WorldClock(day=2, phase="清晨")
-        assert bound.plan == gateway.event_selection_output["method"]
-        assert [fact.fact for fact in bound.current_situation] == ["账房正在码头追查失踪账册。"]
+        assert bound.stage == "staged"
+        assert bound.deadline_clock == make_current_state().world_clock.advance_phase(7)
+        assert bound.conflict_core == gateway.event_selection_output["conflict_core"]
+        assert bound.source_setting_fact_ids == [hidden_fact_id(setting.hidden_facts[0])]
+        assert [fact.fact for fact in bound.current_situation] == gateway.event_selection_output["pre_entry_facts"]
         assert all(fact.fact_id.startswith("event_fact_") for fact in bound.current_situation)
         store.save(bound)
         assert store.get_by_id(bound.event_id).current_situation == bound.current_situation
@@ -165,67 +159,38 @@ def test_confirmation_agent_can_create_event_with_new_actors(tmp_path, with_addi
         assert "钱先生" in create_calls[2]["batch_recent_creations_json"]
         assert output["actor_names"][-1] == "老周"
 
-    selector_input = [
-        entry
-        for entry, task in zip(gateway.input_data, gateway.tasks)
-        if task == "director_event_design"
-    ]
-    assert selector_input[0]["director_guidance"] == "以码头货运世家为核心演员班底。"
-
-
-
-
-
-
+    for data in gateway.input_data[1:]:
+        assert "码头堤坝年久失修" not in data["settings_json"]
+        assert "旧盐仓下有走私暗渠" in data["settings_json"]
+        assert "港民熟悉潮汐航道" in data["settings_json"]
+    for data in (gateway.input_data[1], gateway.input_data[-1]):
+        assert data["event_mode"] == ("contextual" if with_additional else "emergent")
+        assert data["director_guidance"] == "以码头货运世家为核心演员班底。"
 
 
 @pytest.mark.parametrize("fail_at", ["npc", "composition"])
-def test_failed_event_creation_discards_its_setting_and_actors(
+def test_failed_event_creation_preserves_fact_and_discards_actors(
     tmp_path, monkeypatch, fail_at
 ):
     from app.domain.director_npc.creator import DirectorNPCCreator
     from app.core.llm.errors import LLMTimeoutError
 
     stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
+    setting = WorldSetting(kind="location", name="寒川驿", summary="交通节点",
+                           hidden_facts=["地下仓道通往废弃河港。"], created_turn=0)
+    stores.world_setting.save(setting)
     gateway = ScriptedDirectorGateway(
-        decision={
-            "reasoning": "同批一个 NPC 和一个事件都缺 Setting，事件侧演员创建失败。",
-            "requests": [
-                {
-                    "request_id": "npc_1",
-                    "skill": "create_npc",
-                    "arguments": {
-                        "setting_requirements": [{
-                            "kind": "faction",
-                            "setting_description": "agent 需要的北境势力。",
-                        }],
-                    },
-                    "guidance": "凭空补建北境势力。",
-                },
-                {
-                    "request_id": "event_1",
-                    "skill": "create_event",
-                    "arguments": {
-                        "setting_requirements": [{
-                            "kind": "location",
-                            "setting_description": "agent 需要的交通节点。",
-                        }],
-                        "actors": [{"source": "new", "guidance": "码头巡夜人。"}],
-                    },
-                    "guidance": "建立独立环境事件。",
-                },
-            ],
+        event_plan={
+            "event_mode": "emergent", "setting_id": setting.setting_id,
+            "selected_hidden_fact_id": hidden_fact_id(setting.hidden_facts[0]),
+            "actors": [{"npc_id": None, "brief": "码头巡夜人。"},
+                       {"npc_id": None, "brief": "追查货物。"}],
+            "direction": "建立独立环境事件。",
         },
         event_selection_output=make_event_selection_output([
             {"actor_key": "actor_1", "role_in_event": "码头巡夜"},
             {"actor_key": "actor_2", "role_in_event": "追查失踪货物"},
         ]),
-        setting_output={
-            "name": "寒川驿",
-            "summary": "连接北境山道和河运的交通节点。",
-            "public_facts": ["商旅会在此更换车马。"],
-            "hidden_facts": ["地下仓道通往废弃河港。"],
-        },
         npc_output={
             "creation_reason": "北境商路需要一个长期活动的人物。",
             "identity": {
@@ -280,201 +245,83 @@ def test_failed_event_creation_discards_its_setting_and_actors(
     )
     decision, executions = executor.run()
     assert decision.requests == [] and executions.executions == []
-    assert executor.last_warnings[-1].code == "director_request_execution_failed"
+    assert executor.last_warnings[-1].code == "director_execution_fallback"
 
     assert len(created_drafts) == (2 if fail_at == "npc" else 3)
     assert gateway.tasks.index("director_event_design") < gateway.tasks.index("director_npc_create")
     with stores.world_setting as store:
-        assert store.list_all() == []
+        assert len(store.list_all()) == 1
     with stores.director_npc as store:
         assert store.list_all() == []
     with stores.director_event as store:
         assert store.list_all() == []
-    from app.domain.director_event.creative_brief import EventCreativeDecks
-    assert stores.event_creative_decks.load() == EventCreativeDecks()
+    assert unused_hidden_facts([setting], stores.director_event.list_all()) == {
+        setting.setting_id: {hidden_fact_id(setting.hidden_facts[0]): setting.hidden_facts[0]},
+    }
 
 
-
-
-def test_event_selector_omits_and_rejects_previously_used_setting_fact_id():
-    from app.domain.director_event.selector import build_event_creation_inputs
-    from app.domain.director_event.design import DirectorEventDesigner
-    from app.domain.world_setting import WorldSetting
-
-    setting = WorldSetting(
-        kind="location",
-        name="河岸船坞",
-        summary="承担沿河商船修造与维护的老船坞。",
-        public_facts=["船坞由几个老师傅共同经营"],
-        hidden_facts=["部分旧账从未对外公开"],
-        created_turn=1,
-    )
-    previous = make_intrude_event()
-    previous = previous.model_copy(update={
-        "stage": "resolved",
-        "resolved_reason": "猎户已经撤离，码头恢复通行。",
-        "final_world_impact": previous.world_impact,
-        "source_setting_ids": [setting.setting_id],
-        "source_setting_fact_ids": ["fact_1"],
-    })
-    available_output = make_event_selection_output()
-    available_output["selected_setting_fact_ids"] = ["fact_2"]
+def _observe(stores, turn, key="unknown", fact="unknown"):
     gateway = ScriptedDirectorGateway(
-        decision={"reasoning": "unused", "requests": []},
-        event_selection_output=available_output,
+        decision={"reasoning": "检查事件", "requests": []},
+        event_plan=dict(event_mode="contextual", setting_id=key,
+                        selected_hidden_fact_id=hidden_fact_id(fact), direction="封锁渡口。",
+                        actors=[dict(npc_id=None, brief="船工")]),
     )
-
-    selection = DirectorEventDesigner(gateway).design(input_data=build_event_creation_inputs(
-        events=[previous],
-        current_state=make_current_state(),
-        core_memory=CoreMemory(items=[]),
-        settings=[setting],
-    ))
-
-    [selected_setting] = json.loads(gateway.input_data[0]["settings_json"])
-    [previous_event] = json.loads(gateway.input_data[0]["events_json"])
-    assert previous_event["conception"] == "独立世界事件。"
-    assert previous_event["resolved_reason"] == "猎户已经撤离，码头恢复通行。"
-    assert previous_event["final_world_impact"] == (
-        previous.final_world_impact.model_dump(mode="json")
+    executor = DirectorConfirmationExecutor(
+        gateway=gateway, stores=stores, core_memory=CoreMemory(items=[]),
+        current_state=make_current_state(), user_input="在旅店休整。", scene_facts={},
+        recent_summaries=[], selection_summaries=[], turn_index=turn, trace_id="window",
     )
-    assert selected_setting["public_facts"] == [{
-        "content": setting.public_facts[0],
-    }]
-    assert "fact_id" not in selected_setting["public_facts"][0]
-    assert selected_setting["hidden_facts"][0]["fact_id"] == "fact_2"
-    assert selection.selected_setting_fact_ids == ["fact_2"]
+    decision, executions = executor.run()
+    assert not decision.requests and not executions.executions
+    data, = gateway.input_data
+    if gateway.tasks == ["director_event_plan"]:
+        assert executor.last_warnings
+        assert "available_skills_json" not in data
+        return json.loads(data["settings_json"]), json.loads(data["recent_resolved_events_json"])
+    assert gateway.tasks == ["director_agent_decide_confirmation"]
+    resources = json.loads(data["director_observation_json"])["resources"]
+    assert "recent_resolved_events" not in resources
+    assert all("unused_hidden_facts" not in row for row in resources["settings"])
+    return [], {skill["name"] for skill in json.loads(data["available_skills_json"])}
 
-    rejected_gateway = ScriptedDirectorGateway(
-        decision={"reasoning": "unused", "requests": []},
-        event_selection_output=make_event_selection_output(),
-    )
-    with pytest.raises(ValueError, match="unavailable"):
-        DirectorEventDesigner(rejected_gateway).design(input_data=build_event_creation_inputs(
-            events=[previous],
-            current_state=make_current_state(),
-            core_memory=CoreMemory(items=[]),
-            settings=[setting],
+
+def test_window_filters_inventory_before_ranking_and_rejects_unseen_choices(tmp_path):
+    stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
+    for i in range(7):
+        stores.world_setting.save(WorldSetting(
+            kind="location", name="旅店" if i == 0 else f"城镇{i}", setting_id=f"s{i}",
+            summary="市集", public_facts=["有渡口"], created_turn=i,
+            hidden_facts=[f"暗道{i}"] if i != 6 else [],
         ))
-
-    # The prepared inputs also work through the real prompt renderer. accepts the same prepared input with a smaller output.
-    from app.core.llm import MockLLM
-    from app.domain.director_event.design import DirectorEventDesign, DirectorEventDesigner
-
-    candidate_output = {
-        key: value for key, value in available_output.items()
-        if key in DirectorEventDesign.model_fields
-    }
-    mock = MockLLM()
-    mock.set_responses([json.dumps(candidate_output, ensure_ascii=False)])
-    prepared_input = deepcopy(gateway.input_data[0])
-    design = DirectorEventDesigner(mock.build_gateway()).design(input_data=prepared_input)
-
-    assert design.model_dump(mode="json") == candidate_output
-    assert prepared_input == gateway.input_data[0]
-    assert set(design.model_dump()) == {
-        "current_story_direction", "conception", "subject", "intent",
-        "actor_roles", "additional_npcs", "selected_setting_fact_ids",
-    }
+    for key, fact in [("s1", "暗道1"), ("s0", "暗道3")]:
+        rows, _ = _observe(stores, 8, key, fact)
+        assert [row["setting_id"] for row in rows] == ["s0", "s5", "s4", "s3"]
+        assert all(row["public_facts"] == ["有渡口"] for row in rows)
+    assert not stores.director_event.list_all()
 
 
-def test_confirmation_rejects_exhausted_event_setting(tmp_path):
-    from app.domain.world_setting import WorldSetting
-
+def test_cooldown_and_fact_inventory_follow_resolved_history(tmp_path):
     stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
-    setting = WorldSetting(
-        kind="location",
-        name="河岸船坞",
-        summary="承担沿河商船修造与维护的老船坞。",
-        public_facts=["船坞由几个老师傅共同经营"],
-        hidden_facts=["部分旧账从未对外公开"],
-        created_turn=1,
-    )
-    with stores.world_setting as store:
-        store.save(setting)
-    event = make_intrude_event().model_copy(update={
-        "source_setting_ids": [setting.setting_id],
-        "source_setting_fact_ids": ["fact_1", "fact_2"],
-    })
-    with stores.director_event as store:
-        event_id = store.save(event)
-        store.resolve_event(
-            event_id,
-            turn_index=2,
-            resolved_reason="事件已经收束。",
-        )
-    gateway = ScriptedDirectorGateway(decision={
-        "reasoning": "继续沿用船坞。",
-        "requests": [{
-            "request_id": "event_1",
-            "skill": "create_event",
-            "arguments": {
-                "setting_requirements": [{
-                    "kind": "location",
-                    "setting_description": "继续使用河岸船坞。",
-                    "matched_setting_id": setting.setting_id,
-                }],
-                "actors": [],
-            },
-            "guidance": "继续使用河岸船坞。",
-        }],
-    })
-
-    decision, executions = DirectorConfirmationExecutor(
-        gateway=gateway,
-        stores=stores,
-        core_memory=CoreMemory(items=[]),
-        current_state=make_current_state(),
-        user_input="继续前进。",
-        scene_facts={"scene_focus": "旧事件已经结束。", "facts": []},
-        recent_summaries=[],
-        selection_summaries=[],
-        turn_index=3,
-        trace_id="confirmation-director",
-    ).run()
-
-    observation = json.loads(gateway.input_data[0]["director_observation_json"])
-    [observed_setting] = observation["resources"]["settings"]
-    assert observed_setting["event_creation_available"] is False
-    skills = json.loads(gateway.input_data[0]["available_skills_json"])
-    assert "create_event" in {skill["name"] for skill in skills}
-    assert decision.requests == []
-    assert executions.executions == []
-    assert "director_event_design" not in gateway.tasks
-
-
-def test_create_event_rejects_more_than_three_new_actors():
-    from app.domain.director.skill_specs import CreateEventArguments
-
-    with pytest.raises(ValidationError, match="at most 3 new actors"):
-        CreateEventArguments(
-            setting_requirements=[{
-                "kind": "location",
-                "setting_description": "事件依托的既有土壤。",
-                "matched_setting_id": "setting_1",
-            }],
-            actors=[
-                {"source": "new", "guidance": f"方向{index}"}
-                for index in range(4)
-            ],
-        )
-
-
-def test_director_event_semantic_view_hides_internal_state(tmp_path):
-    from app.domain.director_event.schemas import DirectorEventSelectionResult
-
-    selection = DirectorEventSelectionResult.model_validate(make_event_selection_output())
-    event = selection.to_event( turn_index=3, current_clock=WorldClock()
-    )
-    stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
-    with stores.director_event as store:
-        store.save(event)
-        saved = store.get_by_id(event.event_id)
-    assert saved is not None
-    assert saved.hook_pool
-    assert saved.world_impact is not None
-    assert "hook_pool" not in saved.semantic_view()
-    assert "world_impact" not in saved.semantic_view()
+    setting = WorldSetting(kind="location", name="渡口", summary="港湾", created_turn=0,
+                           public_facts=["有码头", "有堤坝"], hidden_facts=["暗渠", "危墙", "私船"])
+    stores.world_setting.save(setting)
+    for index, text in enumerate(setting.hidden_facts):
+        turn = 3 + index * 4
+        settings, recent = _observe(stores, turn)
+        if index:
+            assert recent[0]["resolved_turn"] == turn - 2
+        facts = settings[0]["unused_hidden_facts"]
+        assert [f["content"] for f in facts] == setting.hidden_facts[index:]
+        event = make_event(turn_index=turn, source_setting_ids=[setting.setting_id],
+                           source_setting_fact_ids=[facts[0]["fact_id"]])
+        stores.director_event.save(event)
+        assert _observe(stores, turn + 1)[1] == {"maintain_event", "create_npc"}
+        stores.director_event.resolve_event(event.event_id, turn_index=turn + 2,
+                                            resolved_reason="结束", final_world_impact=None)
+        for offset in (2, 3):
+            assert _observe(stores, turn + offset)[1] == {"create_npc"}
+    assert _observe(stores, 15)[1] == {"create_npc"}
 
 
 def test_design_actor_creation_keeps_existing_actors_and_shares_full_profiles(monkeypatch):
@@ -493,7 +340,7 @@ def test_design_actor_creation_keeps_existing_actors_and_shares_full_profiles(mo
     ]
     design = DirectorEventDesign(
         current_story_direction="调查河岸旧案", conception="接应持有账本的逃亡者",
-        subject="接应人", intent="接走逃亡者", selected_setting_fact_ids=["fact_1", "fact_4"],
+        subject="接应人", conflict_core="接走逃亡者",
         actor_roles=[
             {"actor_key": "existing", "role_in_event": "提供藏身处"},
             {"actor_key": "new", "role_in_event": "在码头接应"},
@@ -502,7 +349,7 @@ def test_design_actor_creation_keeps_existing_actors_and_shares_full_profiles(mo
     )
     setting = WorldSetting(kind="location", name="码头", summary="河岸货运码头",
                            public_facts=["设有渡口", "码头设有仓库"],
-                           hidden_facts=["仓库地下另有暗室", "仓库留有旧账本"], created_turn=1)
+                           hidden_facts=["仓库留有旧账本"], created_turn=1)
     calls = []
 
     def create(self, **kwargs):
@@ -535,7 +382,6 @@ def test_design_actor_creation_keeps_existing_actors_and_shares_full_profiles(mo
     assert reserved == [{"name": "预备人物"}]
     assert all(c["settings"][0].public_facts == setting.public_facts for c in calls)
     assert all(c["settings"][0].hidden_facts == ["仓库留有旧账本"] for c in calls)
-    assert setting.hidden_facts == ["仓库地下另有暗室", "仓库留有旧账本"]
 
     from app.core.llm import MockLLM
     from app.domain.director_event.composition import DirectorEventComposer, DirectorEventComposition
@@ -544,10 +390,9 @@ def test_design_actor_creation_keeps_existing_actors_and_shares_full_profiles(mo
         key: value for key, value in make_event_selection_output().items()
         if key in DirectorEventComposition.model_fields
     }
-    output["current_situation"] = ["逃亡者持有账本，藏在码头。"]
-    output["plan"] = "先与逃亡者确认身份，取到账本后安排渡船离开码头。"
+    output["pre_entry_facts"] = ["逃亡者持有账本，藏在码头。"]
     mock = MockLLM()
-    over_limit = {**output, "current_situation": [f"事实 {index}" for index in range(11)]}
+    over_limit = {**output, "pre_entry_facts": [f"事实 {index}" for index in range(5)]}
     mock.set_responses([json.dumps(item, ensure_ascii=False) for item in (over_limit, output)])
     gateway = mock.build_gateway()
     composition_calls = []
@@ -558,13 +403,13 @@ def test_design_actor_creation_keeps_existing_actors_and_shares_full_profiles(mo
         return original_run(**kwargs)
 
     monkeypatch.setattr(gateway, "run", record)
-    from app.domain.director_event.selector import _setting_fact_view
 
     input_data = {
         "core_memory_json": CoreMemory(items=[]).model_dump_json(),
         "current_state_json": make_current_state().model_dump_json(),
         "recent_summaries_json": "[]",
-        "settings_json": json.dumps([_setting_fact_view(setting, used_fact_ids=set())]),
+        "settings_json": json.dumps([setting.director_view()]),
+        "event_mode": "contextual",
         "events_json": "[]",
         "director_guidance": "接应持有账本的逃亡者。",
     }
@@ -574,11 +419,7 @@ def test_design_actor_creation_keeps_existing_actors_and_shares_full_profiles(mo
     assert result == DirectorEventComposition.model_validate(output)
     supplied = composition_calls[0]
     [projected_setting] = json.loads(supplied["settings_json"])
-    assert [f["content"] for f in projected_setting["public_facts"]] == setting.public_facts
-    assert projected_setting["hidden_facts"] == [
-        {"fact_id": "fact_4", "content": "仓库留有旧账本"},
-    ]
-    assert len(json.loads(input_data["settings_json"])[0]["hidden_facts"]) == 2
+    assert projected_setting == setting.director_view()
     assert json.loads(supplied["event_design_json"]) == design.model_dump(mode="json")
     actors = json.loads(supplied["actors_json"])
     assert [actor["actor_key"] for actor in actors] == ["existing", "new", "fugitive"]

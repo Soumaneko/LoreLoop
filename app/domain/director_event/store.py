@@ -48,13 +48,10 @@ class DirectorEventStore:
         self._write(event)
 
     def list_active(self) -> list[DirectorEvent]:
-        return self._list_by_stages(["hidden", "engaged"])
+        return self._list_by_stages(["staged", "active"])
 
-    def list_hidden(self) -> list[DirectorEvent]:
-        return self._list_by_stages(["hidden"])
-
-    def list_engaged(self) -> list[DirectorEvent]:
-        return self._list_by_stages(["engaged"])
+    def list_staged(self) -> list[DirectorEvent]:
+        return self._list_by_stages(["staged"])
 
     def list_resolved(self) -> list[DirectorEvent]:
         return self._list_by_stages(["resolved"])
@@ -85,40 +82,6 @@ class DirectorEventStore:
         updated = event.model_copy(
             update={
                 "stage": stage,
-                "updated_turn": turn_index,
-                "updated_at": utc_now(),
-            }
-        )
-        self.save(updated)
-        return True
-
-    def mark_hooks_consumed(
-        self,
-        event_id: str,
-        hook_ids: list[str],
-        *,
-        turn_index: int,
-    ) -> bool:
-        event = self.get_by_id(event_id)
-        if event is None:
-            return False
-        consumed = set(hook_ids)
-        hook_pool = [
-            hook.model_copy(
-                update={
-                    "consumed": True,
-                    "consumed_turn": (
-                        hook.consumed_turn if hook.consumed else turn_index
-                    ),
-                }
-            )
-            if hook.hook_id in consumed
-            else hook
-            for hook in event.hook_pool
-        ]
-        updated = event.model_copy(
-            update={
-                "hook_pool": hook_pool,
                 "updated_turn": turn_index,
                 "updated_at": utc_now(),
             }
