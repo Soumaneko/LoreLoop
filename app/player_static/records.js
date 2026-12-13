@@ -890,7 +890,7 @@ export function createRecordsDrawer({
       // 4. 深度详查区 (现场阻力、世界影响、解决原因等)
       const details = [];
       if (event.subject && quoteText !== event.subject) details.push(["subject", "主题", false, event.subject]);
-      if (event.entry_point) details.push(["entry_point", "切入点", false, event.entry_point]);
+      if (event.location) details.push(["location", "发生地点", false, event.location]);
       if (event.active_obstacles?.length) details.push(["active_obstacles", "现场阻力", false, event.active_obstacles.join("\n")]);
       if (event.current_situation?.length) details.push(["current_situation", "当前局势", false, event.current_situation.filter(fact => fact.active).map(fact => fact.fact).join("\n")]);
       const stakes = event.stakes_and_resolution;

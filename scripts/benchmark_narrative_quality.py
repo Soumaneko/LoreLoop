@@ -86,9 +86,11 @@ class NarrativeTestCase(BaseModel):
     def current_events(self) -> list[DirectorEvent]:
         events = list(self.active_events)
         for row in self.engaged_events:
-            # Archived cases used method for plan and had already passed their entry point.
-            situation = authored_situation({**row, "plan": row["method"],
-                                             "hook_pool": [{"content": row["conception"]}]})
+            # Archived cases have no hooks. The event is already active in this scene.
+            situation = authored_situation({
+                **row, "plan": row["method"],
+                "hook_pool": [{"trigger_anchors": [self.current_state.scene.location]}],
+            })
             events.append(DirectorEvent.model_validate({
                 **{k: v for k, v in row.items() if k in DirectorEvent.model_fields},
                 **situation, "stage": "active",

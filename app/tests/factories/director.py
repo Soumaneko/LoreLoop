@@ -67,7 +67,7 @@ def make_event_composition(
     values: dict = dict(
         subject="陷空山脚猎户",
         conflict_core="猎户为封住山道与主角正面相撞。",
-        entry_point="下一回合，山道口的拒马与喊杀声逼近。",
+        location="陷空山脚及山道口",
         active_obstacles=["山道被削尖木桩封死。", "猎户轮班放哨，惊动即合围。"],
         pre_entry_facts=["猎户已在山道设卡。"],
         stakes_and_resolution={

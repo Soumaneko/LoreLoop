@@ -38,11 +38,22 @@ def test_event_contract_uses_staged_lifecycle_and_stakes():
     assert event.final_world_impact is None
 
 
+@pytest.mark.parametrize("factory", [_event, make_event_composition])
+@pytest.mark.parametrize("location", [None, "", "   "])
+def test_event_location_is_required_and_nonblank(factory, location):
+    event = factory()
+    data = event.model_dump(exclude={"location"})
+    if location is not None:
+        data["location"] = location
+    with pytest.raises(ValidationError, match="location"):
+        type(event).model_validate(data)
+
+
 def test_composition_fields_are_generated_in_documented_order():
     assert list(DirectorEventComposition.model_fields) == [
         "subject",
         "conflict_core",
-        "entry_point",
+        "location",
         "active_obstacles",
         "pre_entry_facts",
         "stakes_and_resolution",
@@ -255,11 +266,11 @@ def test_event_design_conception_separates_prompt_target_from_hard_limit(monkeyp
         DirectorEventDesign.model_validate({**response, "conception": "构" * (CONCEPTION_HARD_LIMIT + 1)})
 
 
-def test_generation_view_separates_staged_entry_from_active_resolution():
+def test_generation_view_separates_staged_location_from_active_resolution():
     event = _event()
     staged = generation_event_view(event)
     assert staged["stage"] == "staged"
-    assert staged["entry_point"] == event.entry_point
+    assert staged["location"] == event.location
     assert "active_obstacles" not in staged
     assert "resolution_criteria" not in staged
     assert "stakes_and_resolution" not in staged
@@ -268,19 +279,19 @@ def test_generation_view_separates_staged_entry_from_active_resolution():
     assert active["stage"] == "active"
     assert active["active_obstacles"] == event.active_obstacles
     assert active["resolution_criteria"] == event.stakes_and_resolution.resolution_criteria
-    assert "entry_point" not in active
+    assert "location" not in active
     assert "failure_or_ignore_impact" not in json.dumps(active, ensure_ascii=False)
 
 
-def test_composer_view_exposes_rewards_and_only_staged_entry_point():
+def test_composer_view_exposes_rewards_and_hides_location():
     event = _event()
     staged = composer_event_view(event)
-    assert staged["entry_point"] == event.entry_point
+    assert "location" not in staged
     assert staged["player_rewards"] == event.stakes_and_resolution.player_rewards
     assert "resolution_criteria" not in staged
     assert "failure_or_ignore_impact" not in staged
     assert "deadline_clock" not in staged
 
     active = composer_event_view(event.model_copy(update={"stage": "active"}))
-    assert "entry_point" not in active
+    assert "location" not in active
     assert active["active_obstacles"] == event.active_obstacles

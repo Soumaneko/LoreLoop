@@ -284,7 +284,7 @@ def _make_v2_event(*, stage="staged", actors=None):
         stage=stage,
         subject="走私网络",
         conflict_core="货物与盘查正面冲突。",
-        entry_point="巡夜队突然封住巷口，货箱还来不及转移。",
+        location="暗巷及巷口",
         active_obstacles=["巡夜队封锁退路。", "货箱夹层随时会被撬开。"],
         stakes_and_resolution=StakesAndResolution(
             resolution_criteria="货箱被带离巷口即结束。",
@@ -327,7 +327,7 @@ def test_generation_observation_exposes_staged_event_projection(tmp_path):
     projected, = observation["resources"]["events"]
     assert projected["event_id"] == event.event_id
     assert projected["stage"] == "staged"
-    assert projected["entry_point"] == event.entry_point
+    assert projected["location"] == event.location
     assert projected["conflict_core"] == event.conflict_core
     assert "stakes_and_resolution" not in projected
     assert "engaged_events" not in observation["resources"]
@@ -384,7 +384,7 @@ def test_generation_trigger_event_material_carries_actor_refs(tmp_path):
     assert material.resource_id == event.event_id
     assert material.guidance == "萨缪尔从巷尾逼近，逼玩家表态。"
     assert material.payload["event_id"] == event.event_id
-    assert material.payload["entry_point"] == event.entry_point
+    assert "location" not in material.payload
     assert material.payload["player_rewards"] == "取得夹层里的通行印签。"
     actor, = material.payload["actors"]
     assert actor["name"] == "萨缪尔·灰潮"
@@ -429,6 +429,6 @@ def test_generation_does_not_register_trigger_event_without_staged_event(tmp_pat
     )
     active, = observation["resources"]["events"]
     assert active["resolution_criteria"] == event.stakes_and_resolution.resolution_criteria
-    assert "entry_point" not in active and "stakes_and_resolution" not in active
+    assert "location" not in active and "stakes_and_resolution" not in active
     assert decision.requests == []
     assert stage.materials == []

@@ -236,16 +236,16 @@ _DIRECTOR_SKILL_SPECS: tuple[DirectorSkillSpec, ...] = (
     DirectorSkillSpec(
         name="trigger_event",
         description=(
-            "切入 staged 事件。只要玩家未明显离开可触达范围，默认本轮按 entry_point 积极切入。"
+            "切入 staged 事件。只要主角未明显离开 location 的可触达范围，本轮就切入。"
             "actors 仅选本轮出场的事件演员姓名。guidance 说明现场变化，保留主角的应对自由。"
         ),
         phases=_GENERATION,
         mutates=False,
         arguments_model=TriggerEventArguments,
         prompt_rules={"trigger_event_rules": """\n\n事件切入规则：
-- 针对 `resources.events` 中的 `staged` 事件，只要玩家本轮输入没有明显离开该事件可触达的范围，就默认积极调用 `trigger_event`，按 `entry_point` 在本轮把事态摆到主角面前；不要因为“主角还没主动靠近”而放弃切入。
+- 对照 `resources.events` 中 `staged` 事件的 `location` 与主角本轮所在地点及动向，按语义判断可触达范围，兼顾城镇周边与沿途遭遇，不要求地名完全一致。只要主角仍在范围内，就调用 `trigger_event`；仅当玩家明显离开该范围时才跳过。
 - `trigger_event` 的 `actors` 只填写本轮实际出场的事件演员姓名；空数组 `[]` 明确表示不安排任何演员入场。不得填写演员表之外或空白的姓名。
-- `guidance` 要基于事件的 `conflict_core` 与 `entry_point`，在 `current_situation` 之上写清现场如何推进出新一步动作或变数，保留主角的应对自由。"""},
+- `guidance` 要结合玩家本轮真实输入、事件的 `conflict_core` 与 `current_situation`，写清本轮如何切入、现场如何推进出新一步动作或变数，保留主角的应对自由。"""},
         max_requests_per_batch=1,
     ),
     DirectorSkillSpec(

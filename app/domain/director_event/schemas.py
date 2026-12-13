@@ -1,7 +1,7 @@
 from functools import partial
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from app.core.ids import new_hex_id
 from app.core.time import utc_now
@@ -81,7 +81,7 @@ class DirectorEvent(BaseModel):
 
     subject: str = Field(min_length=1)
     conflict_core: str = Field(min_length=1)
-    entry_point: str = Field(min_length=1)
+    location: Annotated[str, StringConstraints(strip_whitespace=True)] = Field(min_length=1)
     active_obstacles: list[Annotated[str, Field(min_length=1)]] = Field(min_length=2, max_length=5)
     current_situation: list[DirectorEventFact] = Field(default_factory=list)
     stakes_and_resolution: StakesAndResolution
@@ -114,7 +114,7 @@ class DirectorEvent(BaseModel):
             "stage": self.stage,
             "subject": self.subject,
             "conflict_core": self.conflict_core,
-            "entry_point": self.entry_point,
+            "location": self.location,
             "active_obstacles": list(self.active_obstacles),
             "stakes_and_resolution": self.stakes_and_resolution.model_dump(),
             "current_situation": [

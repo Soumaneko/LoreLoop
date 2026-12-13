@@ -464,7 +464,7 @@ def test_composer_receives_only_active_event_projection(tmp_path, monkeypatch):
             stage=stage,
             subject="走私网络",
             conflict_core="货物与盘查正面冲突。",
-            entry_point="巡夜队突然封住巷口。",
+            location="暗巷及巷口",
             active_obstacles=["巡夜队封锁退路。", "货箱随时会被撬开。"],
             stakes_and_resolution=StakesAndResolution(
                 resolution_criteria="货箱被带离巷口即结束。",
@@ -507,7 +507,7 @@ def test_composer_receives_only_active_event_projection(tmp_path, monkeypatch):
     } <= set(projected_event)
     assert projected_event["player_rewards"] == "取得夹层里的通行印签。"
     assert {
-        "entry_point", "resolution_criteria", "failure_or_ignore_impact",
+        "location", "resolution_criteria", "failure_or_ignore_impact",
         "deadline_clock",
     }.isdisjoint(projected_event)
 
@@ -626,7 +626,6 @@ def test_composer_schedules_trigger_event_actor_refs(
                         "title": "暗巷交易",
                         "subject": "走私网络",
                         "conflict_core": "货物与盘查正面冲突。",
-                        "entry_point": "巡夜队突然封住巷口。",
                         "active_obstacles": ["巡夜队封锁退路。"],
                         "current_situation": [],
                         "player_rewards": "取得通行印签。",

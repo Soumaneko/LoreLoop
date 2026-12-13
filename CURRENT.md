@@ -318,9 +318,9 @@ projections, and an action preview when the author did not supply one. The
 confirmed opening transaction resolves evidence against that save's Turn 0
 paragraphs and installs the derived data alongside the author's text.
 The existing authoring format retains opening hooks. An authored opening Event
-is installed as staged, with the first hook as its entry point. Prepared Event
-templates enter play in the author's list order when the Event slot opens
-after cooldown. Each template is used once. Its deadline starts at activation.
+is installed as staged, using the first hook’s trigger anchors as its location.
+Prepared Event templates enter play in the author's list order when the Event
+slot opens after cooldown. Each template is used once. Its deadline starts at activation.
 The legacy `activation_hint` is retained as an author note. The packaged
 Turn 0 archives are adapted only in the new save's staging directory.
 `auto` installs a frozen initialization draft, then starts through the ordinary
@@ -1404,7 +1404,9 @@ the bounded union described in section 4 rather than
 the full store. Introduced Director NPCs are no longer observable as drafts; they
 remain visible through their promoted profiles.
 
-The generation Director sees the entry point of a staged Event. An active
+The generation Director compares a staged Event’s location with the protagonist’s
+position and movement, skipping the trigger only if they clearly leave the area.
+The Director chooses the entrance and cast based on this turn’s input. An active
 Event instead supplies obstacles and resolution criteria. Composer receives
 staged material only through the trigger skill, and active Events directly
 on subsequent turns. Later cast entrances use `introduce_npc`.
@@ -1579,7 +1581,7 @@ creation specialists receive a summary of the last three resolved Events.
 
 One unfinished Event occupies the slot across both `staged` and `active`.
 The Designer supplies direction, conception, subject, roles and conflict.
-The final composition separates future entry and 2–5 obstacles from
+The final composition separates the reachable location and 2–5 obstacles from
 0–4 pre-entry facts. Only the latter initialize `current_situation`.
 Facts have stable IDs. Up to ten active facts are retained. Pinned opening
 facts survive FIFO eviction but can be explicitly invalidated. The clock
@@ -1589,8 +1591,8 @@ Generation is read-only. Trigger material uses the Event ID as its resource
 ID. Confirmation checks the accepted prose hash and Composer usage receipt
 before changing a staged Event to active, ahead of Director maintenance.
 Unused or edited-away material leaves the Event staged. Composer sees the
-conflict, obstacles, current facts, possible rewards and actors. Only the
-trigger material carries the entry point. Resolution criteria, deadlines
+conflict, obstacles, current facts, possible rewards and actors. Trigger guidance
+describes how the Event enters the scene. Location, resolution criteria, deadlines
 and the consequences of ignoring the Event stay backstage.
 
 After maintenance, due active Events go to one expiry review with the
@@ -2139,7 +2141,7 @@ shared record-card builder renders category-specific content within that shell.
 Continuity exposes its kind/status and deadline before the full progress summary;
 location, starting turn, related entities and a distinct premise remain in details.
 Only active Continuity items keep their existing edit entry. Director Events expose
-stage/deadline and core conflict, with actors, entry point, obstacles, stakes and resolution
+stage/deadline and core conflict, with actors, location, obstacles, stakes and resolution
 reason in read-only details. Neither summary adds quotation marks. Concluded and
 cancelled Continuity items and resolved Events remain in named archive groups,
 whose native buttons explicitly expand/collapse and preserve expansion state.
@@ -2444,7 +2446,7 @@ tab and the Core Memory editor) via a `body[data-ui-mode="player"]` rule.
 The local owner can use two dedicated endpoints, exposed by the creator interface:
 
 - `GET /api/player/events` lists all Director Events with full detail (role,
-  stage, subject, conflict, entry point, obstacles, actors, stakes, deadline, turn
+  stage, subject, conflict, location, obstacles, actors, stakes, deadline, turn
   stamps). It is a browse-only projection; Events remain Director-owned.
 - `GET`/`POST /api/player/core-memory` read and replace the Core Memory item
   list. Each item is validated against the `CoreMemoryItem` schema; newly added

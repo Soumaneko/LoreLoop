@@ -1795,7 +1795,7 @@ function directorCard(event) {
     ${kv([
       ["ID", esc(text(event.event_id))],
       ["行动方", esc(text(event.subject))],
-      ["切入点", esc(text(event.entry_point))],
+      ["发生地点", esc(text(event.location))],
       ["现场阻力", chips(event.active_obstacles)],
       ["当前局势", chips((event.current_situation || []).filter(fact => fact.active).map(fact => fact.fact))],
       ["收束条件", esc(text(stakes.resolution_criteria))],

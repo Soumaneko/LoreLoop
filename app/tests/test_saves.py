@@ -111,23 +111,16 @@ def test_bundled_opening_is_complete_and_each_creation_is_isolated(
             **{profile.name: profile.npc_id for profile in profiles},
             **{draft.name: draft.draft_id for draft in drafts},
         }
-        def expected_fact_ids(item):
-            if item.get("stage") != "hidden":
-                return item["source_setting_fact_ids"]
-            setting = next(s for s in settings if s.name == item["source_setting_ids"][0])
-            return [hidden_fact_id(text) for i, text in enumerate(
-                setting.hidden_facts, start=len(setting.public_facts) + 1
-            ) if f"fact_{i}" in item["source_setting_fact_ids"]]
 
         assert {event.title: (
-            event.stage, event.created_turn, event.source_setting_ids,
+            event.stage, event.created_turn, event.location, event.source_setting_ids,
             event.source_setting_fact_ids,
             [(actor.name, actor.ref.kind, actor.ref.resource_id) for actor in event.actors],
         ) for event in events} == {
             item["title"]: (
-                "staged" if item.get("stage") == "hidden" else item.get("stage", "staged"), 0,
+                item["stage"], 0, item["location"],
                 [setting_ids_by_name[name] for name in item.get("source_setting_ids", [])],
-                expected_fact_ids(item),
+                item["source_setting_fact_ids"],
                 [(name, "npc", actor_ids_by_name[name]) for name in dict.fromkeys(item.get("actors", []))],
             ) for item in source["director_events"]
         }
@@ -192,7 +185,7 @@ def test_compile_and_import_preset_with_authored_assets(campaign_runtime, tmp_pa
         "title": "核对货单",
         "subject": "罗文",
         "conflict_core": "罗文要调换账目以保住差事，与核对货单的主角正面相撞。",
-        "entry_point": "下一回合，罗文把涂改过的货单推到柜台上。",
+        "location": "冒险者公会柜台",
         "active_obstacles": ["柜台上货单被撕去一角。", "罗文坚持先核对旧账。"],
         "current_situation": [{"fact": "货单上有一处被涂改。"}],
         "stakes_and_resolution": {

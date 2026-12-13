@@ -16,7 +16,7 @@ def generation_event_view(event: DirectorEvent) -> dict:
     view.update(stage=event.stage, deadline_clock=event.deadline_clock.model_dump(mode="json"))
     if event.stage == "staged":
         del view["active_obstacles"]
-        view["entry_point"] = event.entry_point
+        view["location"] = event.location
     else:
         view["resolution_criteria"] = event.stakes_and_resolution.resolution_criteria
     return view
@@ -27,8 +27,6 @@ def composer_event_view(event: DirectorEvent) -> dict:
     view["player_rewards"] = event.stakes_and_resolution.player_rewards
     view["actors"] = [actor.name for actor in event.actors]
     view["current_situation"] = [fact.fact for fact in event.current_situation if fact.active]
-    if event.stage == "staged":
-        view["entry_point"] = event.entry_point
     return view
 
 

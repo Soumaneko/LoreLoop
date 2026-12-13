@@ -25,7 +25,7 @@ class DirectorEventComposition(BaseModel):
 
     subject: str = Field(min_length=1)
     conflict_core: str = Field(min_length=1)
-    entry_point: str = Field(min_length=1)
+    location: str = Field(min_length=1)
     active_obstacles: list[Annotated[str, Field(min_length=1)]] = Field(min_length=2, max_length=5)
     pre_entry_facts: list[Annotated[str, Field(min_length=1)]] = Field(max_length=4)
     stakes_and_resolution: CompositionStakes

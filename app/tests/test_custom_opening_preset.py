@@ -175,7 +175,7 @@ def test_authored_opening_has_immutable_baseline_and_independent_assets(
         draft, = uow.director_npc.list_prepared()
         active_event, = uow.director_event.list_all()
         assert active_event.stage == "staged"
-        assert active_event.entry_point == "夜里听见轻响。"
+        assert active_event.location == "东门"
         assert event.actors[0].ref.resource_id == draft.draft_id
         assert event.source_setting_ids == [first_setting.setting_id]
         from app.domain.director_event.selector import hidden_fact_id
@@ -366,7 +366,7 @@ def test_generated_opening_reuses_frozen_context_and_installs_only_on_confirmati
         event, = uow.director_event.list_active()
         assert event.title == "夜巡" and event.stage == "staged"
         assert event.deadline_clock == pending.current_state.world_clock.advance_phase(4)
-        assert event.entry_point == "夜里听见轻响。"
+        assert event.location == "东门"
 
 
 @pytest.mark.parametrize("mode", ["auto", "authored"])

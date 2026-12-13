@@ -39,17 +39,19 @@ All three lists below are optional and default to empty.
   in the accepted prose seed the player-facing appearance counts.
 - `director_npcs` holds `DirectorNPCDraft` fields for future introductions.
   The compiler sets them to `prepared` at Turn 0.
-- `director_events` holds `DirectorEvent` fields for active events. The default
-  stage is `hidden`; `engaged` is also supported. List canonical NPC names
-  in `actors`; each must resolve to a profile or prepared draft in this
-  source. Use either an explicit `deadline_clock` or an integer
+- `director_events` holds v2 `DirectorEvent` fields for the single initial
+  event (`stage: "staged"` or `"active"`, with `conflict_core`, `location`,
+  `active_obstacles`, `current_situation`, and `stakes_and_resolution`). Use a short
+  place or area in `location` where the protagonist can encounter the event.
+  List canonical NPC names in `actors`; each must resolve to a profile or prepared
+  draft in this source. Use either an explicit `deadline_clock` or an integer
   `duration_phases` from 1 through 140, counted from the end of the opening.
 
 Use Setting names in `source_setting_ids` on all three asset types. The
-compiler replaces them with stored IDs. Event `source_setting_fact_ids`
-are numbered from `fact_1`, with public facts first and hidden facts second,
-in source order. An event that cites fact IDs names exactly one source Setting
-because the fact IDs are local to that Setting.
+compiler replaces them with stored IDs. Event `source_setting_fact_ids` use
+content-based `hidden_fact_id(text)` hashes (`fact_<16hex>`) matching the
+referenced Setting's `hidden_facts`. An event that cites fact IDs names exactly
+one source Setting because the fact IDs are local to that Setting.
 
 ## Prepared Events in custom presets
 

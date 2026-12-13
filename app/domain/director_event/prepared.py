@@ -27,7 +27,8 @@ class PresetHook(BaseModel):
 def authored_situation(data: dict) -> dict:
     # shortcut: v1 openings have no explicit rewards, remove this mapping at preset rebuild.
     return dict(
-        conflict_core=data["macro_intent"], entry_point=data["hook_pool"][0]["content"],
+        conflict_core=data["macro_intent"],
+        location="、".join(data["hook_pool"][0]["trigger_anchors"]),
         active_obstacles=[data["intent"], data["plan"]],
         stakes_and_resolution={
             "resolution_criteria": "局部冲突结束或事件主体已无法继续推进计划。",

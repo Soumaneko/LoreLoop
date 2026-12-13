@@ -354,7 +354,7 @@ def _seed_event():
             title="旧桥封锁",
             subject="河务署",
             conflict_core="控制渡河通道",
-            entry_point="旧桥被封。",
+            location="旧桥及两岸渡口",
             active_obstacles=["桥面设卡", "渡船停运"],
             stakes_and_resolution=dict(resolution_criteria="解除封锁", player_rewards="恢复通行",
                                        failure_or_ignore_impact="商旅改道"),
@@ -373,6 +373,7 @@ def test_load_player_events_in_owner_modes(campaign_runtime, mode):
     event = payload["events"][0]
     assert event["event_id"].startswith("director_event_")
     assert event["title"] == "旧桥封锁"
+    assert event["location"] == "旧桥及两岸渡口"
     assert event["stage"] == "staged"
     assert event["deadline_clock"]["day"] >= 1
     assert event["created_turn"] == 1
