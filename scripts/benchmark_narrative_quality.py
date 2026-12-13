@@ -9,7 +9,7 @@ import shutil
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
@@ -24,7 +24,8 @@ from app.core.llm.prompts import PromptLoader
 from app.domain.context_facts.schemas import ContextFactSet, RetrievedContext
 from app.domain.core_memory.schemas import CoreMemory
 from app.domain.current_state.schemas import CurrentState
-from app.domain.director.schemas import DirectorStageResult
+from app.domain.director.schemas import DirectorStageResult, DirectorStageMaterial, MAX_DIRECTOR_SKILL_REQUESTS
+from app.domain.director_event.prepared import authored_situation
 from app.domain.director_event.schemas import DirectorEvent
 from app.domain.narrative_composer.runner import run_narrative_composition
 from app.domain.narrative_composer.schemas import (
@@ -50,6 +51,14 @@ def require_local_path(path: Path) -> Path:
     return path
 
 
+class RecordedMaterial(DirectorStageMaterial):
+    kind: Literal["event", "npc", "engaged_event"]
+
+
+class RecordedStage(DirectorStageResult):
+    materials: list[RecordedMaterial] = Field(default_factory=list, max_length=MAX_DIRECTOR_SKILL_REQUESTS)
+
+
 class NarrativeTestCase(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -67,9 +76,33 @@ class NarrativeTestCase(BaseModel):
         default_factory=lambda: ContextFactSet(turn_focus="No Context Facts", facts=[])
     )
     npc_profiles: list[NPCProfileDirectorView] = Field(default_factory=list)
-    director_stage: DirectorStageResult | None = None
-    engaged_events: list[DirectorEvent] = Field(default_factory=list)
+    director_stage: RecordedStage | None = None
+    active_events: list[DirectorEvent] = Field(default_factory=list)
+    # Frozen A/B experiments validate these historical rows with their pinned schemas.
+    engaged_events: list[dict] = Field(default_factory=list)
     recent_scene: ShortTermScene | None = None
+
+
+    def current_events(self) -> list[DirectorEvent]:
+        events = list(self.active_events)
+        for row in self.engaged_events:
+            # Archived cases used method for plan and had already passed their entry point.
+            situation = authored_situation({**row, "plan": row["method"],
+                                             "hook_pool": [{"content": row["conception"]}]})
+            events.append(DirectorEvent.model_validate({
+                **{k: v for k, v in row.items() if k in DirectorEvent.model_fields},
+                **situation, "stage": "active",
+            }))
+        return events
+
+    def current_stage(self) -> DirectorStageResult | None:
+        if self.director_stage is None:
+            return None
+        stage = self.director_stage.model_dump()
+        for material in stage["materials"]:
+            if material["kind"] == "engaged_event":
+                material["kind"] = "event"
+        return DirectorStageResult.model_validate(stage)
 
 
 class InvariantCheckResult(BaseModel):
@@ -212,8 +245,8 @@ def run_recording(
             retrieved_context=case.retrieved_context,
             context_facts=case.context_facts,
             npc_profiles=case.npc_profiles,
-            director_stage=case.director_stage,
-            engaged_events=case.engaged_events,
+            director_stage=case.current_stage(),
+            active_events=case.current_events(),
         )
         started = time.perf_counter()
         result = run_narrative_composition(

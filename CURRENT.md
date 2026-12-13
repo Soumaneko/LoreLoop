@@ -317,7 +317,12 @@ creation. Compilation derives and stores the L1 summary, continuity, NPC
 projections, and an action preview when the author did not supply one. The
 confirmed opening transaction resolves evidence against that save's Turn 0
 paragraphs and installs the derived data alongside the author's text.
-Opening hooks selected by the author are consumed on Turn 0 in both modes.
+The existing authoring format retains opening hooks. An authored opening Event
+is installed as staged, with the first hook as its entry point. Prepared Event
+templates enter play in the author's list order when the Event slot opens
+after cooldown. Each template is used once. Its deadline starts at activation.
+The legacy `activation_hint` is retained as an author note. The packaged
+Turn 0 archives are adapted only in the new save's staging directory.
 `auto` installs a frozen initialization draft, then starts through the ordinary
 opening operation after the save is entered. The client can submit an empty
 body to that operation for a preset save. The draft starts at `campaign_setup`
@@ -387,8 +392,7 @@ Before the graph starts, deterministic NPC selection admits at most 20 profiles
 whose canonical name or alias appears in the player input or CurrentState
 participants. Those profiles provide the action/Composer context and the
 matched entity anchors used by context retrieval. The Action Extractor produces
-atomic actions, at most eight compact retrieval topics, and any hidden Event IDs
-directly touched by the player input. Retrieval topics are compact semantic
+atomic actions and at most eight compact retrieval topics. It has no Event input. Retrieval topics are compact semantic
 hints and represent one search dimension each. They are emitted immediately
 after analysis and input classification and deliberately do not reference atomic action IDs, so a
 retrieval-relevant topic does not require a corresponding action. They may use
@@ -409,7 +413,7 @@ the full profile store:
 
 The Director-arranged participant list is folded by one programmatic helper
 (`collect_scheduled_npcs`) from admitted `DirectorStageResult.material` entries.
-`intrude_engaged_event` and `present_event` contribute their selected actors,
+`trigger_event` contributes its selected actors,
 and `introduce_npc` contributes its draft or spontaneous card. Legacy
 disclosure upgrades still contribute their profiles. `reveal_npc_secret`
 supplies secret material without arranging an appearance. Event actors
@@ -1383,54 +1387,31 @@ profile services retain ownership of their schemas and content generation.
 
 ## 12. Director Agent Generation Skills
 
-Generation exposes four read-only skills:
+Generation exposes three read-only skills.
 
-- `present_event(event_id, hook_id, actors=[...])` for one unconsumed
-  hidden-event Hook; `actors` is optional and declares existing NPCs that this
-  presentation arranges into the turn;
-- `intrude_engaged_event(event_id, actors=[...])`, at most once per decision
-  batch. It brings the event back into direct contact or arranges an external
-  development when the protagonist is occupied elsewhere. `actors` is required
-  and names which of the event's cast join the turn's arranged participants.
-  An explicit `[]` stages the intervention without
-  scheduling any NPCs. Event actors are never equal to
-  this turn's participants: unlisted actors do not auto-enter, and the
-  selection cannot be omitted. Blank names or names that do not match the
-  event cast after normalization reject the entire request before producing
-  a stage material; unknown-name errors include the available cast names;
+- `trigger_event(event_id, actors)` is available once per batch while an Event
+  is staged. The request names the cast members scheduled for this turn.
+  An empty list schedules nobody. Unknown or blank names trigger feedback.
 - `introduce_npc(npc_id=None, spontaneous=None, view_mode="face_to_face")`: accepts either a prepared Director NPC draft ID (`npc_id`) under Draft-First policy, or a lightweight JIT spontaneous character card (`spontaneous`) when no draft matches; spontaneous creation strictly requires `view_mode` of `face_to_face`;
 - `reveal_npc_secret(npc_id)` for a selected profile with a nonblank secret
   whose disclosure level is below `intimate`.
 
 The observation includes player input, projected Action Judgments, CoreMemory,
-CurrentState, retrieved context, recent summaries/logs, active hidden and engaged
+CurrentState, retrieved context, recent summaries/logs, staged and active
 Events, prepared Director NPC drafts, and selected NPC Profiles. NPC Profiles are
 the bounded union described in section 4 rather than
 the full store. Introduced Director NPCs are no longer observable as drafts; they
 remain visible through their promoted profiles.
 
-An Action Extractor hit on a hidden Event creates a read-only
-`touched_event_candidates` projection. The Director observes that Event in its
-engaged list with `touched_this_turn=true`. Composer automatically receives a
-compact projection of engaged Events and directly touched hidden candidates.
-The cast in this projection provides context for the writer. Arrivals are
-scheduled through explicit stage materials. A touch leaves the stored stage
-unchanged until confirmation. Untouched hidden Events reach Composer through
-`present_event` Hook material.
-
-The generation Director observes hidden Events even after their Hooks are
-exhausted, so those Events can still inform NPC and disclosure decisions. Each
-observed Hook pool lists only unconsumed Hooks. `present_event` is registered
-when at least one observed hidden Event has an unconsumed Hook. Selection and
-execution both require the Hook ID to belong to the selected Event and remain
-unconsumed. The request validator checks that named actors of an engaged Event
-belong to its registered cast. Invalid names are returned as model retry
-feedback. An empty actor list remains valid.
+The generation Director sees the entry point of a staged Event. An active
+Event instead supplies obstacles and resolution criteria. Composer receives
+staged material only through the trigger skill, and active Events directly
+on subsequent turns. Later cast entrances use `introduce_npc`.
 
 Each successful request produces one `DirectorStageMaterial`:
 
 ```text
-kind: event | engaged_event | npc
+kind: event | npc
 resource_id
 guidance
 payload
@@ -1439,7 +1420,7 @@ payload
 Recoverable request execution failures emit diagnostics. Successful materials
 continue to composition, and an empty material list is valid.
 
-The material schema accepts these three kinds. Resource references separately
+The material schema accepts these two kinds. Resource references separately
 support Setting references for current Director operations.
 
 `guidance` tells Composer how to use the admitted material without deciding the
@@ -1457,7 +1438,7 @@ identity and secret for this composition. Confirmation sets the stored level
 to `intimate` and can still apply disclosure upgrades from older pending drafts.
 
 Materials are permissions and constraints, not mandatory plot beats. Generation
-does not consume Hooks, change Event stages, promote NPC drafts, persist
+does not change Event stages, promote NPC drafts, persist
 disclosure upgrades, or alter Setting state.
 
 ## 13. Director Agent Confirmation Skills
@@ -1465,13 +1446,10 @@ disclosure upgrades, or alter Setting state.
 Confirmation exposes these mutating skills when applicable:
 
 - `create_npc(setting_requirements[1])`
-- `create_event(role, setting_requirements[1], actors)`
-- `activate_prepared_event(template_id)`
 - `maintain_event(event_id, tasks, fact_changes)`
 
-`maintain_event` is exposed for active Events. Its runtime input schema binds
-allowed tasks to each Event ID: hidden Events allow `update_situation`, `engage`,
-and `resolve`; engaged Events allow `update_situation` and `resolve`. Expiry is
+`maintain_event` binds tasks to each Event ID. Staged Events allow
+`resolve`. Active Events allow `update_situation` and `resolve`. Expiry is
 not a selectable task. One request combines tasks for one Event; a batch cannot
 maintain the same Event twice. After selecting tasks, the Director describes
 important confirmed fact changes in `fact_changes` (empty when none);
@@ -1491,30 +1469,28 @@ can add at most three facts of at most 80 characters each. Before FIFO runs,
 validation checks the deduplicated projected count against the ten-fact limit
 or requires a net decrease for an already over-limit Event. The oldest active
 unpinned entries are then deactivated until the Event fits. Old text and IDs
-remain stored, and new facts receive program IDs. `intent` and `plan` are
-read-only context. There is no backstage simulation.
-`engage` and `resolve` use the Director's decision directly. The Director
-resolves the Event when its subject can no longer pursue the current plan or
-its local conflict has ended. Remaining leads may become a later Event.
+remain stored, and new facts receive program IDs. The updater sees the conflict
+and obstacles as context. The Director resolves an Event when its local
+conflict ends or the protagonist leaves it behind.
 Normal resolution stores its reason and turn without automatic final impact. All changes join the
 existing deferred mutation plan and confirmation transaction. The recent Director
 log summarizes successful maintenance with the Event title, tasks, and newly
-bound actors. Event creation
-availability uses the decision-entry snapshot, so a slot closed by maintenance
-becomes available to the next confirmation Director decision.
+bound actors. Confirmation uses the decision-entry snapshot. Resolution at T5
+keeps creation closed at T6. T7 confirmation can create an Event for T8.
 
-`create_event` is the only skill that creates an Event. Its `actors` list is a
-discriminated union: `source=existing` references an active Director NPC or NPC
-Profile by `npc_id`, while `source=new` carries the guidance used to create a new
-Director NPC. At least one real actor is required; an organization name cannot
-stand in for an actor and actor-less events are rejected before the Selector.
-Existing and new actors may be mixed, with at most six actors and at most three
-new actors. A rejected request is dropped with its concrete validation error fed
-back for the single retry, so the model can choose an existing NPC or request a
-new one rather than seeing a generic conflict message.
-The skill is registered only when no hidden or engaged Event exists and permits
-at most one request per confirmation batch. Other confirmation skills remain
-available while the Event slot is occupied.
+When the slot is free after cooldown, confirmation first activates the
+next unused prepared template. It saves the staged Event together with
+`used_turn` and `used_event_id` without calling a model. If no template
+remains and the eligible Setting window has hidden facts, confirmation
+calls `director_event_plan` directly. Both paths skip the confirmation Agent
+and standalone NPC creation. A recoverable creation failure leaves the slot
+open for the next confirmation. Successful execution records supply the
+Event and cast to the recent Director log even with an empty decision.
+
+The Planner returns `event_mode`, `setting_id`, `selected_hidden_fact_id`,
+`actors` and `direction`. Each of the one to six actors has a `brief` and
+either a distinct active NPC Profile ID from the offered roster or a null
+ID for a new actor. At most three Planner actors can be new.
 
 The backend assigns every requested actor a stable request-local `actor_key` and
 passes resolved existing-NPC Director views plus new-NPC guidance to the Event
@@ -1532,50 +1508,24 @@ active Events, and compact Setting references. This keeps resource matching
 possible without importing every full NPC profile.
 
 The confirmation decision prompt requires `create_npc` to use
-structured guidance with `name`, `purpose`, and `description`; `create_event` and
-the other skills use free text. When structured guidance is supplied, the common
+structured guidance with `name`, `purpose`, and `description`. The maintenance skill uses free text. When structured guidance is supplied, the common
 skill layer validates the full object, but specialist handlers receive only
 `name: purpose`; `description` is intentionally discarded as a honeypot for
 unbounded model elaboration.
 
-Every `create_npc` and `create_event` request carries a
+Every independent `create_npc` request carries a
 `setting_requirements` array of exactly 1 entry. Each entry declares a `kind`
 (`faction | location | item | lore`), a `setting_description` describing the
 Setting itself (not the NPC or event), and either an existing `matched_setting_id`
 (resolved against the turn-start Settings snapshot) or `matched_setting_id` left
 `null` when no adequate Setting exists yet.
 
-Before either creation wave, a batch containing `create_event` absorbs all
-same-batch `create_npc` requests as additional `source=new` event actors. Only
-their forwarded `name: purpose` guidance is used; `description` remains a
-discarded honeypot. The standalone NPC requests and their Setting requirements
-are removed from execution. Converted actors use the event's Setting and the
-design-first, NPC-second, final-composition creation flow. Without `create_event`, NPC
-requests execute independently as before. This conversion is internal to the
-executor; neither Agent needs a different decision protocol.
+Dynamic Event creation selects one existing Setting and one unused hidden fact.
+`contextual` builds on the protagonist's current direction. `emergent` uses
+the fact as the immediate cause of a new situation. Event creation never
+requests a missing Setting. NPC CreativeBrief sampling is unchanged.
 
-When `create_event` is available, the confirmation Director receives one draw
-each for Event cause, opposing party, and tone in that skill's description.
-Each dimension has an independent shuffled deck (6, 6, and 5 cards), persisted
-in `campaign.db` as `event_creative_decks`. Nonempty decks are consumed in order;
-an empty deck is shuffled only when the next creation attempt needs a card.
-Saved decks store stable card IDs. On load, original Chinese labels are mapped
-to those IDs and retired cards are skipped, preserving the surviving order.
-The next successful Event creation saves the updated decks in ID form.
-Removing the last card leaves that deck empty. Older saves without this optional
-table or its state start with empty decks; opening the campaign adds
-the table without requiring a save-format migration.
-
-The executor draws on an in-memory copy before the Director decides. Only a
-successful Event creation stages the remaining decks in the Director mutation
-plan, and the whole confirmation commits them with the Event. No creation,
-discarded creation, or failed confirmation consumes saved cards. Model retries
-reuse the same skill description and draw. A new attempt starts from the saved
-decks, so it may reshuffle an empty deck; it does not reshuffle a nonempty deck.
-Undo/Redo and save export/import preserve the deck order through the existing
-database snapshots. NPC CreativeBrief sampling is unchanged.
-
-Confirmation then executes Director requests in two waves. Wave A resolves the one
+On ordinary turns confirmation executes Director requests in two waves. Wave A resolves the one
 Setting requirement attached to each dependent request. A valid turn-start
 `matched_setting_id` is reused; `null`, an unknown ID, or a kind mismatch causes
 Setting creation. Missing requirements with the same `(kind,
@@ -1585,10 +1535,9 @@ turn-start Setting catalog. The executor checks generated names in request order
 using the store's normalized name key. A conflicting name or a recoverable
 creation failure drops only requests dependent on that result.
 
-Wave B executes the remaining requests with at most three workers. The event
-receives its original actors plus converted new-actor requests. The original
-Director input limits still apply before conversion; the event output can hold
-eleven actor roles: six requested actors plus five converted NPC requests.
+Wave B executes the remaining requests with at most three workers.
+
+For dynamically planned Events, the Designer receives up to six required actors.
 The first-stage Designer (`director_event_design`) returns `actor_roles` for
 exactly its supplied actors, followed by `additional_npcs` for up to three
 characters it needs. Both lists use unique `actor_key` and `role_in_event`.
@@ -1602,8 +1551,7 @@ initial design using those profiles. Actor references are assembled by the
 backend. A failure during final composition discards the Event request and its
 staged actors. A new Setting persists only if a successful request uses it.
 The additional actor requests remain creation metadata, not a persisted Event field.
-`create_npc` and `create_event` receive their resolved Setting,
-including facts, in the same confirmation turn. Request ordering is preserved in
+Request ordering is preserved in
 the execution result. Handlers read through the confirmation's operation-level
 stores and shared SQLite connection. Each handler returns its own pending
 mutations, and the executor gathers successful changes in request order. A
@@ -1612,150 +1560,45 @@ plan rejection rolls back the Director batch and leaves the other confirmation
 work eligible to commit. Cancellation, storage errors and integrity failures
 propagate to the confirmation boundary.
 
-The first-stage Designer requires exactly one resolved Setting. It receives
-still-unused facts as `{fact_id, content}`, and already-used facts as content-only
-background. IDs remain stable within the static Setting (`fact_1`, `fact_2`, ...).
-Its required `selected_setting_fact_ids` must select at least one available fact;
-actor keys and Fact IDs are validated before continuing.
-NPC creation and final Event composition receive all public facts and only the
-selected hidden facts, using one shared projection without changing the source
-Setting or renumbering IDs. First-stage selections are persisted on the Event.
-Public facts remain general background; selected hidden facts can guide backstage
-causality while normal player surfaces retain the existing disclosure rules.
+The Planner sees public facts and `unused_hidden_facts`
+for up to four eligible Settings when creation is open. Ranking reuses the
+public Setting scores with current location, player input, recent summaries
+and NPC links. Ties favor newer Settings, then ID. Zero-score candidates
+fill remaining places. Context Facts still omits unmatched Settings.
 
-The confirmation Director's compact Setting catalog marks
-`event_creation_available`; a dynamic `create_event` argument validator rejects
-an existing Setting whose Facts are all used, while leaving that Setting available
-to other skills. A genuinely missing Setting remains valid and becomes eligible
-after Wave A creates it with concrete Facts. Existing actor references must resolve
-to a non-retired Director NPC draft or an active NPC profile. A decision cannot
-resolve an Event and bind an actor to the same Event in one batch.
-For conflict avoidance it also receives every existing Event's compact causal
-core; resolved Events additionally expose `resolved_reason` and
-`final_world_impact`, so a new Event can respect the actual settled outcome.
+Selection must reference a visible Setting and one of its offered fact IDs.
+Design, actor creation and composition receive all its public facts and
+only the chosen hidden fact. IDs are scoped to a Setting and derived from
+the fact text so reordering preserves consumption. Changing the text makes
+a new fact. Saved Events, including resolved ones, record usage. Failed
+creation and Undo need no separate inventory write. The Planner and
+creation specialists receive a summary of the last three resolved Events.
 
 ## 14. Director Event
 
-`DirectorEvent` is a long-lived world event with a single stage
-`hidden | engaged | resolved`. There is one Event type, not a role split; an
-Event may be closely tied to the protagonist's current or near-accessible
-situation (competition, obstacles, losses, new opportunities), but it never
-decides the player's action or reverses adjudicated results. It carries:
+One unfinished Event occupies the slot across both `staged` and `active`.
+The Designer supplies direction, conception, subject, roles and conflict.
+The final composition separates future entry and 2–5 obstacles from
+0–4 pre-entry facts. Only the latter initialize `current_situation`.
+Facts have stable IDs. Up to ten active facts are retained. Pinned opening
+facts survive FIFO eviction but can be explicitly invalidated. The clock
+advances by the authored duration of 1–140 phases to derive the deadline.
 
-- an event overview `conception`, core acting `subject`, goal `intent`, current
-  action `plan`, and one-line `macro_intent`;
-- `current_situation`: established backstage facts with program-assigned stable
-  `fact_id`, text `fact`, an `active` flag, and optional `pinned` status. Creation and updates select
-  established facts later Event handling must rely on, retaining their concrete
-  scope rather than inferring progress or feasibility. Momentary actions,
-  dialogue, or positions stay in scene history. Creation initializes these facts;
-  confirmation Director maintenance records subsequent confirmed changes through
-  additions and invalidations. Opening preset authors can pin facts for direct
-  opening Events and for prepared Events. Each new or edited preset Event can
-  pin up to five initial facts, leaving five slots for ordinary facts.
-  Pinned facts count toward the ten-fact limit, survive FIFO, and can be
-  explicitly invalidated when the story contradicts them. New model compositions
-  exceeding ten facts are retried before the Event is created. Model-created
-  facts are unpinned. Semantic views include
-  only active facts. IDs survive store round-trips,
-  actor binding, and snapshots. Existing event JSON using `method` loads as
-  `plan`, and records without facts load with an empty fact list; no historical
-  facts are synthesized. This extends the JSON record without changing SQLite
-  tables or requiring a campaign rewrite;
-- a consumable Hook Pool: each hook has a kind (auditory/visual/rumor/
-  item/environment), content, trigger anchors, and a `consumed` flag;
-- an actor list: each entry carries a `name` and an optional `DirectorResourceRef`
-  to a bound NPC;
-- `source_setting_ids` and `source_setting_fact_ids`, recording the Setting and
-  exact Facts used to instantiate the Event, with an empty default Fact-ID list;
-- `world_impact`: the permanent world change applied if the player ignores the
-  event; it is stored on the Event and is not applied to Setting persistence;
-- `deadline_clock`: an absolute `WorldClock(day, phase)` deadline computed by
-  the backend from the final Composer's bounded `duration_phases` (`1-140`); turn indexes are
-  never used for expiry;
-- `final_world_impact`: the actual settled impact, or null when no automatic
-  impact is applied;
-- resolution reason and turn.
+Generation is read-only. Trigger material uses the Event ID as its resource
+ID. Confirmation checks the accepted prose hash and Composer usage receipt
+before changing a staged Event to active, ahead of Director maintenance.
+Unused or edited-away material leaves the Event staged. Composer sees the
+conflict, obstacles, current facts, possible rewards and actors. Only the
+trigger material carries the entry point. Resolution criteria, deadlines
+and the consequences of ignoring the Event stay backstage.
 
-The persisted `conception` keeps the final Composer's event overview alive after
-creation: it appears in `semantic_view()` with `plan` and active facts (so later design duplicate checks,
-reviewers, the Generation observation, NPC creation, and engaged-event
-composition all see it) and has an empty default. It is never
-part of the player-facing `project_director_event` projection, and a hidden
-event's `present_event` material still exposes only its Hook.
-
-The confirmation creation gate admits a new Event when no hidden or engaged
-Event exists, and creates at most one per batch. Concentrating on one active
-conflict keeps its hooks playable and its resolution within the available
-narrative space. Setting Fact IDs trace the event's source material; confirmed
-prose supplies evidence of what actually happened. Existing active Events
-progress through the normal three-stage lifecycle:
-
-```text
-hidden -> engaged -> resolved
-```
-
-User presets may also install dormant Event templates in `prepared_events`.
-They have relative duration and optional activation guidance. From Turn 1,
-when the active slot is free, a viable template pool offers the confirmation
-Director only `activate_prepared_event` for adding an Event. The Director may
-skip it. Once there are no viable templates, `create_event` is available again.
-Activation creates a `hidden` Event with a deadline relative to the confirmed
-world clock and marks its template used in the same transaction. Dormant
-templates have no running deadlines and consume no Setting facts. Their table
-shares campaign snapshots, so Undo makes a template available again and Redo
-restores its original Event and deadline. Existing archives and snapshots with
-neither the table nor its schema entry open with an empty pool.
-
-Confirmation handles Event changes in this order:
-
-```text
-NPC/Setting updates -> Hook consumption -> confirmation Director
-  -> fixed engaged-expiry handling -> hidden-expiry settlement
-```
-
-Hook consumption maps the selected variant's text-bound `director_usages` back
-to admitted `present_event` materials. Each new Hook material has a distinct
-`resource_id` (`event_id:hook_id`); the payload retains the Event ID. Legacy IDs
-work when they identify one Hook; ambiguous legacy IDs do not prove adoption of
-an individual Hook. Unused, edited, unbound, or unmatched receipts do not consume
-Hooks. Repeated application preserves the first consumption turn.
-
-The confirmation Director receives all active Event facts and plans, plus the
-complete Hook pool with anchors, consumption flags and consumption turns. It
-therefore retains contact evidence after consumption is recorded. Contact and
-ordinary resolution are selected through `maintain_event`; there are no fixed
-hidden-contact or not-yet-due engaged-review model calls. Hook presentation alone
-does not change Event stage.
-
-Expiry remains mandatory outside the skill. Program code compares the updated
-World Clock with `deadline_clock` after maintenance, using the persisted stage:
-
-- a hidden Event still hidden at expiry closes with its original `world_impact`;
-- an Event first engaged this turn at expiry closes its backstage management
-  without final impact, directly using this turn's confirmed involvement;
-- pre-existing engaged Events reaching expiry receive one fixed batch call to
-  `DirectorEventExpiryReviewer` (`director_event_expire`). It only outputs the
-  Event ID, reason, required `player_still_involved`, and `final_world_impact`.
-  Continued actual involvement closes backstage management without impact;
-  disengagement closes with the reviewer-derived final impact. Ordinary conflict
-  resolution is handled by the Director before this call. The expiry contract
-  has no `action`, `resolved_reason`, or keep-tracking choice, and receives no
-  optional Director guidance. Its scene summaries include the current turn's
-  summary alongside the recent saved summaries.
-
-Being nearby or mentioning an Event is not continued intervention. Expiry only
-runs for pre-existing active Events, uses world time rather than turn counts,
-and cannot be omitted by the Director. Handled expiry-model parse/validation
-failures retain the current state and emit diagnostics; hidden expiry still runs.
-Dry runs do not write. Hook consumption, fact and stage changes, and expiry all
-share the campaign confirmation transaction, rollback and Undo/Redo snapshots.
-Generic `DirectorResourceRef` keeps Event ownership independent of NPC lifecycle.
-
-During generation the Action Extractor still provides read-only
-`touched_event_candidates` for direct targeting of visible traces. Generation
-never consumes Hooks or changes persisted stages. `world_impact` remains outside
-the Composer's admitted engaged-event payload.
+After maintenance, due active Events go to one expiry review with the
+current summary and recent history. Continued involvement ends backstage
+tracking without automatic impact. Disengagement records the reviewed
+impact. Due staged Events resolve deterministically using
+`failure_or_ignore_impact`. Both paths skip Events created this turn.
+All activation, actor binding, fact updates and resolutions share the
+confirmation transaction and Undo/Redo snapshots.
 
 ## 15. Director NPC and Creative Brief
 
@@ -1818,12 +1661,9 @@ in the accepted text. The Setting Creator leaves aliases empty. Old saves load
 with empty Setting aliases and retain their existing counts. The same eligible
 terms link current and historical prose to the public Setting card.
 
-Static Fact strings remain the canonical Setting storage format. Event selection
-assigns IDs only in its input projection. Before a later Event is instantiated,
-the Selector collects `source_setting_fact_ids` from prior Events using the same
-`source_setting_id`. Used Facts remain visible as `{content}` context but lose
-their `fact_id`; unused Facts remain `{fact_id, content}`. This preserves factual
-context while preventing the same Setting Fact from grounding multiple Events.
+Static Fact strings remain the canonical Setting storage format. The private
+Event window exposes only unused hidden facts. Public facts stay unnumbered
+and are always available as background to the creation specialists.
 
 During generation, a deterministic SettingRetriever may admit at most four
 relevant Settings into retrieved context as public views only. Authored aliases
@@ -1840,12 +1680,9 @@ names, aliases, and link kinds. These contributions add to the other retrieval
 signals. Relation metadata stays internal. Director and Composer share the same
 public projection, and the relation does not establish character knowledge.
 Hidden facts never reach retrieved context through retrieval.
-Confirmation Director observations and
-Setting Creator deduplication receive compact references without facts;
-NPC/Event specialists receive the one resolved Setting including facts. Composer
-receives public Setting views only through retrieved context; hidden Setting facts
-must first become Event causality and can reach the scene only through observable
-Event Hooks or an admitted engaged Event.
+Setting Creator deduplication uses compact references. The confirmation
+Director's private selection window is described in section 13. Undisclosed
+facts reach prose only through authorized disclosure or observable consequences.
 
 ## 17. Narrative Composition and Rewrite
 
@@ -1860,7 +1697,7 @@ Its context contains:
 - retrieved context;
 - selected NPC disclosure views;
 - `DirectorStageResult` (which may contain no admitted material);
-- compact context for engaged Events and hidden Events directly touched this turn;
+- active Events and admitted trigger material;
 - the most recent confirmed short-term scene.
 
 The output contains one concrete resolution fact per action, a stopping point,
@@ -2273,7 +2110,7 @@ shared record-card builder renders category-specific content within that shell.
 Continuity exposes its kind/status and deadline before the full progress summary;
 location, starting turn, related entities and a distinct premise remain in details.
 Only active Continuity items keep their existing edit entry. Director Events expose
-stage/deadline and macro intent, with actors, hooks, method, impacts and resolution
+stage/deadline and core conflict, with actors, entry point, obstacles, stakes and resolution
 reason in read-only details. Neither summary adds quotation marks. Concluded and
 cancelled Continuity items and resolved Events remain in named archive groups,
 whose native buttons explicitly expand/collapse and preserve expansion state.
@@ -2578,7 +2415,7 @@ tab and the Core Memory editor) via a `body[data-ui-mode="player"]` rule.
 The local owner can use two dedicated endpoints, exposed by the creator interface:
 
 - `GET /api/player/events` lists all Director Events with full detail (role,
-  stage, subject/intent/method, hook pool, actors, impacts, deadline, turn
+  stage, subject, conflict, entry point, obstacles, actors, stakes, deadline, turn
   stamps). It is a browse-only projection; Events remain Director-owned.
 - `GET`/`POST /api/player/core-memory` read and replace the Core Memory item
   list. Each item is validated against the `CoreMemoryItem` schema; newly added
@@ -3051,7 +2888,7 @@ paths do not override it, so they run at most two model calls per task.
   outer transaction commit/rollback, and runtime recovery failures propagate.
 - `director_event_expiry_node` calls the expiry reviewer only for
   due Events. Parse/validation failures skip that batch and emit
-  `director_event_review_fallback`; deterministic Hook consumption and hidden
+  `director_event_review_fallback`; deterministic activation and staged
   expiry remain independent. Workflow/domain `ValueError`s propagate as
   integrity failures. Fact-update validation checks invalidation IDs against
   the target Event's active facts before adding anything to the mutation plan.
@@ -3081,11 +2918,10 @@ paths do not override it, so they run at most two model calls per task.
   `ActionParseResult` objects default to `valid`. The loose gateway container
   defers item validation to the parser so malformed optional data cannot
   override an explicit `off_topic` or `meta_or_injection` classification.
-- For either warning status, silently filter malformed actions, topics and
-  hidden event references without retrying. A warning with no usable action
+- For either warning status, silently filter malformed actions and topics without retrying. A warning with no usable action
   allows editing only. The model cannot supply player-facing warning text.
 - Missing or unknown status, a `valid` result without a usable action, blank
-  action fields, invalid topics (at most eight) or unknown hidden event IDs
+  action fields or invalid topics (at most eight)
   trigger feedback retry. A classified warning takes priority. Otherwise keep
   one explicitly valid attempt with actions, preferring the second attempt.
   Never combine components from different attempts. If no actions survive,

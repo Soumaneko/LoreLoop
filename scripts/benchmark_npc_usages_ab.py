@@ -30,6 +30,9 @@ BENCH = ROOT / 'benchmarks/narrative_quality'
 ASSETS = BENCH / 'experiments/npc-usages'
 DIMENSIONS = ('scene_construction', 'causal_interaction', 'scene_development', 'playability')
 SOURCES = {
+    'director_schemas': 'app/domain/director/schemas.py',
+    'event_schemas': 'app/domain/director_event/schemas.py',
+    'event_views': 'app/domain/director_event/views.py',
     'scene_writer_schemas': 'app/domain/scene_writer/schemas.py',
     'schemas': 'app/domain/narrative_composer/schemas.py',
     'runner': 'app/domain/narrative_composer/runner.py',
@@ -76,9 +79,9 @@ def config_identity(config):
 
 
 def frozen_runner(folder):
-    # Isolate the three frozen modules; production imports and globals stay untouched.
+    # Isolate the frozen modules; production imports and globals stay untouched.
     package = '_npc_ab_' + digest(str(folder.resolve()))[:16]
-    for name in ('scene_writer_schemas', 'schemas', 'runner'):
+    for name in SOURCES:
         qualified = package + '.' + name
         if qualified in sys.modules:
             continue
@@ -86,6 +89,14 @@ def frozen_runner(folder):
         source = path.read_text(encoding="utf-8").replace(
             'from app.domain.scene_writer.schemas import', f'from {package}.scene_writer_schemas import'
         ).replace('from app.domain.narrative_composer.schemas import', f'from {package}.schemas import')
+        for original, frozen in (
+            ('app.domain.director.schemas', 'director_schemas'),
+            ('app.domain.director_event.schemas', 'event_schemas'),
+            ('app.domain.director_event.views', 'event_views'),
+        ):
+            source = source.replace(f'from {original} import', f'from {package}.{frozen} import')
+        if name == 'event_views':
+            source = source.replace('from .schemas import', f'from {package}.event_schemas import')
         module = types.ModuleType(qualified)
         module.__file__ = str(path)
         sys.modules[qualified] = module
