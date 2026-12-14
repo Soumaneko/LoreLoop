@@ -33,7 +33,6 @@ def make_pending_turn(**changes):
     from app.domain.core_memory import CoreMemory
     from app.domain.current_state import make_default_state
     from app.domain.narrative_composer.schemas import NarrativeComposerContext
-    from app.domain.plot_outline.schemas import PlotOutlineResult
     from app.domain.scene_writer.schemas import SceneWriterResult
     from app.runtime.settings import CampaignRules
     from app.runtime.session import PendingTurn
@@ -51,7 +50,6 @@ def make_pending_turn(**changes):
         context=NarrativeComposerContext(
             user_input=user_input, current_state=state, core_memory=CoreMemory(items=[]),
         ),
-        outline=PlotOutlineResult(scene_stopping_point="门外的动静已经清楚。"),
         scene_result=SceneWriterResult(scene_text="门外传来脚步声。"),
     )
     values.update(changes)

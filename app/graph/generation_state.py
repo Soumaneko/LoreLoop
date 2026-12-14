@@ -29,7 +29,6 @@ from app.domain.narrative_consistency.schemas import (
     NarrativeConsistencyWarning,
 )
 from app.domain.narrative_rewrite.schemas import RewriteStrategyDecision
-from app.domain.plot_outline.schemas import PlotOutlineResult
 from app.runtime.settings import CampaignRules
 from app.domain.roll.schemas import RollConfig, RollResultBatch
 from app.domain.roll_modifier.schemas import RollModifierBatch
@@ -106,9 +105,7 @@ class GenerationState(TypedDict, total=False):
     rewrite_feedback: str
     rewrite_source_scene_text: str
     rewrite_strategy_decision: RewriteStrategyDecision
-    outline: PlotOutlineResult
 
-    beat_entity_anchors: list[Anchor]
     composer_npc_public_views: list[NPCProfilePublicView]
     recent_scene: ShortTermScene | None
     recent_scenes: tuple[ShortTermScene, ...]

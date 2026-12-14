@@ -37,6 +37,16 @@ def test_player_frontend_javascript_is_syntactically_valid():
         assert result.returncode == 0, result.stderr
 
 
+def test_closing_prompt_fallback_preserves_openings_and_saved_questions():
+    _run_js("""
+import assert from "node:assert/strict";
+const { closingPrompt } = await import(process.argv[1]);
+assert.equal(closingPrompt({turn_index: 1, closing_prompt: ""}), "你接下来怎么做？");
+assert.equal(closingPrompt({turn_index: 0, closing_prompt: ""}), "");
+assert.equal(closingPrompt({turn_index: 3, closing_prompt: "开门吗？"}), "开门吗？");
+""", (STATIC_DIR / "player_dom.js").as_uri())
+
+
 def test_one_click_confirm_guard_only_allows_turn_kind_when_enabled():
     module_url = (STATIC_DIR / "state.js").resolve().as_uri()
     script = f"""

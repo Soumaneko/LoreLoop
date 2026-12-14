@@ -1,65 +1,28 @@
-# 权威上下文
+第 {turn_index} 回合
 
-## CoreMemory
-
-```json
+世界与主角设定
 {core_memory_json}
-```
 
-## CurrentState
-
-```json
+当前状态
 {current_state_json}
-```
 
-## 检索上下文
-
-```json
+相关背景与往事
 {context_facts_json}
-```
 
-## NPC Profiles
-
-```json
+人物资料（含人物自己的秘密）
 {npc_profiles_json}
-```
 
-## Director Agent 舞台材料
-
-`materials` 中每项都是 Director Agent 本轮允许考虑的既有事件、NPC 或 Setting 投影。`guidance` 是本轮使用该材料的具体创作指令；`payload` 只包含 Director 明确授权给你的字段。未出现在 `payload` 中的信息视为不可用，不得自行补全。没有材料时为 `null`。
-
-```json
+导演提供的可选剧情素材
 {director_stage_json}
-```
 
-## 活跃事件
-
-```json
+进行中的事件（player_rewards 是可能获得的回报）
 {active_events_json}
-```
 
-## Recent Confirmed Scenes
-
-这是近期回合最终确认的正文，按时间从早到晚排列，用于承接当前对话、站位、物品和未结束动作。没有时为 `[]`。
-
-```json
+最近已发生的场景
 {recent_scenes_json}
-```
 
-## Player Input
-
-```text
+玩家本回合的行动
 {user_input}
-```
 
-## Action Judgments (程序动作检定结果)
-
-每个条目包含行动 ID、执行者、行动原文以及程序检定计算出的 `outcome_band`（成败档位）与骰子数据。**`outcome_band` 享有绝对最高权威，由程序确定，你的任务是将其落实与叙事化，严禁重新决定或反转成败！**
-
-```json
+行动检定（outcome_band 是每项行动已经确定的成败结果）
 {action_judgments_json}
-```
-
-## Turn Index
-
-- turn_index: {turn_index}

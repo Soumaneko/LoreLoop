@@ -176,7 +176,6 @@ def _prepare_persistence_test(monkeypatch, *, opening_pending=None, pending_turn
     from app.domain.continuity import ContinuityProjection
     from app.domain.current_state.changes import StateChangeSet
     from app.domain.narrative_composer.schemas import NarrativeComposerContext
-    from app.domain.plot_outline.schemas import PlotOutlineResult
     from app.domain.scene_summary.schemas import SceneSummary
     from app.domain.scene_facts.schemas import SceneFactSet
     from app.graph.confirmation_lifecycle import ConfirmationMaintenanceScheduler
@@ -195,7 +194,6 @@ def _prepare_persistence_test(monkeypatch, *, opening_pending=None, pending_turn
             turn_id="turn-save", group_id="turn-group",
             user_input="观察四周", difficulty="困难", experience_mode="player",
             state_before=_state(),
-            outline=PlotOutlineResult(scene_stopping_point="抵达北门"),
             scene_result=SceneWriterResult(scene_text="原始正文"),
         )
         runtime.pending_turns.add(pending)

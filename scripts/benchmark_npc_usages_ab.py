@@ -24,7 +24,7 @@ from app.core.llm.config import GatewayConfig, SharedGatewayFactory
 from app.core.llm.prompts import PromptLoader
 from app.core.llm.schema import schema_json
 from app.core.llm.token_usage import normalize_token_usage
-from scripts.benchmark_narrative_quality import load_fixtures, check_invariants, require_local_path
+from scripts.benchmark_narrative_quality import load_fixtures, require_local_path
 
 BENCH = ROOT / 'benchmarks/narrative_quality'
 ASSETS = BENCH / 'experiments/npc-usages'
@@ -260,9 +260,12 @@ def record(run_dir, config):
                 trace_id=f'{metadata["plan"]["experiment"]}_{cid}_{rep}_{variant}', on_stream_start=on_start,
                 on_scene_text_delta=on_delta, on_warning=lambda w: warnings.append(w.code))
             output = result.model_dump(mode='json')
-            checked = check_invariants(case, output)
-            if not checked.passed:
-                raise ValueError('; '.join(checked.details))
+            # These frozen runners validate the old outline contract, including action coverage.
+            expected = [(a.action_id, a.outcome_band) for a in case.action_judgments]
+            if [(r.action_id, r.outcome_band) for r in result.action_resolutions] != expected:
+                raise ValueError('action outcomes differ')
+            if not result.scene_text.strip() or not result.scene_stopping_point.strip():
+                raise ValueError('scene text or stopping point is blank')
         except Exception as exc:
             error = f'{type(exc).__name__}: {exc}'
         path = folder / 'traces.jsonl'

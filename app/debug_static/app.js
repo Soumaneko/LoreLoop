@@ -1077,7 +1077,6 @@ function tracesForStep(scope, stepName, traces) {
   if (tasks.includes("*")) return traces;
   const matched = traces.filter((trace) => tasks.includes(trace.task));
   if (scope !== "generation") return matched;
-  if (stepName === "outline_done") return matched.filter((trace) => !isRevisionComposerTrace(trace));
   if (stepName === "narrative_revision_started" || stepName === "narrative_revised") {
     return matched.filter(isRevisionComposerTrace);
   }
@@ -1105,7 +1104,6 @@ function stepTasks(scope, stepName) {
     modifiers_done: ["roll_modifier"],
     action_judgments_done: [],
     director_agent_staged: ["director_agent_decide_generation"],
-    outline_done: ["narrative_compose"],
     canon_query_started: ["narrative_canon_query"],
     canon_queries_generated: ["narrative_canon_query"],
     canon_evidence_retrieved: [],
@@ -1209,7 +1207,6 @@ function renderGeneration() {
       ${details("Roll", renderRoll(g.roll_results))}
     `)}
     ${card("Action Judgments", renderJudgments(g.action_judgments))}
-    ${card("Narrative Composer · Plan", renderOutline(g.plot_outline))}
     ${card("Narrative Canon Queries", renderCanonQueries(g.canon_query_set))}
     ${card("Canon Evidence Retrieval", renderCanonEvidence(g.canon_evidence_set))}
     ${card("Narrative Consistency Check", renderNarrativeConsistency(g.narrative_consistency_review))}
@@ -1548,27 +1545,6 @@ function renderNarrativeConsistency(review) {
     ${details("逐查询历史判定", renderCanonFindings(findings), true)}
     ${renderConsistencyAssertions(assertions)}
     ${details("完整 JSON", jsonBlock(review))}
-  `;
-}
-
-function renderOutline(outline) {
-  if (!outline) return `<div class="empty">暂无大纲。</div>`;
-  return `
-    ${details("导演原因", esc(text(outline.director_reason)), true)}
-    ${details("行动结果", (outline.action_resolutions || []).map((item) => `<div class="section-card">${kv([
-      ["行动", esc(text(item.action_id))],
-      ["档位", esc(text(item.outcome_band))],
-      ["事实", esc(text(item.resolved_fact))],
-    ])}</div>`).join("") || `<div class="empty">无</div>`, true)}
-    ${card("停点", esc(text(outline.scene_stopping_point)))}
-    ${(outline.planned_events || []).map((e) => `<div class="section-card">
-      <div class="card-title"><span>${esc(e.event_id)}</span></div>
-      <div style="margin-bottom:8px">${esc(text(e.event_fact))}</div>
-      ${kv([
-        ["结果", chips(e.linked_outcome_ids)],
-        ["实体", chips(e.involved_entities)],
-      ])}
-    </div>`).join("")}
   `;
 }
 

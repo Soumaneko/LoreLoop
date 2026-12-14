@@ -1717,10 +1717,9 @@ facts reach prose only through authorized disclosure or observable consequences.
 
 ## 17. Narrative Composition and Rewrite
 
-`NarrativeComposerAgent` performs outcome realization, planning, and prose in
-one structured LLM call. Deterministic Action Judgments own the outcome bands;
-the single composition call keeps their realization and prose coherent while
-limiting model latency and token use.
+`NarrativeComposerAgent` writes prose and usage records in one structured LLM
+call. The DM role asks it to realize the deterministic Action Judgments, follow
+the world's response to a meaningful decision, and leave that choice to the player.
 Its context contains:
 
 - player input and deterministic Action Judgments;
@@ -1731,14 +1730,13 @@ Its context contains:
 - active Events and admitted trigger material;
 - the most recent confirmed short-term scene.
 
-The output contains one concrete resolution fact per action, a stopping point,
-one to four planned events, scene reasoning, scene prose, closing prompt, and up
-to five next-action directions. Every Action Judgment must be covered exactly
-once without changing its outcome band, and every action must be represented by
-a planned event. `director_reason` records how admitted Director material
-affected the plan and may be empty when the Director decision admits no
-material. An empty `DirectorStageResult` does not mean that the Director stage
-was skipped.
+The three required fields in order are `scene_text`, `npc_usages` and
+`director_usages`. Putting prose first allows immediate streaming. The player
+UI supplies the closing question. Ordinary turns supply
+no next-action suggestions to Action Preview. Opening and legacy scene results
+retain their own fields. Pending turns omit the outline and ignore it on restore
+from older saves. The debug NPC panel supplements scene and action references
+with names from the usage records.
 
 Composer also emits `npc_usages` immediately after scene prose: input NPC archive
 names, their in-prose surfaces, and `appeared`/`mentioned_only` presence.
@@ -1751,10 +1749,9 @@ these records for draft promotion and spontaneous backfill, with identical
 creation eligibility for `appeared` and `mentioned_only`. All downstream identity
 and evidence projections now use the same valid usage roster, including already
 formal NPCs. Facts, state and summary projections carry that identity into later
-event review and Director observation. `director_reason` and its position remain unchanged.
+event review and Director observation.
 
-Composer also emits `director_usages` after `npc_usages`, before the closing
-prompt: a list of input Director material `resource_id` strings actually used in
+Composer also emits `director_usages` after `npc_usages`: a list of input Director material `resource_id` strings actually used in
 the prose. Partial use counts as use, each resource appears once, and no use
 produces an empty list. The input material list remains the complete reference
 for identifying unused resources. Resource association accuracy is assessed offline.
@@ -1785,11 +1782,12 @@ nested under `properties`, validates the candidate normally, and records the
 effective validated shape in the trace; unsalvageable output follows the normal
 retry path.
 
-System Prompt templates strictly adhere to a **Static-First 4-Tier layout**
+Most prompt templates use a **Static-First 4-Tier layout**
 (Tier 1: static instructions, schemas, anti-copy and format rules; Tier 2:
 semi-static CoreMemory and world baselines; Tier 3: dynamic retrieved context,
 current state, and NPC views; Tier 4: turn-specific player inputs and scene
 text) to maximize server-side KV cache hit rates across LLM providers.
+Composer places its short output contract after the turn inputs.
 `PromptLoader` provides thread-safe in-memory template compilation caching with
 per-dependency `_FileStamp(mtime_ns, size)` hot-reloading and dynamic file
 discovery, ensuring zero content reads on warm calls.
@@ -2264,8 +2262,10 @@ identify next-action input, feedback on a pending scene, or an opening that
 must be confirmed first. The mode label follows the selected reader font. Focus and blur do not collapse a multi-line draft;
 input sizing retains the existing 210px cap and scrolls longer content.
 
-Scene endings place the original closing question immediately after the prose,
-then a shared information strip for action resolutions and optional usage.
+Pending and latest confirmed scenes show the saved question after the prose.
+For ordinary turns without a saved question the player UI displays “你接下来怎么做？”
+without adding it to prose or memory. Turn 0 retains its original optional question.
+A shared information strip for action resolutions and optional usage follows.
 Both rows use aligned label/content columns with theme-based top, bottom, and
 row separators; their labels, action text, usage, and details follow the selected
 reader font while counts retain tabular numerals; narrow windows stack labels
@@ -3010,17 +3010,12 @@ paths do not override it, so they run at most two model calls per task.
 
 ### Generation: Composer (H5)
 
-- The prompt exposes an 80-character hard target for each `resolved_fact`; the
-  Gateway accepts up to 120 and the domain validator soft-truncates only above
-  180. Invalid, missing, duplicate, or outcome-changing action resolutions are
-  rejected as a whole rather than silently fabricating replacements.
-- The Composer must return nonblank scene prose, one resolution per Action
-  Judgment, and planned-event coverage for every action. Parse or validation
-  failures propagate after the Gateway retry, so no invalid pending turn is
-  created.
-- Normal generation, Reroll, and Rephrase all invoke this same full Composer.
-  Rephrase preserves authoritative inputs and deterministic outcome bands, not
-  a previous LLM-generated plan.
+- Generation, rephrase, reroll and both rewrite modes require nonblank prose
+  and both usage lists. Failed validation retries
+  through the Gateway. Normal generation cannot create a malformed pending turn.
+- Action Judgments remain authoritative and are saved independently. The model
+  no longer echoes outcomes or emits an outline. Schema validation cannot
+  establish whether the prose fulfills each action. Assess that in prose review.
 - Opening uses `OpeningSceneAgent`, not `NarrativeComposerAgent`; H5 does not
   cover it.
 

@@ -64,7 +64,6 @@ def test_generated_director_log_survives_pending_restore_and_confirmation(campai
 
     from app.domain.action.schemas import ActionParseResult
     from app.domain.core_memory import CoreMemory
-    from app.domain.plot_outline.schemas import PlotOutlineResult
     from app.domain.scene_writer.schemas import SceneWriterResult
     from app.graph import generation_graph, generation_nodes
     from app.graph.confirmation_lifecycle import ConfirmationFinalizer
@@ -87,7 +86,6 @@ def test_generated_director_log_survives_pending_restore_and_confirmation(campai
                 retrieved_context=state["retrieved_context"],
                 director_stage=state["director_stage"],
             ),
-            "outline": PlotOutlineResult(scene_stopping_point="林澈站在门边。"),
             "scene_result": SceneWriterResult(scene_text="林澈站在门边。"),
         }
 

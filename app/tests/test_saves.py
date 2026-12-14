@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 from app.domain.core_memory import InitConfig, build_initial_current_state
 from app.domain.current_state import PlayerState, make_default_state
-from app.domain.plot_outline.schemas import PlotOutlineResult
 from app.domain.scene_writer.schemas import SceneWriterResult
 from app.runtime.app_paths import APP_PATHS
 from app.runtime.paths import (
@@ -282,9 +281,6 @@ def _pending_turn(
         max_chars=900,
         experience_mode="player",
         state_before=state_before,
-        outline=PlotOutlineResult(
-            scene_stopping_point="门被推开。",
-        ),
         scene_result=SceneWriterResult(scene_text=f"待确认版本 {version_index}"),
         turn_index=1,
     )
@@ -314,8 +310,8 @@ def test_pending_scene_edit_survives_runtime_restart(tmp_path, legacy):
             "scene_text": "待确认版本 1",
             "saved_scene_text": "玩家保存的正文",
         }
+        payload = json.loads(runtime.history.get_transaction("turn-1")["payload_json"])
         if legacy:
-            payload = json.loads(runtime.history.get_transaction("turn-1")["payload_json"])
             del payload["rules"]
             payload.update(difficulty="普通", max_chars=900, experience_mode="player")
             for state_data in (payload["state_before"], payload["context"]["current_state"]):

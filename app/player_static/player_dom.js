@@ -6,3 +6,7 @@ export function node(tag, className, text) {
   if (text !== undefined) element.textContent = text;
   return element;
 }
+
+export function closingPrompt(turn) {
+  return turn.closing_prompt || (turn.turn_index > 0 ? "你接下来怎么做？" : "");
+}

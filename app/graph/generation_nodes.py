@@ -10,14 +10,11 @@ from app.core.llm.errors import (
     LLMOutputValidationError,
 )
 from app.domain.action.parser import ActionParser
-from app.domain.action.schemas import ActionParseResult
+from app.domain.action.schemas import ActionParseResult, Anchor
 from app.domain.action.self_check import ActionSelfCheck
 from app.domain.context_facts import ContextFactsInput, ContextFactsService
 from app.domain.context_facts.schemas import ContextNPC, RetrievedContext
-from app.domain.narrative_composer import (
-    NarrativeComposerAgent,
-    build_entity_retrieval_anchors,
-)
+from app.domain.narrative_composer import NarrativeComposerAgent
 from app.domain.narrative_rewrite import (
     NarrativeRecomposer,
     RecomposeRequest,
@@ -62,16 +59,13 @@ def _composition_output_state(
     state: GenerationState,
     composition,
 ) -> GenerationState:
-    outline = composition.to_outline()
     scene_result = composition.to_scene_result()
-    beat_entity_anchors = build_entity_retrieval_anchors(outline)
     action_parse_result = state.get("action_parse_result")
-    anchors = [
-        *(action_parse_result.anchors if action_parse_result is not None else []),
-        *beat_entity_anchors,
-    ]
-    # Context profiles were selected before composition. Re-select from the final
-    # outline so newly planned entities are represented and NPCs use public views.
+    anchors = list(action_parse_result.anchors) if action_parse_result is not None else []
+    for usage in scene_result.npc_usages:
+        anchors.append(Anchor(
+            text=usage.name, normalized=usage.name, kind="character", source="explicit", confidence=0.8,
+        ))
     with state["runtime_services"].stores.npc_profile as npc_store:
         composer_npc_profiles = gather_npc_profiles_from_state_and_anchors(
             current_state=state["current_state"],
@@ -80,8 +74,6 @@ def _composition_output_state(
         )
     return {
         "narrative_composition": composition,
-        "outline": outline,
-        "beat_entity_anchors": beat_entity_anchors,
         "composer_npc_public_views": [
             profile.public_view()
             for profile in composer_npc_profiles
@@ -551,16 +543,6 @@ def _compose_with_context(
             "data": {"delta": delta, "trace_id": state["trace_id"]},
         }),
     )
-    for warning in getattr(composer, "last_warnings", []):
-        _diagnostics(state).warning(
-            source="composer",
-            code=warning.code,
-            message=warning.message,
-            trace_id=state["trace_id"],
-            task="narrative_compose",
-            turn_index=state.get("next_turn_index") or state.get("turn_index"),
-        )
-
     output_state = _composition_output_state(state, composition)
     return {
         "context": context,
@@ -571,13 +553,6 @@ def _compose_with_context(
             {
                 "step": context_event,
                 "data": {"context": model_data(context)},
-            },
-            {
-                "step": "outline_done",
-                "data": {
-                    "plot_outline": model_data(output_state["outline"]),
-                    "scene_reasoning": composition.scene_reasoning,
-                },
             },
         ],
     }
@@ -664,7 +639,6 @@ def rewrite_from_source_node(state: GenerationState) -> GenerationState:
             "step": "feedback_source_rewrite_done",
             "data": {
                 "trace_id": state["trace_id"],
-                "plot_outline": model_data(output_state["outline"]),
             },
         }],
     }
@@ -688,7 +662,6 @@ def recompose_from_feedback_node(state: GenerationState) -> GenerationState:
             "step": "feedback_recompose_done",
             "data": {
                 "trace_id": state["trace_id"],
-                "plot_outline": model_data(output_state["outline"]),
             },
         }],
     }
@@ -883,7 +856,6 @@ def revise_narrative_node(state: GenerationState) -> GenerationState:
             "data": {
                 "trace_id": state["trace_id"],
                 "revision_instruction": instruction,
-                "plot_outline": model_data(output_state["outline"]),
                 "scene_result": model_data(output_state["scene_result"]),
             },
         }],

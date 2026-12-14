@@ -1,4 +1,4 @@
-import { node, $ } from "./player_dom.js";
+import { closingPrompt, node, $ } from "./player_dom.js";
 import { outcomeLabels } from "./roll_labels.js";
 import { renderCardTokenFooter } from "./token_usage.js";
 import { state, activePending, selectedVariant } from "./state.js";
@@ -61,8 +61,9 @@ export function createReadingView({
     wrap.appendChild(buildPlayerAction(turn.user_input || defaultActionText, turn.turn_index));
     const card = node("article", "narrative-card");
     card.appendChild(appendHighlightedText(node("div", "scene-text"), turn.scene_text));
-    if (showClosing && turn.closing_prompt) {
-      card.appendChild(node("div", "closing-prompt", turn.closing_prompt));
+    const question = showClosing && closingPrompt(turn);
+    if (question) {
+      card.appendChild(node("div", "closing-prompt", question));
     }
     const usageData = turn.token_usage || tokenUsage.turnUsageStore.get(String(turn.turn_index)) || tokenUsage.turnUsageStore.get(String(turn.turn_id));
     card.appendChild(buildSceneInformation(turn.player_resolution, usageData));

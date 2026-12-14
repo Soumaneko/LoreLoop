@@ -14,7 +14,6 @@ from app.domain.narrative_consistency import (
     render_revision_instruction,
 )
 from app.domain.narrative_consistency.agent import _segment_paragraphs
-from app.domain.plot_outline.schemas import PlannedEvent
 from app.domain.action_judgment.schemas import ActionJudgment
 from app.domain.action_judgment.views import project_action_judgments
 from app.graph import generation_nodes
@@ -51,21 +50,8 @@ def _action_judgments() -> list[ActionJudgment]:
 
 def _composition(scene_text: str) -> NarrativeComposerResult:
     return NarrativeComposerResult(
-        action_resolutions=[{
-            "action_id": "A1",
-            "outcome_band": "success",
-            "resolved_fact": "埃利奥向莱尔支付三枚金币。",
-        }],
-        scene_stopping_point="莱尔收到三枚金币后仍在广场。",
-        planned_events=[PlannedEvent(
-            event_id="e1",
-            event_fact="埃利奥向莱尔支付三枚金币。",
-            linked_outcome_ids=["A1"],
-            involved_entities=["埃利奥"],
-        )],
-        scene_reasoning="正文落实付款结果。",
+        npc_usages=[], director_usages=[],
         scene_text=scene_text,
-        closing_prompt="交易已经完成，你会怎么做？",
     )
 
 
@@ -752,7 +738,6 @@ def test_revision_node_reuses_composer_with_rendered_assertions(monkeypatch):
         "_composition_output_state",
         lambda _state, composition: {
             "narrative_composition": composition,
-            "outline": composition.to_outline(),
             "scene_result": composition.to_scene_result(),
         },
     )

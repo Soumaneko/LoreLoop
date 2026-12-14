@@ -6,10 +6,11 @@ from app.core.llm.gateway import LLMGateway
 from app.core.llm.prompts import PromptLoader
 from app.core.llm.providers import MockProvider
 from app.core.llm.tracing import NullTraceLogger
+from app.core.llm.schema import schema_json
 from app.domain.core_memory.schemas import CoreMemory
 from app.domain.current_state.schemas import CurrentState, PlayerState, SceneState
-from app.domain.narrative_composer.runner import run_narrative_composition
-from app.domain.narrative_composer.schemas import NarrativeComposerContext
+from app.domain.narrative_composer.runner import composer_context_input, run_narrative_composition
+from app.domain.narrative_composer.schemas import NarrativeComposerContext, NarrativeComposerResult
 from app.domain.action_judgment.schemas import ActionJudgment
 from app.domain.npc_profile.schemas import NPCProfileDirectorView
 
@@ -46,30 +47,14 @@ def _gateway(output: dict) -> LLMGateway:
 
 def _output() -> dict:
     return {
-        "director_reason": None,
-        "action_resolutions": [{
-            "action_id": "A1",
-            "outcome_band": "success",
-            "resolved_fact": "你看清了广场周围的动静。",
-        }],
-        "scene_stopping_point": "广场仍有数处动静等待回应。",
-        "planned_events": [{
-            "event_id": "e1",
-            "event_fact": "你观察广场，周围的人群作出反应。",
-            "linked_outcome_ids": ["A1"],
-            "involved_entities": [],
-        }],
-        "scene_reasoning": "落实成功观察并保持局面开放。",
         "scene_text": "你环顾广场，人群的动静逐一落入眼中。",
         "npc_usages": [],
         "director_usages": [],
-        "closing_prompt": "人群仍在流动，你会怎么做？",
-        "next_action_directions": [],
     }
 
 
 @pytest.mark.parametrize("presence", ["appeared", "mentioned_only"])
-def test_composer_accepts_matching_program_judgment(presence):
+def test_composer_preserves_judgment_input_and_scene_receipts(presence):
     context = _context()
     context.npc_profiles = [NPCProfileDirectorView(name="赵七")]
     output = _output()
@@ -77,15 +62,21 @@ def test_composer_accepts_matching_program_judgment(presence):
     # Surplus archive names stay available for offline review without rejecting prose.
     output["npc_usages"] = [{"name": "赵七", "surfaces": ["中年汉子", "老赵", "赵七"], "presence": presence}]
     output["director_usages"] = ["event_1", "unmatched"]
-    result = run_narrative_composition(_gateway(output), context=context)
-    assert result.action_resolutions[0].outcome_band == "success"
-    assert result.scene_text.startswith("你环顾广场")
+    prose = output["scene_text"]
+    gateway = _gateway(output)
+    result = run_narrative_composition(gateway, context=context)
+    fields = json.loads(schema_json(NarrativeComposerResult))["properties"]
+    assert list(fields) == ["scene_text", "npc_usages", "director_usages"]
+    inputs = composer_context_input(context, (), 1)
+    assert json.loads(inputs["action_judgments_json"]) == [context.action_judgments[0].model_dump(mode="json")]
+    assert result.scene_text == prose
     assert result.npc_usages[0].presence == presence
     assert result.npc_usages[0].name == "赵七"
     assert "赵七" not in result.scene_text
     assert "赵七" in result.npc_usages[0].surfaces
     scene = result.to_scene_result()
-    assert scene.npc_usages == result.npc_usages
+    assert scene.closing_prompt == ""
+    assert scene.usages_for_text(prose) == result.npc_usages
     assert result.director_usages == output["director_usages"]
     assert scene.director_usages_for_text(scene.scene_text) == result.director_usages
     assert scene.director_usages_for_text(scene.scene_text + "编辑后的正文") == []
@@ -93,8 +84,14 @@ def test_composer_accepts_matching_program_judgment(presence):
     assert type(scene).model_validate(legacy).director_usages_for_text(scene.scene_text) == []
 
 
-def test_composer_rejects_outcome_reversal():
+@pytest.mark.parametrize("invalid", [{"scene_text": "  "}, {"closing_prompt": "下一步？"},
+                                      {"npc_usages": None}, {"director_usages": None}])
+def test_composer_retries_invalid_scene(invalid):
     output = _output()
-    output["action_resolutions"][0]["outcome_band"] = "failure"
-    with pytest.raises(Exception, match="outcome_band mismatch"):
-        run_narrative_composition(_gateway(output), context=_context())
+    gateway = _gateway(output)
+    gateway.provider.set_responses([json.dumps({**output, **invalid}, ensure_ascii=False),
+                                    json.dumps(output, ensure_ascii=False)])
+    attempts = []
+    result = run_narrative_composition(gateway, context=_context(), on_stream_start=attempts.append)
+    assert attempts == [1, 2]
+    assert result.scene_text == output["scene_text"]

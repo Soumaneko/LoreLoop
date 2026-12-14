@@ -1,5 +1,5 @@
 import { selectedVariant, canUsePending, state, activePending, canChangePlayerState, readDraft, hasDraft, applySavedDraft } from "./state.js";
-import { node, $ } from "./player_dom.js";
+import { closingPrompt, node, $ } from "./player_dom.js";
 import { request } from "./api.js";
 
 export function createPendingScene({
@@ -131,7 +131,8 @@ export function createPendingScene({
     toolbar.append(kicker);
 
     const display = appendHighlightedText(node("div", "scene-text"), readDraft(variant));
-    const closing = variant.closing_prompt ? node("div", "closing-prompt", variant.closing_prompt) : null;
+    const question = closingPrompt(variant);
+    const closing = question ? node("div", "closing-prompt", question) : null;
     const actions = node("div", "pending-actions");
     const confirm = node("button", "primary-action confirm-button", "确认本回合");
     confirm.dataset.pendingAction = "confirm";

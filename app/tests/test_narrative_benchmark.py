@@ -90,7 +90,11 @@ def test_ab_frozen_versions_failure_pairing_and_blind_report(tmp_path, monkeypat
             {"action_id": a.action_id, "outcome_band": a.outcome_band, "resolved_fact": "行动按给定结果完成。"}
             for a in case.action_judgments
         ]
-        output["planned_events"][0]["linked_outcome_ids"] = [a.action_id for a in case.action_judgments]
+        # Frozen A/B revisions still require the pre-DM plan.
+        output.update(closing_prompt="你接下来怎么做？", director_reason=None, scene_reasoning="落实行动", scene_stopping_point="门外有人",
+                      planned_events=[{"event_id": "e1", "event_fact": "门外有人",
+                                       "linked_outcome_ids": [a.action_id for a in case.action_judgments],
+                                       "involved_entities": []}])
         output["scene_text"] = "你看向门口，脚步声由远而近。" if variant == "A" else "你侧耳听着，门外的脚步停了。"
         # Preserve one failed B call and keep approximate surfaces acceptable elsewhere.
         if variant == "A" or (cid == metadata["plan"]["case_ids"][0] and rep == 1):

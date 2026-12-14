@@ -17,7 +17,6 @@ from app.domain.core_memory import InitConfig
 from app.domain.current_state import CurrentState
 from app.domain.director.schemas import DirectorStageResult
 from app.domain.narrative_composer.schemas import NarrativeComposerContext
-from app.domain.plot_outline.schemas import PlotOutlineResult
 from app.runtime.settings import CampaignRules
 from app.domain.roll_modifier.schemas import RollModifierBatch
 from app.domain.scene_writer.schemas import SceneWriterResult
@@ -114,7 +113,6 @@ class PendingTurn:
     rules: CampaignRules
     state_before: CurrentState
     context: NarrativeComposerContext
-    outline: PlotOutlineResult
     scene_result: SceneWriterResult
     director_stage: DirectorStageResult | None = None
     player_resolution: PlayerTurnResolution = field(
@@ -512,7 +510,6 @@ class CampaignRuntime:
             "rules": model_data(pending.rules),
             "state_before": model_data(pending.state_before),
             "context": model_data(pending.context),
-            "outline": model_data(pending.outline),
             "scene_result": model_data(pending.scene_result),
             "director_stage": model_data(pending.director_stage),
             "player_resolution": model_data(pending.player_resolution),
@@ -574,7 +571,6 @@ class CampaignRuntime:
                     "user_input",
                     "state_before",
                     "context",
-                    "outline",
                     "scene_result",
                     "turn_index",
                     "original_scene_text",
@@ -614,7 +610,6 @@ class CampaignRuntime:
                     rules=rules,
                     state_before=CurrentState.model_validate(data["state_before"]),
                     context=NarrativeComposerContext.model_validate(data["context"]),
-                    outline=PlotOutlineResult.model_validate(data["outline"]),
                     scene_result=SceneWriterResult.model_validate(data["scene_result"]),
                     director_stage=(
                         DirectorStageResult.model_validate(data["director_stage"])

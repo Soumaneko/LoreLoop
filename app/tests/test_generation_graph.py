@@ -3,7 +3,6 @@ from app.domain.current_state import make_default_state
 from app.domain.core_memory import CoreMemory
 from app.domain.director import DirectorStageResult
 from app.domain.narrative_composer.schemas import NarrativeComposerContext
-from app.domain.plot_outline.schemas import PlotOutlineResult
 from types import SimpleNamespace
 import json
 import pytest
@@ -244,16 +243,9 @@ def test_rewrite_saves_new_prose_with_selected_rules_and_outcome(configure_runti
             assert context.user_input == source.user_input
             assert context.action_judgments == [judgment]
             return NarrativeComposerResult(
-                action_resolutions=[{
-                    "action_id": judgment.action_id, "outcome_band": judgment.outcome_band,
-                    "resolved_fact": "你看清门外有人，但未认出身份。",
-                }],
-                scene_stopping_point="门外的人仍在等候。",
-                planned_events=[{"event_id": "e1", "event_fact": "你观察门外。", "linked_outcome_ids": ["A1"]}],
-                scene_reasoning="依照原判定改写观察经过。", scene_text="你从门缝看到等候的人影。",
+                scene_text="你从门缝看到等候的人影。",
                 npc_usages=[{"name": "赵七", "surfaces": ["人影"], "presence": "appeared"}],
                 director_usages=["event_1"],
-                closing_prompt="人影仍未离开。",
             )
 
     configure_runtime_services(gateway_factory=lambda **kw: SimpleNamespace(set_trace_context=lambda **kw: None))
@@ -314,7 +306,6 @@ def test_feedback_rewrite_cancellation_after_first_event_closes_uow(
         max_chars=900,
         state_before=state_before,
         context=context,
-        outline=PlotOutlineResult(scene_stopping_point="门外传来脚步声。"),
         scene_result=SceneWriterResult(scene_text="版本一"),
         turn_index=3,
         short_term_memory=ShortTermMemory(),
@@ -391,15 +382,10 @@ def test_composer_npc_profiles_respect_disclosure_levels(
     streamed = []
 
     class _FakeComposition:
-        scene_reasoning = "r"
         scene_text = "t"
-        next_action_directions = []
-
-        def to_outline(self):
-            return SimpleNamespace()
 
         def to_scene_result(self):
-            return SimpleNamespace()
+            return SimpleNamespace(npc_usages=[])
 
     class _FakeComposer:
         def __init__(self, gateway):
@@ -410,7 +396,6 @@ def test_composer_npc_profiles_respect_disclosure_levels(
             return _FakeComposition()
 
     monkeypatch.setattr(generation_nodes, "NarrativeComposerAgent", _FakeComposer)
-    monkeypatch.setattr(generation_nodes, "build_entity_retrieval_anchors", lambda _o: [])
     monkeypatch.setattr(generation_nodes, "get_stream_writer", lambda: streamed.append)
 
     state = {
@@ -576,15 +561,10 @@ def test_composer_schedules_trigger_event_actor_refs(
     streamed = []
 
     class _FakeComposition:
-        scene_reasoning = "r"
         scene_text = "t"
-        next_action_directions = []
-
-        def to_outline(self):
-            return SimpleNamespace()
 
         def to_scene_result(self):
-            return SimpleNamespace()
+            return SimpleNamespace(npc_usages=[])
 
     class _FakeComposer:
         def __init__(self, gateway):
@@ -595,7 +575,6 @@ def test_composer_schedules_trigger_event_actor_refs(
             return _FakeComposition()
 
     monkeypatch.setattr(generation_nodes, "NarrativeComposerAgent", _FakeComposer)
-    monkeypatch.setattr(generation_nodes, "build_entity_retrieval_anchors", lambda _o: [])
     monkeypatch.setattr(generation_nodes, "get_stream_writer", lambda: streamed.append)
 
     state = {
@@ -679,7 +658,6 @@ def test_feedback_rewrite_falls_back_to_strategy_unavailable(
         max_chars=900,
         state_before=state_before,
         context=context,
-        outline=PlotOutlineResult(scene_stopping_point="门外传来脚步声。"),
         scene_result=SceneWriterResult(scene_text="版本一"),
         turn_index=3,
         short_term_memory=ShortTermMemory(),
@@ -742,7 +720,6 @@ def test_feedback_rewrite_rejects_source_scene_text_over_pending_max_chars(
         max_chars=10,
         state_before=state_before,
         context=context,
-        outline=PlotOutlineResult(scene_stopping_point="门外传来脚步声。"),
         scene_result=SceneWriterResult(scene_text="版本一"),
         turn_index=3,
         short_term_memory=ShortTermMemory(),
@@ -843,7 +820,6 @@ def test_reroll_only_reuses_current_prefix(campaign_runtime, monkeypatch, legacy
                 core_memory=state["core_memory"], action_judgments=state["action_judgments"],
                 retrieved_context=state["retrieved_context"],
             ),
-            "outline": pending.outline,
             "scene_result": SceneWriterResult(scene_text=f"攻击判定：{judgment.outcome_band}"),
         }
     monkeypatch.setattr(RollResolver, "resolve", next_roll)
@@ -996,7 +972,6 @@ def test_rejected_input_is_read_only_until_confirmed_once(campaign_runtime, monk
                 core_memory=state["core_memory"], action_judgments=state["action_judgments"],
                 retrieved_context=state["retrieved_context"],
             ),
-            "outline": make_pending_turn().outline,
             "scene_result": SceneWriterResult(scene_text="你攀上了院墙。"),
         }
 
@@ -1089,7 +1064,6 @@ def test_action_extract_fallback_requires_confirmation_only_when_unclassified(
                 action_judgments=state["action_judgments"],
                 retrieved_context=state["retrieved_context"],
             ),
-            "outline": make_pending_turn().outline,
             "scene_result": SceneWriterResult(scene_text="你继续推进剧情。"),
         },
     )
