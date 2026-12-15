@@ -68,15 +68,6 @@ def project_opening_context(preset: OpeningPreset | None):
             )
             for npc in preset.npcs if npc.status == "active"
         ],
-        "event_material": [
-            {
-                "hooks": [
-                    {"kind": hook.kind, "content": hook.content}
-                    for hook in event.hook_pool if hook.hook_id in event.opening_hook_ids
-                ],
-            }
-            for event in preset.events if event.opening_hook_ids
-        ],
     }
 
 

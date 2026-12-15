@@ -858,7 +858,7 @@ export function createRecordsDrawer({
       return;
     }
     if (!events.length) {
-      els.recordsEventList.appendChild(emptyState("暂无导演事件", "剧情推进中形成的导演事件会在这里汇总，可查看阶段、伏笔与世界影响。"));
+      els.recordsEventList.appendChild(emptyState("暂无导演事件", "剧情推进中形成的导演事件会在这里汇总，可查看阶段、地点、现场阻力与结算条件。"));
       return;
     }
 

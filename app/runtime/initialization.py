@@ -61,7 +61,7 @@ class InitializationStore:
                 payload = json.loads(self.path.read_text(encoding="utf-8"))
             except FileNotFoundError:
                 return None
-            record = InitializationRecord.model_validate(payload)
+            record = InitializationRecord.model_validate(payload, context={"stored": True})
             campaign = self.path.parent / "campaign.db"
             if record.phase == "opening_pending" and campaign.is_file():
                 with closing(sqlite3.connect(campaign.resolve().as_uri() + "?mode=ro", uri=True)) as conn:

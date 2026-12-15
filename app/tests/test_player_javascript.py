@@ -558,30 +558,37 @@ const imported = m.ensureImportedKeys({
     { key: "setting_2", name: "保留编号" },
   ],
   npcs: [{ name: "陆掌柜", status: "active" }],
-  events: [{ title: "私船", hook_pool: [{ kind: "rumor", content: "风声", trigger_anchors: ["码头"] }] }],
+  events: [{ title: "私船", active_obstacles: ["雾大", "锁旧"], current_situation: ["风声"] }],
 });
 assert.equal(imported.settings[1].key, "setting_2");
 assert.notEqual(imported.settings[0].key, imported.settings[1].key, "generated keys must not collide with explicit keys");
 assert.ok(imported.settings[0].public_facts[0].key, "string fact must be converted with auto key");
 assert.ok(imported.npcs[0].key, "imported npc must get auto key");
-assert.ok(imported.events[0].hook_pool[0].hook_id, "imported hook must get auto hook_id");
+assert.ok(imported.events[0].key, "imported event must get auto key");
 
-// 2. Single active event slot demotes previous active event and clears its opening hooks
+// 2. Single staged event slot demotes the previous staged event
+const emptyEvent = m.createEmptyEvent([]);
+assert.equal(emptyEvent.status, "staged");
+assert.equal(emptyEvent.active_obstacles.length, 2);
+assert.ok(!("hook_pool" in emptyEvent), "event v2 has no hook pool");
 const e1 = m.createEmptyEvent(draft.events);
 e1.title = "事件一";
-e1.opening_hook_ids = [e1.hook_pool[0].hook_id];
 draft.events.push(e1);
 const e2 = m.createEmptyEvent(draft.events);
 e2.title = "事件二";
-draft.events.push(e2);
-assert.equal(e1.status, "hidden");
 assert.equal(e2.status, "prepared");
-m.setEventStatus(draft.events, 1, "hidden");
+e2.activation_hint = "备选提示";
+draft.events.push(e2);
+m.setEventStatus(draft.events, 1, "staged");
 assert.equal(e1.status, "prepared");
-assert.deepEqual(e1.opening_hook_ids, []);
-assert.equal(e2.status, "hidden");
+assert.equal(e2.status, "staged");
+assert.equal(e2.activation_hint, "备选提示");
+m.setEventStatus(draft.events, 0, "staged");
+assert.equal(e1.status, "staged");
+assert.equal(e2.status, "prepared");
 
 // 3. Reference detection and safe cleanup when removing settings / npcs
+s1.hidden_facts.push({key: "fact_hidden", text: "码头下有暗格"});
 const n1 = m.addNpc(draft);
 n1.name = "陆掌柜";
 n1.source_setting_keys = [s1.key];
@@ -601,7 +608,7 @@ assert.deepEqual(draft.opening.participant_keys, []);
 m.setNpcStatus(draft, 0, "active");
 e2.actors = [n1.key];
 e2.source_setting_keys = [s1.key];
-e2.source_facts = [{ setting_key: s1.key, fact_key: s1.public_facts[0].key }];
+e2.source_facts = [{ setting_key: s1.key, fact_key: "fact_hidden" }];
 assert.equal(m.findAssetReferences(draft, "setting", s1.key).length, 2);
 assert.equal(m.findAssetReferences(draft, "npc", n1.key).length, 2);
 m.removeSetting(draft, 0);
@@ -641,8 +648,65 @@ const authoredPayload = m.serializePresetForSave(draft);
 assert.equal(authoredPayload.opening.scene_text, "正式开场正文");
 assert.equal(authoredPayload.opening.closing_prompt, "你打算怎么做？");
 assert.deepEqual(authoredPayload.opening.resources.inventory, autoPayload.opening.resources.inventory);
+
 '''
     _run_js(script, (STATIC_DIR / "preset_draft.js").resolve().as_uri())
+
+
+def test_preset_event_editor_round_trip_and_validation():
+    from app.tests.test_custom_opening_preset import _preset_payload
+
+    script = r'''
+import assert from "node:assert/strict";
+const m = await import(process.argv[1]);
+const source = JSON.parse(process.argv[2]);
+const v2Draft = m.normalizeLoadedPreset(source);
+const v2Event = v2Draft.events[0];
+for (const status of ["prepared", "staged"]) {
+  m.setEventStatus(v2Draft.events, 0, status);
+  const payload = m.serializePresetForSave(v2Draft);
+  assert.deepEqual(payload.events[0], {...source.events[0], status});
+  assert.equal(m.validatePresetDraft(payload, v2Draft).valid, true);
+}
+
+// Public fact references must surface a validation error and never be dropped silently.
+v2Event.source_facts = [{setting_key: "gate", fact_key: "bell"}];
+const publicRefPayload = m.serializePresetForSave(v2Draft);
+assert.deepEqual(publicRefPayload.events[0].source_facts, [{setting_key: "gate", fact_key: "bell"}]);
+const publicRefCheck = m.validatePresetDraft(publicRefPayload, v2Draft);
+assert.equal(publicRefCheck.valid, false);
+assert.match(publicRefCheck.errors["events.0.source_facts.0"], /公开事实/);
+v2Event.source_facts = [{setting_key: "gate", fact_key: "tunnel"}];
+
+const checkEvents = (mutate) => {
+  const copy = m.clonePreset(v2Draft);
+  mutate(copy);
+  return m.validatePresetDraft(m.serializePresetForSave(copy), copy);
+};
+assert.match(checkEvents((copy) => { copy.events[0].duration_phases = "1.5"; })
+  .errors["events.0.duration_phases"], /整数/);
+assert.match(checkEvents((copy) => { copy.events[0].active_obstacles = ["唯一阻力"]; })
+  .errors["events.0.active_obstacles"], /2–5/);
+assert.match(checkEvents((copy) => { copy.events[0].active_obstacles = ["一", "二", "三", "四", "五", "六"]; })
+  .errors["events.0.active_obstacles"], /2–5/);
+assert.match(checkEvents((copy) => { copy.events[0].active_obstacles = ["一", ""]; })
+  .errors["events.0.active_obstacles.1"], /现场阻力/);
+assert.match(checkEvents((copy) => {
+  copy.events[0].stakes_and_resolution.resolution_criteria = "文".repeat(m.MAX_RESOLUTION_CRITERIA_LENGTH + 1);
+}).errors["events.0.stakes_and_resolution.resolution_criteria"], /80/);
+assert.match(checkEvents((copy) => {
+  copy.events[0].stakes_and_resolution.player_rewards = "文".repeat(m.MAX_PLAYER_REWARDS_LENGTH + 1);
+}).errors["events.0.stakes_and_resolution.player_rewards"], /120/);
+assert.match(checkEvents((copy) => {
+  copy.events[0].activation_hint = "文".repeat(m.MAX_ACTIVATION_HINT_LENGTH + 1);
+}).errors["events.0.activation_hint"], /1200/);
+const duplicateStaged = checkEvents((copy) => {
+  copy.events[0].status = "staged";
+  copy.events.push({...m.clonePreset(copy.events[0]), key: "event_2", title: "第二事件"});
+});
+assert.match(duplicateStaged.errors["events.1.status"], /1 件/);
+'''
+    _run_js(script, (STATIC_DIR / "preset_draft.js").resolve().as_uri(), json.dumps(_preset_payload("auto")))
 
 
 def test_preset_event_fact_pins_round_trip_and_initial_limit():
@@ -675,7 +739,7 @@ withinBudget.events[0].current_situation = Array.from(
   {length: m.MAX_INITIAL_EVENT_FACTS - 4},
   (_, index) => ({fact: `事实${index}。`, pinned: false}),
 );
-withinBudget.events.push({...withinBudget.events[0], key: "event_2", title: "第二事件"});
+withinBudget.events.push({...withinBudget.events[0], key: "event_2", title: "第二事件", status: "prepared"});
 assert.equal(
   m.validatePresetDraft(m.serializePresetForSave(withinBudget), withinBudget).valid,
   true,
@@ -859,7 +923,7 @@ await nextTick();
 assert.deepEqual(state.records.npc_profiles, []);
 assert.equal(npcCount.textContent, "");
 assert.equal(requests[3][0], "/api/player/events");
-requests[3][1]({events: [{event_id: "event-1", title: "矿洞暗流", stage: "hidden"}]});
+requests[3][1]({events: [{event_id: "event-1", title: "矿洞暗流", stage: "staged"}]});
 await nextTick();
 assert.equal(el("recordsTabEvent").count.textContent, "1");
 '''

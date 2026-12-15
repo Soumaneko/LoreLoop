@@ -14,7 +14,7 @@ from app.core.llm import MockLLM
 from app.core.llm.errors import LLMProviderError
 from app.domain.core_memory import CampaignSetupProposal
 from app.runtime import preset_compiler, saves, user_opening_presets
-from app.tests.test_custom_opening_preset import _compiled_preset_payload, _mock_compiler_gateway, _preset_payload
+from app.tests.test_custom_opening_preset import _compiled_preset_payload, _legacy_event, _mock_compiler_gateway, _preset_payload
 from app.tests.test_server_security import _body, _make_handler
 
 
@@ -66,12 +66,35 @@ def test_user_preset_crud_and_export_import_round_trip(repository):
     assert document["npcs"][1]["hidden_secret"] == "夜里离队"
     imported = _body(_request("POST", f"{BASE}/import", payload))["data"]["preset"]
     assert "temporary_assets" not in imported["opening"]
+    assert imported["events"] == document["events"] == payload["events"]
     assert _body(_request("POST", f"{BASE}/import", document))["data"]["preset"] == document
 
     payload["name"] = "改名"
     assert _body(_request("POST", item, payload))["data"]["preset"]["name"] == "改名"
     assert _body(_request("DELETE", item))["data"] == {"id": preset_id, "deleted": True}
     assert _request("GET", item).recorded_status == 400
+
+
+def test_legacy_public_event_reference_is_editable_but_cannot_be_silently_dropped(repository):
+    payload = _preset_payload("auto")
+    event = _legacy_event()
+    event.update(source_setting_keys=["gate"], source_facts=[{"setting_key": "gate", "fact_key": "bell"}])
+    payload["events"] = [event]
+    preset_id = str(uuid4())
+    repository.mkdir(parents=True)
+    path = repository / f"{preset_id}.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    draft = user_opening_presets.get_user_opening_preset(preset_id)["preset"]
+    assert draft["events"][0]["source_facts"] == event["source_facts"]
+    assert draft["events"][0]["status"] == "staged"
+    with pytest.raises(ClientValidationError, match="只能引用隐藏事实"):
+        user_opening_presets.load_published_user_opening_preset(preset_id)
+    with pytest.raises(ClientValidationError, match="只能引用隐藏事实"):
+        user_opening_presets.validate_user_opening_preset_import(payload)
+    assert json.loads(path.read_text(encoding="utf-8")) == payload
+    draft["events"][0]["source_facts"] = []
+    user_opening_presets.update_user_opening_preset(preset_id, draft)
+    assert user_opening_presets.load_published_user_opening_preset(preset_id).events[0].location == "东门"
 
 
 def test_preset_fact_budget_is_per_event_and_legacy_imports_keep_their_rows(repository):

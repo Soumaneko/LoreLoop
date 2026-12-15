@@ -47,9 +47,13 @@ def _preset_paths(preset_id: object) -> tuple[Path, Path]:
     return paths
 
 
-def _validated(payload: dict, *, authoring: bool = False, importing: bool = False) -> OpeningPreset:
+def _validated(
+    payload: dict, *, authoring: bool = False, importing: bool = False, stored: bool = False,
+) -> OpeningPreset:
     try:
-        return OpeningPreset.model_validate(payload, context={"authoring": authoring, "importing": importing})
+        return OpeningPreset.model_validate(payload, context={
+            "authoring": authoring, "importing": importing, "stored": stored,
+        })
     except ValidationError as exc:
         messages = []
         for error in exc.errors(include_url=False, include_context=False, include_input=False):
@@ -80,14 +84,14 @@ def validate_user_opening_preset_import(payload: dict) -> dict:
     return {"preset": _validated(document, importing=True).model_dump(mode="json")}
 
 
-def _read(path: Path) -> OpeningPreset | None:
+def _read(path: Path, *, for_play: bool = False) -> OpeningPreset | None:
     try:
         raw = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return None
     except UnicodeDecodeError:
         raise ClientValidationError("用户预设文件不是 UTF-8 JSON。") from None
-    return _validated(_document(raw, label="preset"))
+    return _validated(_document(raw, label="preset"), stored=not for_play)
 
 
 def _is_published(preset: OpeningPreset | None) -> bool:
@@ -143,7 +147,7 @@ def load_user_opening_preset(preset_id: object) -> OpeningPreset:
 def load_published_user_opening_preset(preset_id: object) -> OpeningPreset:
     with _PRESET_LOCK:
         published_path, draft_path = _preset_paths(preset_id)
-        published = _read(published_path)
+        published = _read(published_path, for_play=True)
         if published is None and not draft_path.is_file():
             raise ClientValidationError("这个用户预设不存在，请刷新列表后重试。")
         if not _is_published(published):

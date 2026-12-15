@@ -49,7 +49,7 @@ def load_initialization_draft() -> dict[str, Any] | None:
 
 def _read_draft(path) -> InitializationDraft | None:
     try:
-        return InitializationDraft.model_validate_json(path.read_text(encoding="utf-8"))
+        return InitializationDraft.model_validate_json(path.read_text(encoding="utf-8"), context={"stored": True})
     except FileNotFoundError:
         return None
 

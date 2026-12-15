@@ -304,7 +304,7 @@ def validate_save_directory(data_dir: Path) -> None:
     _validate_history_paths(data_dir)
     draft_path = data_dir / "initialization_draft.json"
     if draft_path.is_file():
-        draft = InitializationDraft.model_validate_json(draft_path.read_text(encoding="utf-8"))
+        draft = InitializationDraft.model_validate_json(draft_path.read_text(encoding="utf-8"), context={"stored": True})
         if _draft_config_version(draft) not in (None, 4):
             raise InvalidSaveArchive("Initialization draft config must use version 4")
     for snapshot in sorted((data_dir / ".snapshots").glob("*")):

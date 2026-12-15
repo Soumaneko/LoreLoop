@@ -10,10 +10,14 @@ import {
 } from "./api.js";
 import {
   CLOCK_PHASES,
-  HOOK_KINDS,
+  MAX_ACTIVATION_HINT_LENGTH,
+  MAX_EVENT_OBSTACLES,
   MAX_INITIAL_EVENT_FACTS,
   MAX_PINNED_INITIAL_EVENT_FACTS,
   MAX_OPENING_PARTICIPANTS,
+  MAX_PLAYER_REWARDS_LENGTH,
+  MAX_RESOLUTION_CRITERIA_LENGTH,
+  MIN_EVENT_OBSTACLES,
   SETTING_KINDS,
   SETTING_KIND_LABELS,
   WORLD_STYLES,
@@ -22,7 +26,6 @@ import {
   createEmptyEvent,
   createEmptyEventFact,
   createEmptyFact,
-  createEmptyHook,
   createEmptyPreset,
   createEmptySetting,
   ensureImportedKeys,
@@ -1094,8 +1097,8 @@ export function createPresetEditor({
         node("span", "asset-item-name", ev.title || "未命名事件"),
         hasPrefixError(`events.${index}`)
           ? node("span", "error-dot")
-          : ev.status === "hidden"
-            ? node("span", "live-dot", "开局触发")
+          : ev.status === "staged"
+            ? node("span", "live-dot", "待切入")
             : node("span", "dormant-label", "备用事件"),
       );
       btn.append(rowHead, node("span", "asset-item-sub", `预计持续 ${ev.duration_phases || 12} 个时段`));
@@ -1104,13 +1107,23 @@ export function createPresetEditor({
 
     const editor = node("div", "asset-editor");
     if (!draft.events.length) {
-      editor.append(node("p", "journey-help", "还没有预设事件。点击左侧「＋ 新增」添加开局触发或备用事件。"));
+      editor.append(node("p", "journey-help", "还没有预设事件。点击左侧「＋ 新增」添加待切入或备用事件。"));
       wb.append(sidebar, editor);
       return wb;
     }
 
     selectedEventIdx = Math.max(0, Math.min(selectedEventIdx, draft.events.length - 1));
     const current = draft.events[selectedEventIdx];
+    if (!Array.isArray(current.active_obstacles)) current.active_obstacles = [];
+    if (!Array.isArray(current.current_situation)) current.current_situation = [createEmptyEventFact()];
+    if (!current.stakes_and_resolution || typeof current.stakes_and_resolution !== "object") {
+      current.stakes_and_resolution = {
+        resolution_criteria: "",
+        player_rewards: "",
+        failure_or_ignore_impact: "",
+      };
+    }
+    const stakes = current.stakes_and_resolution;
     const edHead = node("div", "asset-editor-head");
     edHead.append(
       node("h3", "", current.title || "未命名事件"),
@@ -1124,11 +1137,11 @@ export function createPresetEditor({
 
     const fields = node("div", "creation-fields");
     const statusSwitch = node("div", "wide mode-switch");
-    const activeBtn = button("", "mode-card", () => { setEventStatus(draft.events, selectedEventIdx, "hidden"); render(); });
-    activeBtn.setAttribute("aria-pressed", String(current.status === "hidden"));
-    activeBtn.append(
-      node("strong", "", "开局触发"),
-      node("small", "", "故事开始时便已在暗中酝酿，随时间推移逐步浮现。最多同时设置 1 件。"),
+    const stagedBtn = button("", "mode-card", () => { setEventStatus(draft.events, selectedEventIdx, "staged"); render(); });
+    stagedBtn.setAttribute("aria-pressed", String(current.status === "staged"));
+    stagedBtn.append(
+      node("strong", "", "待切入"),
+      node("small", "", "故事开始时待切入当前局面，尚未触发。最多同时设置 1 件。"),
     );
     const prepBtn = button("", "mode-card", () => { setEventStatus(draft.events, selectedEventIdx, "prepared"); render(); });
     prepBtn.setAttribute("aria-pressed", String(current.status === "prepared"));
@@ -1136,7 +1149,7 @@ export function createPresetEditor({
       node("strong", "", "备用事件"),
       node("small", "", "没有未完结事件且冷却结束后，按列表顺序依次启用，每次一件。"),
     );
-    statusSwitch.append(activeBtn, prepBtn);
+    statusSwitch.append(stagedBtn, prepBtn);
     fields.append(statusSwitch);
 
     const ep = `events.${selectedEventIdx}`;
@@ -1148,13 +1161,64 @@ export function createPresetEditor({
         if (activeName) activeName.textContent = v.trim() || "未命名事件";
       }), { required: true, errorPath: `${ep}.title` }),
       boundField("持续时段", textInput(current.duration_phases ?? 12, (v) => { current.duration_phases = v; }, { type: "number", min: 1, max: 140 }), { required: true, note: "1–140", errorPath: `${ep}.duration_phases` }),
-      boundField("事件主体", textInput(current.subject, (v) => { current.subject = v; }, { placeholder: "事件的核心行动方或因果主体，如某位人物、组织、群体或自然现象" }), { required: true, wide: true, errorPath: `${ep}.subject` }),
-      boundField("幕后脉络", textareaInput(current.conception, (v) => { current.conception = v; }, { rows: 2, placeholder: "说明事件的起因、矛盾与推演方向" }), { required: true, wide: true, errorPath: `${ep}.conception` }),
-      boundField("推进目标", textInput(current.intent, (v) => { current.intent = v; }, { placeholder: "事件主导方想达成什么" }), { required: true, errorPath: `${ep}.intent` }),
-      boundField("执行手段", textInput(current.plan, (v) => { current.plan = v; }, { placeholder: "准备通过什么方式推进" }), { required: true, errorPath: `${ep}.plan` }),
-      boundField("深层意图", textInput(current.macro_intent, (v) => { current.macro_intent = v; }, { placeholder: "这件事在更大局势中的意义" }), { required: true, wide: true, errorPath: `${ep}.macro_intent` }),
-      boundField("若无人干预的后果", textareaInput(current.world_impact?.description || "", (v) => { current.world_impact = { description: v }; }, { rows: 2, placeholder: "事件到期仍未解决时，会对世界造成什么变化" }), { required: true, wide: true, errorPath: `${ep}.world_impact` }),
+      boundField("事件主体", textInput(current.subject || "", (v) => { current.subject = v; }, { placeholder: "事件的核心行动方或因果主体，如某位人物、组织、群体或自然现象" }), { required: true, wide: true, errorPath: `${ep}.subject` }),
+      boundField("核心冲突", textareaInput(current.conflict_core || "", (v) => { current.conflict_core = v; }, { rows: 2, placeholder: "概括事件的核心冲突与当前僵局" }), { required: true, wide: true, errorPath: `${ep}.conflict_core` }),
+      boundField("发生地点", textInput(current.location || "", (v) => { current.location = v; }, { placeholder: "事件发生的具体地点或场景" }), { required: true, wide: true, errorPath: `${ep}.location` }),
     );
+
+    const obstaclesPath = `${ep}.active_obstacles`;
+    const obstaclesWrap = node("div", "wide");
+    const obstacleBar = node("div", "preset-sub-head");
+    const addObstacle = button("＋ 添加一条", "text-button", () => {
+      if (current.active_obstacles.length >= MAX_EVENT_OBSTACLES) return;
+      current.active_obstacles.push("");
+      render();
+      focusField(`${ep}.active_obstacles.${current.active_obstacles.length - 1}`);
+    });
+    addObstacle.disabled = current.active_obstacles.length >= MAX_EVENT_OBSTACLES;
+    obstacleBar.append(
+      node("span", "", `现场阻力（${MIN_EVENT_OBSTACLES}–${MAX_EVENT_OBSTACLES} 条）`),
+      addObstacle,
+    );
+    obstaclesWrap.append(obstacleBar);
+    if (fieldErrors[obstaclesPath]) {
+      const msg = node("small", "preset-field-error", fieldErrors[obstaclesPath]);
+      msg.setAttribute("role", "alert");
+      msg.dataset.errorPath = obstaclesPath;
+      obstaclesWrap.append(msg);
+    }
+    const obstacleList = node("div", "sub-list");
+    current.active_obstacles.forEach((obstacle, oIdx) => {
+      const path = `${ep}.active_obstacles.${oIdx}`;
+      const row = node("div", "sub-row");
+      const input = textareaInput(obstacle || "", (v) => {
+        current.active_obstacles[oIdx] = v;
+        if (v.trim() && fieldErrors[path]) {
+          delete fieldErrors[path];
+          input.removeAttribute("aria-invalid");
+          row.querySelector(`[data-err-for="${CSS.escape(path)}"]`)?.remove();
+        }
+      }, { rows: 2, placeholder: "阻碍事件推进或玩家介入的具体阻力" });
+      input.dataset.errorPath = path;
+      if (fieldErrors[path]) input.setAttribute("aria-invalid", "true");
+      const actions = node("div", "preset-row-actions");
+      if (current.active_obstacles.length > MIN_EVENT_OBSTACLES) {
+        actions.append(button("删除", "journey-quiet journey-danger", () => {
+          current.active_obstacles.splice(oIdx, 1);
+          render();
+        }));
+      }
+      row.append(input, actions);
+      if (fieldErrors[path]) {
+        const msg = node("small", "preset-field-error", fieldErrors[path]);
+        msg.dataset.errFor = path;
+        msg.setAttribute("role", "alert");
+        row.append(msg);
+      }
+      obstacleList.append(row);
+    });
+    obstaclesWrap.append(obstacleList);
+    fields.append(obstaclesWrap);
 
     const situationPath = `${ep}.current_situation`;
     const situationWrap = node("div", "wide");
@@ -1179,7 +1243,7 @@ export function createPresetEditor({
     });
     addSituation.disabled = current.current_situation.length >= MAX_INITIAL_EVENT_FACTS;
     situationBar.append(
-      node("span", "", `初始局势（最多 ${MAX_INITIAL_EVENT_FACTS} 条，其中长期事实最多 ${MAX_PINNED_INITIAL_EVENT_FACTS} 条）`),
+      node("span", "", `当前局势（最多 ${MAX_INITIAL_EVENT_FACTS} 条，其中长期事实最多 ${MAX_PINNED_INITIAL_EVENT_FACTS} 条）`),
       addSituation,
     );
     situationWrap.append(situationBar);
@@ -1191,12 +1255,12 @@ export function createPresetEditor({
         refreshSituationError();
       }, { placeholder: "填写一条当前已发生的背景事实" });
       input.id = `preset-event-fact-${selectedEventIdx}-${fIdx}`;
-      input.setAttribute("aria-label", `初始事实 ${fIdx + 1}`);
+      input.setAttribute("aria-label", `当前局势 ${fIdx + 1}`);
       input.dataset.errorPath = situationPath;
       if (fieldErrors[situationPath] && fIdx === 0) {
         input.setAttribute("aria-invalid", "true");
       }
-      const actions = node("div", "preset-hook-actions");
+      const actions = node("div", "preset-row-actions");
       actions.append(choiceChip("长期事实", Boolean(row.pinned), (next) => {
         row.pinned = next;
         refreshSituationError();
@@ -1221,11 +1285,16 @@ export function createPresetEditor({
     situationWrap.append(situationList);
     fields.append(situationWrap);
 
-    if (current.status === "prepared") {
-      fields.append(
-        field("备用事件备注", textareaInput(current.activation_hint || "", (v) => { current.activation_hint = v; }, { rows: 2, placeholder: "仅供创作参考，不影响启用顺序" }), { wide: true }),
-      );
-    }
+    const stakesPath = `${ep}.stakes_and_resolution`;
+    fields.append(
+      boundField("收束条件", textInput(stakes.resolution_criteria || "", (v) => { stakes.resolution_criteria = v; }, { placeholder: "满足什么条件事件即告结束" }), { required: true, note: `最多 ${MAX_RESOLUTION_CRITERIA_LENGTH} 字`, errorPath: `${stakesPath}.resolution_criteria` }),
+      boundField("突破收获", textInput(stakes.player_rewards || "", (v) => { stakes.player_rewards = v; }, { placeholder: "玩家解决事件后可获得的回报" }), { required: true, note: `最多 ${MAX_PLAYER_REWARDS_LENGTH} 字`, errorPath: `${stakesPath}.player_rewards` }),
+      boundField("未解决后果", textareaInput(stakes.failure_or_ignore_impact || "", (v) => { stakes.failure_or_ignore_impact = v; }, { rows: 2, placeholder: "事件到期未解决或被忽略时造成的后果" }), { required: true, wide: true, errorPath: `${stakesPath}.failure_or_ignore_impact` }),
+    );
+
+    fields.append(
+      boundField("事件备注", textareaInput(current.activation_hint || "", (v) => { current.activation_hint = v; }, { rows: 2, placeholder: "仅供创作参考，不影响启用顺序" }), { wide: true, note: `最多 ${MAX_ACTIVATION_HINT_LENGTH} 字`, errorPath: `${ep}.activation_hint` }),
+    );
 
     if (draft.npcs.length) {
       const actorWrap = node("div", "wide");
@@ -1265,107 +1334,66 @@ export function createPresetEditor({
       setWrap.append(group);
       fields.append(setWrap);
 
-      if ((current.source_setting_keys || []).length === 1) {
-        const setting = draft.settings.find((s) => s.key === current.source_setting_keys[0]);
-        const allFacts = setting ? [...(setting.public_facts || []), ...(setting.hidden_facts || [])].filter((f) => String(f.text || "").trim()) : [];
-        if (allFacts.length) {
-          const factWrap = node("div", "wide");
-          const title = node("span", "preset-field-title", `引用「${setting.name}」中的具体事实`);
-          title.append(node("em", "", " 选填"));
-          factWrap.append(title);
-          const fGroup = node("div", "choice-group choice-group-stacked");
-          for (const fact of allFacts) {
-            const checked = (current.source_facts || []).some((ref) => ref.setting_key === setting.key && ref.fact_key === fact.key);
-            fGroup.append(choiceChip(fact.text, checked, (next) => {
-              const list = (current.source_facts || []).filter((ref) => !(ref.setting_key === setting.key && ref.fact_key === fact.key));
-              if (next && list.length < 8) list.push({ setting_key: setting.key, fact_key: fact.key });
-              current.source_facts = list;
-              render();
-            }));
-          }
-          factWrap.append(fGroup);
-          fields.append(factWrap);
+      const sourceSettingKeys = current.source_setting_keys || [];
+      const sourceSetting = sourceSettingKeys.length === 1
+        ? draft.settings.find((s) => s.key === sourceSettingKeys[0])
+        : null;
+      const hiddenFacts = sourceSetting
+        ? (sourceSetting.hidden_facts || []).filter((f) => String(f.text || "").trim())
+        : [];
+      const hiddenKeys = new Set((sourceSetting?.hidden_facts || []).map((f) => f.key));
+      const sourceFacts = current.source_facts || [];
+      const hasInvalidRefs = sourceFacts.some(
+        (ref) => !(sourceSetting && ref.setting_key === sourceSetting.key && hiddenKeys.has(ref.fact_key)),
+      );
+      if (hiddenFacts.length || hasInvalidRefs) {
+        const factWrap = node("div", "wide");
+        const title = node(
+          "span",
+          "preset-field-title",
+          sourceSetting ? `引用「${sourceSetting.name || "未命名设定"}」中的隐情事实` : "来源事件事实",
+        );
+        title.append(node("em", "", " 选填，仅可引用隐情"));
+        factWrap.append(title);
+        const fGroup = node("div", "choice-group choice-group-stacked");
+        for (const fact of hiddenFacts) {
+          const checked = sourceFacts.some((ref) => ref.setting_key === sourceSetting.key && ref.fact_key === fact.key);
+          fGroup.append(choiceChip(fact.text, checked, (next) => {
+            const list = (current.source_facts || []).filter(
+              (ref) => !(ref.setting_key === sourceSetting.key && ref.fact_key === fact.key),
+            );
+            if (next && list.length < 8) list.push({ setting_key: sourceSetting.key, fact_key: fact.key });
+            current.source_facts = list;
+            render();
+          }));
         }
+        sourceFacts.forEach((ref, refIndex) => {
+          if (sourceSetting && ref.setting_key === sourceSetting.key && hiddenKeys.has(ref.fact_key)) return;
+          const refSetting = draft.settings.find((s) => s.key === ref.setting_key);
+          const publicFact = refSetting?.public_facts?.find((f) => f.key === ref.fact_key);
+          const hiddenFact = refSetting?.hidden_facts?.find((f) => f.key === ref.fact_key);
+          const detail = publicFact
+            ? `公开事实「${publicFact.text || ref.fact_key}」不可作为事件来源`
+            : hiddenFact
+              ? `隐情「${hiddenFact.text || ref.fact_key}」不属于当前关联设定`
+              : `失效引用「${ref.fact_key}」`;
+          fGroup.append(button(`${detail} · 移除`, "text-button journey-danger", () => {
+            current.source_facts = (current.source_facts || []).filter((_item, index) => index !== refIndex);
+            render();
+          }));
+        });
+        factWrap.append(fGroup);
+        for (const [path, message] of Object.entries(fieldErrors)) {
+          if (path === `${ep}.source_facts` || path.startsWith(`${ep}.source_facts.`)) {
+            const msg = node("small", "preset-field-error", message);
+            msg.setAttribute("role", "alert");
+            msg.dataset.errorPath = path;
+            factWrap.append(msg);
+          }
+        }
+        fields.append(factWrap);
       }
     }
-
-    // Hook pool
-    const hookWrap = node("div", "wide");
-    const hookBar = node("div", "preset-sub-head");
-    hookBar.append(
-      node("span", "", "事件线索（至少 1 条）"),
-      button("＋ 添加线索", "text-button", () => {
-        current.hook_pool.push(createEmptyHook(current.hook_pool));
-        render();
-        focusField(`${ep}.hook_pool.${current.hook_pool.length - 1}.content`);
-      }),
-    );
-    hookWrap.append(hookBar);
-    const hookList = node("div", "sub-list");
-    (current.hook_pool || []).forEach((hook, hIdx) => {
-      const card = node("div", "sub-card");
-      const top = node("div", "preset-hook-head");
-      const kindSelect = selectInput(HOOK_KINDS, hook.kind, (v) => { hook.kind = v; });
-      kindSelect.className = "preset-hook-kind";
-      top.append(kindSelect);
-      const topRight = node("div", "preset-hook-actions");
-      if (current.status === "hidden") {
-        const isOpening = (current.opening_hook_ids || []).includes(hook.hook_id);
-        topRight.append(choiceChip("首章即可察觉", isOpening, (next) => {
-          const set = new Set(current.opening_hook_ids || []);
-          if (next) set.add(hook.hook_id); else set.delete(hook.hook_id);
-          current.opening_hook_ids = [...set];
-          render();
-        }, { inline: true }));
-      }
-      if (current.hook_pool.length > 1) {
-        topRight.append(button("删除", "journey-quiet journey-danger", () => {
-          current.hook_pool.splice(hIdx, 1);
-          current.opening_hook_ids = (current.opening_hook_ids || []).filter((id) => id !== hook.hook_id);
-          render();
-        }));
-      }
-      top.append(topRight);
-      const cPath = `${ep}.hook_pool.${hIdx}.content`;
-      const aPath = `${ep}.hook_pool.${hIdx}.trigger_anchors`;
-      const cInput = textInput(hook.content, (v) => {
-        hook.content = v;
-        if (v.trim() && fieldErrors[cPath]) {
-          delete fieldErrors[cPath];
-          cInput.removeAttribute("aria-invalid");
-          card.querySelector(`[data-err-for="${CSS.escape(cPath)}"]`)?.remove();
-        }
-      }, { placeholder: "玩家能够察觉到的具体线索描述" });
-      cInput.dataset.errorPath = cPath;
-      if (fieldErrors[cPath]) cInput.setAttribute("aria-invalid", "true");
-
-      const aInput = textInput((hook.trigger_anchors || []).join("，"), (v) => {
-        hook.trigger_anchors = v.split(/[，,]/);
-        if (v.trim() && fieldErrors[aPath]) {
-          delete fieldErrors[aPath];
-          aInput.removeAttribute("aria-invalid");
-          card.querySelector(`[data-err-for="${CSS.escape(aPath)}"]`)?.remove();
-        }
-      }, { placeholder: "触发关键词（至少 1 个，逗号分隔，例如：码头，雾钟）" });
-      aInput.dataset.errorPath = aPath;
-      if (fieldErrors[aPath]) aInput.setAttribute("aria-invalid", "true");
-
-      card.append(top, cInput);
-      if (fieldErrors[cPath]) {
-        const msg = node("small", "preset-field-error", fieldErrors[cPath]);
-        msg.dataset.errFor = cPath;
-        card.append(msg);
-      }
-      card.append(aInput);
-      if (fieldErrors[aPath]) {
-        const msg = node("small", "preset-field-error", fieldErrors[aPath]);
-        msg.dataset.errFor = aPath;
-        card.append(msg);
-      }
-      hookList.append(card);
-    });
-    hookWrap.append(hookList);
-    fields.append(hookWrap);
 
     editor.append(fields);
     wb.append(sidebar, editor);

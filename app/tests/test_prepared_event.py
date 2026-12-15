@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from contextlib import closing
 
@@ -6,12 +7,11 @@ import pytest
 from app.domain.core_memory import CoreMemory
 from app.domain.current_state import WorldClock
 from app.domain.director.confirmation import DirectorConfirmationExecutor
-from app.domain.director_event.prepared import AuthoredEventComposition, PresetHook
+from app.domain.director_event.prepared import AuthoredEventComposition
 from app.domain.director_event.prepared import PreparedEvent
 from app.domain.director_event.prepared_store import PreparedEventStore
 from app.domain.director_event.schemas import (
     MAX_ACTIVE_EVENT_FACTS,
-    WorldImpact,
 )
 from app.domain.world_setting import WorldSetting
 from app.runtime.campaign_migration import (
@@ -28,21 +28,16 @@ from app.tests.factories.director import (
 
 def make_composition(**changes) -> AuthoredEventComposition:
     values = {
-        "conception": "港口旧案背后的隐秘货路。",
         "subject": "旧盐仓",
         "current_situation": ["旧盐仓夜里仍有人出入。"],
-        "intent": "转移走私货物",
-        "plan": "趁夜转移货物并抹去账目。",
-        "macro_intent": "走私网络试图继续控制港口夜路。",
-        "hook_pool": [
-            PresetHook(
-                hook_id="hook_wheels",
-                kind="rumor",
-                content="港口有人议论夜里的车轮声。",
-                trigger_anchors=["港口", "旧盐仓"],
-            )
-        ],
-        "world_impact": WorldImpact(description="港口夜间秩序恶化。"),
+        "conflict_core": "走私网络试图继续控制港口夜路。",
+        "location": "旧盐仓后门",
+        "active_obstacles": ["海雾阻挡视线", "走私者正在销毁账目"],
+        "stakes_and_resolution": {
+            "resolution_criteria": "货物离港或被扣下",
+            "player_rewards": "取得货运账目",
+            "failure_or_ignore_impact": "港口夜间秩序恶化。",
+        },
         "title": "夜盐仓",
         "duration_phases": 3,
     }
@@ -168,6 +163,25 @@ def test_prepared_event_is_validated_when_read(tmp_path, damage):
             stores.prepared_event.get_by_id(template_id)
 
 
+def test_legacy_prepared_template_can_still_activate(tmp_path):
+    from app.tests.test_custom_opening_preset import _legacy_event
+
+    paths = CampaignPaths.from_data_dir(tmp_path / "save")
+    with CampaignUnitOfWork(paths) as stores:
+        template = seed_template(stores)
+    row = template.model_dump(mode="json")
+    row["event"] = {k: v for k, v in _legacy_event().items()
+                    if k not in {"key", "status", "opening_hook_ids", "actors"}}
+    with closing(sqlite3.connect(paths.campaign_db)) as conn, conn:
+        conn.execute("UPDATE prepared_events SET template_json=?", (json.dumps(row),))
+    with CampaignUnitOfWork(paths) as stores:
+        restored, = stores.prepared_event.list_available()
+    event = restored.to_event(turn_index=2, current_clock=WorldClock(day=2, phase="黄昏"))
+    assert event.location == "东门"
+    assert event.conflict_core == "绕开盘查"
+    assert event.stakes_and_resolution.failure_or_ignore_impact == "吴行于夜间出城。"
+
+
 def test_prepared_events_follow_author_order_before_planning(tmp_path):
     from types import SimpleNamespace
     from app.domain.director.log import assemble_director_log_entry
@@ -205,6 +219,7 @@ def test_prepared_events_follow_author_order_before_planning(tmp_path):
         execution, = executions.executions
         event = stores.director_event.get_by_id(execution.output["event_id"])
         assert event.stage == "staged" and event.title == template.event.title
+        assert event.stakes_and_resolution == template.event.stakes_and_resolution
         used = stores.prepared_event.get_by_id(template.template_id)
         assert (used.used_turn, used.used_event_id) == (turn, event.event_id)
         entry = assemble_director_log_entry(turn_index=turn, phase="confirmation",

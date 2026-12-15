@@ -54,15 +54,29 @@ def _preset_payload(mode):
         ],
         "events": [{
             "key": "night", "status": "prepared", "title": "夜行探门",
-            "conception": "夜里有人打探东门。", "subject": "吴行", "intent": "离城",
-            "plan": "打探守门时辰", "macro_intent": "绕开盘查", "current_situation": ["守卫已调班。"],
-            "hook_pool": [{"hook_id": "steps", "kind": "auditory", "content": "夜里听见轻响。",
-                           "trigger_anchors": ["东门"]}],
-            "world_impact": {"description": "吴行于夜间出城。"},
+            "subject": "吴行", "conflict_core": "绕开盘查", "location": "东门",
+            "active_obstacles": ["守卫轮班", "门锁已换"], "current_situation": ["守卫已调班。"],
+            "stakes_and_resolution": {
+                "resolution_criteria": "吴行被拦下或离开东门",
+                "player_rewards": "取得换班名册",
+                "failure_or_ignore_impact": "吴行于夜间出城。",
+            },
             "actors": ["reserve"], "source_setting_keys": ["gate"],
             "source_facts": [{"setting_key": "gate", "fact_key": "tunnel"}],
             "duration_phases": 4, "activation_hint": "旅人问及守门安排时",
         }],
+    }
+
+
+def _legacy_event():
+    return {
+        "key": "watch", "title": "夜巡", "status": "hidden", "duration_phases": 4,
+        "opening_hook_ids": ["steps"], "actors": ["guard"],
+        "conception": "夜里有人打探东门。", "subject": "吴行", "intent": "离城",
+        "plan": "打探守门时辰", "macro_intent": "绕开盘查", "current_situation": ["守卫已调班。"],
+        "hook_pool": [{"hook_id": "steps", "kind": "auditory", "content": "夜里听见轻响。",
+                       "trigger_anchors": ["东门"]}],
+        "world_impact": {"description": "吴行于夜间出城。"},
     }
 
 
@@ -139,7 +153,7 @@ def test_authored_opening_has_immutable_baseline_and_independent_assets(
     payload["settings"][0]["aliases"] = ["铜钟门"]
     payload["opening"]["scene_text"] = payload["opening"]["scene_text"].replace("东门", "铜钟门")
     payload["opening"]["scene_text"] = payload["opening"]["scene_text"].replace("敲了敲铜钟", "说自己刚成为城门队长，随后敲了敲铜钟")
-    active = {**payload["events"][0], "key": "watch", "status": "hidden", "opening_hook_ids": ["steps"]}
+    active = {**payload["events"][0], "key": "watch", "status": "staged"}
     payload["events"].append(active)
     preset_id = user_opening_presets.create_user_opening_preset(payload)["id"]
     with pytest.raises(ClientValidationError, match="解析"):
@@ -272,15 +286,19 @@ def test_generated_opening_reuses_frozen_context_and_installs_only_on_confirmati
     campaign_runtime, preset_manager, monkeypatch, legacy_assets,
 ):
     payload = _preset_payload("auto")
-    active_event = {
-        **payload["events"][0], "key": "watch", "title": "夜巡",
-        "opening_hook_ids": ["steps"], "actors": ["guard"],
-    }
-    active_event["hook_pool"] = [*active_event["hook_pool"], {**active_event["hook_pool"][0], "hook_id": "unused"}]
-    del active_event["status"]
-    payload["events"].append(active_event)
-    preset_id = user_opening_presets.create_user_opening_preset(payload)["id"]
+    payload["events"].append(_legacy_event())
+    migrated = user_opening_presets.import_user_opening_preset(payload)
+    preset_id = migrated["id"]
+    payload = migrated["preset"]
+    assert payload["events"][1]["status"] == "staged"
+    assert "hook_pool" not in payload["events"][1]
     saved = preset_manager.create("", user_preset_id=preset_id)
+    draft_path = campaign_runtime.paths.initialization_draft_json
+    old_draft = json.loads(draft_path.read_text(encoding="utf-8"))
+    old_event = _legacy_event()
+    old_event.update(source_setting_keys=["gate"], source_facts=[{"setting_key": "gate", "fact_key": "bell"}])
+    old_draft["opening_preset"]["events"][1] = old_event
+    draft_path.write_text(json.dumps(old_draft), encoding="utf-8")
     other_save = preset_manager.create("其它旅程", activate=False)
     first_draft = load_initialization_draft()
     assert first_draft["stage"] == "campaign_setup"
@@ -298,6 +316,7 @@ def test_generated_opening_reuses_frozen_context_and_installs_only_on_confirmati
     record_path = campaign_runtime.paths.initialization_json
     legacy = json.loads(record_path.read_text(encoding="utf-8"))
     assert UUID(legacy["fingerprint"]).version == 4
+    legacy["opening_preset"]["events"][1] = old_event
     del legacy["opening_preset"]["description"]
     for setting in legacy["opening_preset"]["settings"]:
         del setting["aliases"]
@@ -332,8 +351,8 @@ def test_generated_opening_reuses_frozen_context_and_installs_only_on_confirmati
     assert len(contexts) == 3 and len(set(contexts)) == 1
     assert [task for task, _ in gateway.calls] == ["opening_scene"] * 3
     assert "门前挂铜钟" in contexts[0] and "林九" in contexts[0]
-    assert "夜里听见轻响" in contexts[0]
-    for token in ("暗道", "吴行", "改了班表", "夜行探门", "改版事实"):
+    assert "event_material" not in json.loads(contexts[0])
+    for token in ("夜里听见轻响", "绕开盘查", "取得换班名册", "暗道", "吴行", "改了班表", "夜行探门", "改版事实"):
         assert token not in contexts[0]
     with campaign_runtime.uow() as uow:
         assert not uow.world_setting.list_all() and not uow.npc_profile.list_all()
@@ -397,6 +416,11 @@ def test_preset_npcs_require_full_profiles_and_ability_descriptions(npc_index):
     ("npcs", "relations", []),
     ("events", "opening_involvement", "在城门介入"),
     ("events", "status", "engaged"),
+    ("events", "status", "hidden"),
+    ("events", "opening_hook_ids", []),
+    ("events", "location", "  "),
+    ("events", "active_obstacles", ["只有一个"]),
+    ("events", "active_obstacles", ["过多"] * 6),
 ])
 def test_removed_preset_fields_and_event_stage_are_rejected(asset, field, value):
     payload = _preset_payload("authored")
@@ -412,6 +436,11 @@ def test_stable_keys_reject_dangling_and_undisclosed_participant():
     with pytest.raises(ValueError, match=r"opening.participant_keys.0"):
         OpeningPreset.model_validate(payload)
     payload["opening"]["participant_keys"] = ["guard"]
+    source = payload["events"][0]["source_facts"][0]
+    source["fact_key"] = "bell"
+    with pytest.raises(ValueError, match=r"events.0.source_facts.0"):
+        OpeningPreset.model_validate(payload)
+    source["fact_key"] = "tunnel"
     payload["settings"][0]["hidden_facts"] = []
     with pytest.raises(ValueError, match=r"events.0.source_facts.0"):
         OpeningPreset.model_validate(payload)
@@ -461,8 +490,7 @@ def test_opening_assets_install_pinned_facts_for_active_and_prepared_events(camp
     active = {
         **payload["events"][0],
         "key": "watch",
-        "status": "hidden",
-        "opening_hook_ids": ["steps"],
+        "status": "staged",
         "current_situation": [
             {"fact": "守卫已调班。", "pinned": True},
             {"fact": "门锁夜里换过。", "pinned": False},
@@ -477,6 +505,17 @@ def test_opening_assets_install_pinned_facts_for_active_and_prepared_events(camp
         prepared, = uow.prepared_event.list_available()
         active_event, = uow.director_event.list_all()
 
+    clock = WorldClock(day=4, phase="黄昏")
+    activated = prepared.to_event(turn_index=7, current_clock=clock)
+    assert activated.deadline_clock == clock.advance_phase(4)
+    assert [fact.pinned for fact in activated.current_situation] == [False, True]
+    for event in (active_event, activated):
+        assert event.stage == "staged"
+        for name in ("location", "conflict_core", "active_obstacles", "stakes_and_resolution"):
+            assert event.model_dump()[name] == active[name]
+    payload["events"][0]["status"] = "staged"
+    with pytest.raises(ValueError, match="最多有一个待切入"):
+        OpeningPreset.model_validate(payload)
     assert prepared.pinned_fact_indices == [1]
     assert [fact.fact for fact in active_event.current_situation] == [
         "守卫已调班。", "门锁夜里换过。",

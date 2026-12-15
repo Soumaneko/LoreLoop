@@ -3616,10 +3616,7 @@ body:has(#modelConfigDialog:not([hidden]) #modelConfigActions:not([hidden])) .to
 .preset-sub-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 13px; }
 .sub-list { display: flex; flex-direction: column; gap: 8px; }
 .sub-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
-.sub-card { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); background: var(--editor-bg); }
-.preset-hook-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
-.preset-hook-kind { width: 140px !important; padding: 6px 8px !important; font-size: 13px !important; }
-.preset-hook-actions { display: flex; align-items: center; gap: 10px; }
+.preset-row-actions { display: flex; align-items: center; gap: 10px; }
 
 .import-drop { padding: 22px; border: 1px dashed var(--line-strong); background: var(--editor-bg); text-align: center; color: var(--muted); font: 13px/1.7 var(--serif); }
 .import-drop.is-dragover { border-color: var(--gold); background: var(--gold-soft); }

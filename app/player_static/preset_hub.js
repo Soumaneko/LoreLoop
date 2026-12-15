@@ -330,7 +330,7 @@ export function createPresetHub({
       const statItems = [
         ["世界设定", counts.settings, counts.settings ? "条世界观条目" : "尚未添加"],
         ["人物", counts.npcs, counts.npcs ? `${counts.activeNpcs} 登场 · ${counts.preparedNpcs} 伏笔` : "尚未添加"],
-        ["事件", counts.events, counts.events ? `${counts.activeEvents} 触发 · ${counts.preparedEvents} 备用` : "尚未添加"],
+        ["事件", counts.events, counts.events ? `${counts.stagedEvents} 待切入 · ${counts.preparedEvents} 备用` : "尚未添加"],
       ];
       for (const [label, count, sub] of statItems) {
         const tile = node("div", "preset-stat-tile");

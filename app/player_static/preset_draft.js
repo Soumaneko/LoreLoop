@@ -2,7 +2,7 @@
  * Pure data model, auto-key generation, reference cleanup, and validation
  * helpers for user-authored custom opening presets.
  *
- * Internal AssetKeys (setting/fact/npc/event/hook keys) are managed silently
+ * Internal AssetKeys (setting/fact/npc/event keys) are managed silently
  * here and never exposed as editable ID fields in the UI.
  */
 
@@ -13,18 +13,15 @@ export const SETTING_KINDS = [
   { value: "lore", label: "传说与知识" },
 ];
 
-export const HOOK_KINDS = [
-  { value: "auditory", label: "听觉线索" },
-  { value: "visual", label: "视觉线索" },
-  { value: "rumor", label: "传闻" },
-  { value: "item", label: "物品" },
-  { value: "environment", label: "环境" },
-];
-
 export const CLOCK_PHASES = ["凌晨", "清晨", "上午", "下午", "黄昏", "晚上", "深夜"];
 export const MAX_OPENING_PARTICIPANTS = 20;
 export const MAX_INITIAL_EVENT_FACTS = 10;
 export const MAX_PINNED_INITIAL_EVENT_FACTS = 5;
+export const MIN_EVENT_OBSTACLES = 2;
+export const MAX_EVENT_OBSTACLES = 5;
+export const MAX_RESOLUTION_CRITERIA_LENGTH = 80;
+export const MAX_PLAYER_REWARDS_LENGTH = 120;
+export const MAX_ACTIVATION_HINT_LENGTH = 1200;
 export const WORLD_STYLES = ["古典奇幻", "现代都市", "科幻未来", "武侠", "仙侠", "末日废土", "自定义"];
 
 export const SETTING_KIND_LABELS = Object.fromEntries(
@@ -171,6 +168,12 @@ export function normalizeLoadedPreset(raw) {
         if (!event || typeof event !== "object") return event;
         return {
           ...event,
+          active_obstacles: Array.isArray(event.active_obstacles)
+            ? event.active_obstacles.map((item) => String(item ?? ""))
+            : [],
+          stakes_and_resolution: event.stakes_and_resolution && typeof event.stakes_and_resolution === "object"
+            ? { ...event.stakes_and_resolution }
+            : { resolution_criteria: "", player_rewards: "", failure_or_ignore_impact: "" },
           current_situation: normalizeEventFacts(event.current_situation),
         };
       })
@@ -259,54 +262,43 @@ function addOpeningParticipant(draft, key) {
   if (keys.length < MAX_OPENING_PARTICIPANTS && !keys.includes(key)) keys.push(key);
 }
 
-export function createEmptyHook(existingHooks) {
-  return {
-    hook_id: nextUniqueKey("hook", (existingHooks || []).map((h) => h.hook_id)),
-    kind: "rumor",
-    content: "",
-    trigger_anchors: [],
-  };
-}
-
 export function createEmptyEvent(existingEvents) {
-  const hasActive = (existingEvents || []).some((ev) => ev.status === "hidden");
+  const hasStaged = (existingEvents || []).some((ev) => ev.status === "staged");
   return {
     key: nextUniqueKey("event", (existingEvents || []).map((e) => e.key)),
-    status: hasActive ? "prepared" : "hidden",
+    status: hasStaged ? "prepared" : "staged",
     title: "",
     subject: "",
-    conception: "",
-    intent: "",
-    plan: "",
-    macro_intent: "",
+    conflict_core: "",
+    location: "",
+    active_obstacles: ["", ""],
     current_situation: [createEmptyEventFact()],
-    world_impact: { description: "" },
+    stakes_and_resolution: {
+      resolution_criteria: "",
+      player_rewards: "",
+      failure_or_ignore_impact: "",
+    },
     duration_phases: 12,
-    hook_pool: [createEmptyHook([])],
     actors: [],
     source_setting_keys: [],
     source_facts: [],
     activation_hint: null,
-    opening_hook_ids: [],
   };
 }
 
 export function setEventStatus(events, index, status) {
   const target = events[index];
   if (!target) return;
-  if (status === "hidden") {
+  if (status === "staged") {
     events.forEach((ev, idx) => {
       if (idx === index) {
-        ev.status = "hidden";
-        ev.activation_hint = null;
-      } else if (ev.status !== "prepared") {
+        ev.status = "staged";
+      } else if (ev.status === "staged") {
         ev.status = "prepared";
-        ev.opening_hook_ids = [];
       }
     });
   } else {
     target.status = "prepared";
-    target.opening_hook_ids = [];
   }
 }
 
@@ -433,14 +425,6 @@ export function ensureImportedKeys(doc) {
       if (!event || typeof event !== "object") continue;
       if (!event.key) event.key = nextUniqueKey("event", usedEvents);
       usedEvents.push(event.key);
-      if (Array.isArray(event.hook_pool)) {
-        const usedHooks = event.hook_pool.map((hook) => hook?.hook_id).filter(Boolean);
-        for (const hook of event.hook_pool) {
-          if (!hook || typeof hook !== "object") continue;
-          if (!hook.hook_id) hook.hook_id = nextUniqueKey("hook", usedHooks);
-          usedHooks.push(hook.hook_id);
-        }
-      }
     }
   }
   return copy;
@@ -533,40 +517,29 @@ export function serializePresetForSave(draft) {
   }));
 
   const events = (draft.events || []).map((e) => {
-    const isPrepared = e.status === "prepared";
-    const hooks = (e.hook_pool || []).map((h) => ({
-      hook_id: h.hook_id,
-      kind: h.kind || "rumor",
-      content: String(h.content || "").trim(),
-      trigger_anchors: cleanLines(
-        Array.isArray(h.trigger_anchors) ? h.trigger_anchors : String(h.trigger_anchors || "").split(/[，,]/),
-      ),
-    }));
-    const validHookIds = new Set(hooks.map((h) => h.hook_id));
-    const parsedDuration = Number.parseInt(String(e.duration_phases ?? 12), 10);
+    const stakes = e.stakes_and_resolution || {};
     return {
       key: e.key,
-      status: isPrepared ? "prepared" : "hidden",
+      status: e.status,
       title: String(e.title || "").trim(),
       subject: String(e.subject || "").trim(),
-      conception: String(e.conception || "").trim(),
-      intent: String(e.intent || "").trim(),
-      plan: String(e.plan || "").trim(),
-      macro_intent: String(e.macro_intent || "").trim(),
+      conflict_core: String(e.conflict_core || "").trim(),
+      location: String(e.location || "").trim(),
+      active_obstacles: (e.active_obstacles || []).map((item) => String(item || "").trim()),
       current_situation: normalizeEventFacts(e.current_situation)
         .map(({ fact, pinned }) => ({ fact: fact.trim(), pinned }))
         .filter((row) => row.fact)
         .map(({ fact, pinned }) => pinned ? { fact, pinned } : fact),
-      world_impact: { description: String(e.world_impact?.description || "").trim() },
-      duration_phases: Number.isNaN(parsedDuration) ? 12 : parsedDuration,
-      hook_pool: hooks,
+      stakes_and_resolution: {
+        resolution_criteria: String(stakes.resolution_criteria || "").trim(),
+        player_rewards: String(stakes.player_rewards || "").trim(),
+        failure_or_ignore_impact: String(stakes.failure_or_ignore_impact || "").trim(),
+      },
+      duration_phases: Number(e.duration_phases),
       actors: [...(e.actors || [])],
       source_setting_keys: [...(e.source_setting_keys || [])],
       source_facts: [...(e.source_facts || [])],
-      activation_hint: isPrepared ? cleanOptionalText(e.activation_hint) : null,
-      opening_hook_ids: isPrepared
-        ? []
-        : (e.opening_hook_ids || []).filter((id) => validHookIds.has(id)),
+      activation_hint: cleanOptionalText(e.activation_hint),
     };
   });
 
@@ -641,7 +614,7 @@ export function presetSummaryCounts(preset) {
     activeNpcs: npcs.filter((n) => n.status === "active").length,
     preparedNpcs: npcs.filter((n) => n.status === "prepared").length,
     events: events.length,
-    activeEvents: events.filter((e) => e.status === "hidden").length,
+    stagedEvents: events.filter((e) => e.status === "staged").length,
     preparedEvents: events.filter((e) => e.status === "prepared").length,
   };
 }
@@ -731,25 +704,88 @@ export function validatePresetDraft(payload, rawDraft = null) {
     });
   });
 
+  const settingsByKey = new Map((payload.settings || []).map((s) => [s.key, s]));
+  let stagedEventIndex = null;
   (payload.events || []).forEach((e, i) => {
-    if (!e.title) fail("events", `events.${i}.title`, "请填写事件标题", i);
-    if (!e.subject) fail("events", `events.${i}.subject`, "请填写事件主体", i);
-    if (!e.conception) fail("events", `events.${i}.conception`, "请填写幕后脉络", i);
-    if (!e.intent) fail("events", `events.${i}.intent`, "请填写推进目标", i);
-    if (!e.plan) fail("events", `events.${i}.plan`, "请填写执行手段", i);
-    if (!e.macro_intent) fail("events", `events.${i}.macro_intent`, "请填写深层意图", i);
+    const ep = `events.${i}`;
+    if (!e.title) fail("events", `${ep}.title`, "请填写事件标题", i);
+    if (!e.subject) fail("events", `${ep}.subject`, "请填写事件主体", i);
+    if (!e.conflict_core) fail("events", `${ep}.conflict_core`, "请填写核心冲突", i);
+    if (!e.location) fail("events", `${ep}.location`, "请填写发生地点", i);
+    if (!Number.isInteger(e.duration_phases) || e.duration_phases < 1 || e.duration_phases > 140) {
+      fail("events", `${ep}.duration_phases`, "持续时段须为 1–140 的整数", i);
+    }
+    if (e.status === "staged") {
+      if (stagedEventIndex !== null) {
+        fail("events", `${ep}.status`, "开场最多设置 1 件待切入事件", i);
+      } else {
+        stagedEventIndex = i;
+      }
+    } else if (e.status !== "prepared") {
+      fail("events", `${ep}.status`, "请选择待切入或备用事件", i);
+    }
+    const obstacles = Array.isArray(e.active_obstacles) ? e.active_obstacles : [];
+    if (obstacles.length < MIN_EVENT_OBSTACLES || obstacles.length > MAX_EVENT_OBSTACLES) {
+      fail("events", `${ep}.active_obstacles`, `现场阻力须填写 ${MIN_EVENT_OBSTACLES}–${MAX_EVENT_OBSTACLES} 条`, i);
+    } else {
+      obstacles.forEach((obstacle, oi) => {
+        if (!String(obstacle || "").trim()) {
+          fail("events", `${ep}.active_obstacles.${oi}`, "请填写现场阻力", i);
+        }
+      });
+    }
     const factError = initialEventFactError(e.current_situation);
     if (factError) {
-      fail("events", `events.${i}.current_situation`, factError, i);
+      fail("events", `${ep}.current_situation`, factError, i);
     }
-    if (!e.world_impact?.description) fail("events", `events.${i}.world_impact`, "请填写若无人干预的后果", i);
-    if (!e.hook_pool?.length) {
-      fail("events", `events.${i}.hooks`, "请至少添加一条事件线索", i);
-    } else {
-      e.hook_pool.forEach((h, hi) => {
-        if (!h.content) fail("events", `events.${i}.hook_pool.${hi}.content`, "请填写线索描述", i);
-        if (!h.trigger_anchors?.length) fail("events", `events.${i}.hook_pool.${hi}.trigger_anchors`, "请至少填写一个触发关键词", i);
-      });
+    const stakes = e.stakes_and_resolution || {};
+    const resolution = String(stakes.resolution_criteria || "").trim();
+    if (!resolution) {
+      fail("events", `${ep}.stakes_and_resolution.resolution_criteria`, "请填写收束条件", i);
+    } else if ([...resolution].length > MAX_RESOLUTION_CRITERIA_LENGTH) {
+      fail("events", `${ep}.stakes_and_resolution.resolution_criteria`, `收束条件最多 ${MAX_RESOLUTION_CRITERIA_LENGTH} 字`, i);
+    }
+    const rewards = String(stakes.player_rewards || "").trim();
+    if (!rewards) {
+      fail("events", `${ep}.stakes_and_resolution.player_rewards`, "请填写突破收获", i);
+    } else if ([...rewards].length > MAX_PLAYER_REWARDS_LENGTH) {
+      fail("events", `${ep}.stakes_and_resolution.player_rewards`, `突破收获最多 ${MAX_PLAYER_REWARDS_LENGTH} 字`, i);
+    }
+    if (!String(stakes.failure_or_ignore_impact || "").trim()) {
+      fail("events", `${ep}.stakes_and_resolution.failure_or_ignore_impact`, "请填写未解决后果", i);
+    }
+    if (e.activation_hint && [...String(e.activation_hint)].length > MAX_ACTIVATION_HINT_LENGTH) {
+      fail("events", `${ep}.activation_hint`, `事件备注最多 ${MAX_ACTIVATION_HINT_LENGTH} 字`, i);
+    }
+    const sourceFacts = Array.isArray(e.source_facts) ? e.source_facts : [];
+    if (sourceFacts.length) {
+      if ((e.source_setting_keys || []).length !== 1) {
+        fail("events", `${ep}.source_facts`, "来源事实需要且只能关联一个来源设定", i);
+      } else {
+        const settingKey = e.source_setting_keys[0];
+        const setting = settingsByKey.get(settingKey);
+        const hiddenKeys = new Set((setting?.hidden_facts || []).map((fact) => fact.key));
+        const publicKeys = new Set((setting?.public_facts || []).map((fact) => fact.key));
+        const seen = new Set();
+        sourceFacts.forEach((ref, ri) => {
+          const path = `${ep}.source_facts.${ri}`;
+          if (!ref || ref.setting_key !== settingKey) {
+            fail("events", path, "来源事实必须属于关联设定", i);
+            return;
+          }
+          const key = `${ref.setting_key}:${ref.fact_key}`;
+          if (seen.has(key)) {
+            fail("events", path, "来源事实引用重复", i);
+            return;
+          }
+          seen.add(key);
+          if (!hiddenKeys.has(ref.fact_key)) {
+            fail("events", path, publicKeys.has(ref.fact_key)
+              ? "来源事实只能引用隐情，不能引用公开事实；请移除该引用"
+              : "来源事实引用了不存在的隐情；请移除该引用", i);
+          }
+        });
+      }
     }
   });
 

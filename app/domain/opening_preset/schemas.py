@@ -10,7 +10,7 @@ from app.domain.confirmed_history import build_turn_documents
 from app.domain.continuity.schemas import ContinuityCreateOperation, ContinuityItemDraft
 from app.domain.core_memory import CampaignSetupProposal, InitConfig
 from app.domain.current_state.schemas import WorldClock
-from app.domain.director_event.prepared import AuthoredEventComposition, PresetHook
+from app.domain.director_event.prepared import AuthoredEventComposition
 from app.domain.director_event.schemas import MAX_ACTIVE_EVENT_FACTS, MAX_PINNED_INITIAL_EVENT_FACTS
 from app.domain.npc_profile.changes import AcceptedNPCFieldChange, SCALAR_FIELD_LITERAL
 from app.domain.npc_profile.schemas import NPC_LAST_SCENE_SUMMARY_MAX_LENGTH, KnownAbility, NPCDisclosureLevel, discard_legacy_npc_attitude
@@ -91,23 +91,24 @@ class PresetFactReference(AuthoringModel):
 
 class PresetEvent(AuthoredEventComposition, AuthoringModel):
     key: AssetKey
-    status: Literal["hidden", "prepared"] = "hidden"
+    status: Literal["staged", "prepared"] = "staged"
     current_situation: list[Annotated[str, Field(min_length=1)] | PresetEventFact] = Field(min_length=1)
-    hook_pool: list[PresetHook] = Field(min_length=1, max_length=20)
-    duration_phases: int = Field(ge=1, le=140, strict=True)
     actors: list[AssetKey] = Field(default_factory=list, max_length=20)
     source_setting_keys: list[AssetKey] = Field(default_factory=list, max_length=4)
     source_facts: list[PresetFactReference] = Field(default_factory=list, max_length=8)
     activation_hint: Text | None = None
-    opening_hook_ids: list[AssetKey] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode="before")
+    @classmethod
+    def read_legacy_opening(cls, data, info: ValidationInfo):
+        if not isinstance(data, dict) or "macro_intent" not in data or "conflict_core" in data:
+            return data
+        if (info.context or {}).get("authoring"):
+            raise ValueError("请使用新版事件字段，旧预设请从导入入口迁移")
+        return {**data, "status": "staged"} if data.get("status") == "hidden" else data
 
     @model_validator(mode="after")
     def validate_opening(self, info: ValidationInfo):
-        hooks = [item.hook_id for item in self.hook_pool]
-        if len(set(hooks)) != len(hooks) or not set(self.opening_hook_ids).issubset(hooks):
-            raise ValueError("Event 钩子键重复或开场钩子引用无效")
-        if self.status == "prepared" and self.opening_hook_ids:
-            raise ValueError("备用 Event 不能安排开场钩子")
         context = info.context or {}
         if len(self.current_situation) > MAX_ACTIVE_EVENT_FACTS and (
             context.get("authoring")
@@ -241,10 +242,24 @@ class OpeningPreset(AuthoringModel):
             raise ValueError("预设版本必须是整数")
         return value
 
+    @field_validator("events")
+    @classmethod
+    def validate_event_sources(cls, events, info: ValidationInfo):
+        # Existing archives keep their public references for recovery and editing.
+        if (info.context or {}).get("stored"):
+            return events
+        public = {(setting.key, fact.key) for setting in info.data.get("settings", [])
+                  for fact in setting.public_facts}
+        for index, event in enumerate(events):
+            for pos, ref in enumerate(event.source_facts):
+                if (ref.setting_key, ref.fact_key) in public:
+                    raise ValueError(f"events.{index}.source_facts.{pos} 只能引用隐藏事实，请移除公开事实引用")
+        return events
+
     @model_validator(mode="after")
     def validate_references(self):
-        if sum(event.status != "prepared" for event in self.events) > 1:
-            raise ValueError("开场最多有一个生效 Event")
+        if sum(event.status == "staged" for event in self.events) > 1:
+            raise ValueError("开场最多有一个待切入事件")
 
         for field in ("settings", "npcs", "events"):
             seen = set()

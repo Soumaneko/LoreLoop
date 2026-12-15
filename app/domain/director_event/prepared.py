@@ -11,11 +11,11 @@ from app.domain.current_state.schemas import WorldClock
 
 from .schemas import (
     MAX_ACTIVE_EVENT_FACTS, DirectorActorRef, DirectorEvent, DirectorEventFact,
-    WorldImpact, limit_active_event_facts,
+    StakesAndResolution, WorldImpact, limit_active_event_facts,
 )
 
 
-class PresetHook(BaseModel):
+class _LegacyHook(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     hook_id: str = Field(min_length=1, max_length=80, pattern=r"^[\w.-]+$")
@@ -25,7 +25,7 @@ class PresetHook(BaseModel):
 
 
 def authored_situation(data: dict) -> dict:
-    # shortcut: v1 openings have no explicit rewards, remove this mapping at preset rebuild.
+    """Adapt historical opening and benchmark rows without explicit rewards."""
     return dict(
         conflict_core=data["macro_intent"],
         location="、".join(data["hook_pool"][0]["trigger_anchors"]),
@@ -55,24 +55,55 @@ def bundled_event(data: dict, settings) -> DirectorEvent:
     })
 
 
-class AuthoredEventComposition(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class _LegacyEventFields(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    title: str = Field(min_length=1)
     conception: str = Field(min_length=1, max_length=800)
-    subject: str = Field(min_length=1)
     intent: str = Field(min_length=1)
     plan: str = Field(min_length=1)
     macro_intent: str = Field(min_length=1)
-    current_situation: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1)
-    hook_pool: list[PresetHook] = Field(min_length=1, max_length=20)
+    hook_pool: list[_LegacyHook] = Field(min_length=1, max_length=20)
     world_impact: WorldImpact
-    duration_phases: int = Field(ge=1, le=140)
+    opening_hook_ids: list[str] = Field(default_factory=list, max_length=20)
+
+
+class AuthoredEventComposition(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    title: str = Field(min_length=1)
+    subject: str = Field(min_length=1)
+    conflict_core: str = Field(min_length=1)
+    location: str = Field(min_length=1)
+    active_obstacles: list[Annotated[str, Field(min_length=1)]] = Field(min_length=2, max_length=5)
+    current_situation: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1)
+    stakes_and_resolution: StakesAndResolution
+    duration_phases: int = Field(ge=1, le=140, strict=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def read_legacy_template(cls, data):
+        if not isinstance(data, dict) or "macro_intent" not in data or "conflict_core" in data:
+            return data
+        values = data.copy()
+        old = _LegacyEventFields.model_validate({
+            key: values.pop(key) for key in _LegacyEventFields.model_fields if key in values
+        })
+        keys = {hook.hook_id for hook in old.hook_pool}
+        if len(keys) != len(old.hook_pool) or not keys.issuperset(old.opening_hook_ids):
+            raise ValueError("Event 钩子键重复或开场钩子引用无效")
+        if values.get("status") == "prepared" and old.opening_hook_ids:
+            raise ValueError("备用 Event 不能安排开场钩子")
+        situation = authored_situation(old.model_dump())
+        if values.keys() & situation.keys():
+            raise ValueError("请勿混用新旧事件字段")
+        return {**values, **situation}
 
     def to_event(self, *, turn_index, current_clock, actors, source_setting_ids,
                  source_setting_fact_ids, pinned_fact_indices=()) -> DirectorEvent:
         return DirectorEvent(
-            title=self.title, subject=self.subject, **authored_situation(self.model_dump()),
+            title=self.title, subject=self.subject, conflict_core=self.conflict_core,
+            location=self.location, active_obstacles=self.active_obstacles,
+            stakes_and_resolution=self.stakes_and_resolution,
             current_situation=limit_active_event_facts([
                 DirectorEventFact(fact=text, pinned=index in pinned_fact_indices)
                 for index, text in enumerate(self.current_situation)

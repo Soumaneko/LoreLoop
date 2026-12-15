@@ -308,8 +308,12 @@ session. For subsequent saves, the caller switches to the returned ID.
 
 Both user opening modes require a protagonist introduction, a starting location,
 and an authored campaign setup. Active and prepared NPCs require the same core
-profile fields and a description for each supplied ability. Opening Event assets
-are hidden or prepared. Only selected hidden Event hooks reach the opening writer.
+profile fields and a description for each supplied ability. An opening preset may have at most
+one staged Event and any remaining Events are prepared. Both modes use Event
+v2 fields including an explicit location, conflict, two to five obstacles,
+initial facts and stakes. The opening writer receives public Setting facts and
+disclosed NPC profiles. Events stay backstage until the Director introduces
+them. Authors can put visible clues in the opening situation or authored prose.
 `authored` installs the exact submitted prose and a confirmed Turn 0 baseline
 in a staged save, using the same writer as the bundled preset compiler. It
 uses the author's prepared setup and scene state without a model call in save
@@ -317,8 +321,14 @@ creation. Compilation derives and stores the L1 summary, continuity, NPC
 projections, and an action preview when the author did not supply one. The
 confirmed opening transaction resolves evidence against that save's Turn 0
 paragraphs and installs the derived data alongside the author's text.
-The existing authoring format retains opening hooks. An authored opening Event
-is installed as staged, using the first hook’s trigger anchors as its location.
+On installation the staged Event uses the opening clock and the author's
+location, resolution criteria, rewards and consequences. Event source facts
+must reference hidden facts of a single linked Setting. Old public references
+remain readable in frozen saves and editable in local presets. The author must
+remove them before saving, importing or starting a new campaign.
+The document version remains 1. Reading a legacy preset or stored prepared
+template converts its old Event fields using the historical first-hook location
+and default stakes. Opening hooks are retired and are omitted from exports.
 Prepared Event templates enter play in the author's list order when the Event
 slot opens after cooldown. Each template is used once. Its deadline starts at activation.
 The legacy `activation_hint` is retained as an author note. The packaged
