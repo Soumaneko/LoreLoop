@@ -129,7 +129,7 @@ class OpeningAssets:
             else:
                 uow.director_npc.save(DirectorNPCDraft(
                     **item.model_dump(include=set(DirectorNPCDraft.model_fields)),
-                    draft_id=self.npc_ids[item.key], authored_prepared=True, created_turn=0,
+                    draft_id=self.npc_ids[item.key], created_turn=0,
                     source_setting_ids=[self.setting_ids[key] for key in item.source_setting_keys],
                 ))
 

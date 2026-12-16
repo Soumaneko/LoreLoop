@@ -2,6 +2,8 @@ import sqlite3
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from app.domain.core_memory.schemas import CoreMemory
 from app.domain.creative_brief import draw_desire_pattern
 from app.domain.director.schemas import DirectorStageMaterial, DirectorStageResult
@@ -268,7 +270,8 @@ def test_auto_backfill_spontaneous_npc_profiles_workflow():
     assert len(gateway.calls) == 1
 
 
-def test_preparation_backfills_before_npc_profile_update(monkeypatch):
+@pytest.mark.parametrize("receipt", ["npc", "director"])
+def test_preparation_backfills_before_npc_profile_update(monkeypatch, receipt):
     from types import SimpleNamespace
     from app.domain.current_state.schemas import CurrentState, PlayerState, SceneState
     from app.domain.scene_facts import SceneFactSet
@@ -313,7 +316,7 @@ def test_preparation_backfills_before_npc_profile_update(monkeypatch):
     monkeypatch.setattr(confirmation_nodes, "_gateway_for", lambda _state: gateway)
 
     state = {
-        "npc_usages": [NPCUsage(name="孙百草", surfaces=["掌柜"], presence="appeared")],
+        "npc_usages": [NPCUsage(name="孙百草", surfaces=["掌柜"], presence="appeared")] if receipt == "npc" else [],
         "pipeline_input": SimpleNamespace(turn_index=1, user_input="", pending=pending),
         "pending": pending,
         "trace_id": "trace-1",
@@ -357,7 +360,8 @@ def test_preparation_backfills_before_npc_profile_update(monkeypatch):
 
     scene_result = SceneWriterResult(
         scene_text=state["effective_scene_text"],
-        npc_usages=[{"name": "孙百草", "surfaces": ["掌柜"], "presence": "mentioned_only"}],
+        npc_usages=state["npc_usages"],
+        director_usages=[material.resource_id] if receipt == "director" else [],
         npc_usages_text_hash=hashlib.sha256(state["effective_scene_text"].encode()).hexdigest(),
     )
     prepared_ids, drafts = prepare_used_npc_profiles(

@@ -47,22 +47,10 @@ def promote_staged_director_npc_profile(
     turn_index: int,
     stores,
     used_names: set[str],
-    appeared_names: set[str] | None = None,
 ) -> list[DirectorNPCConfirmation]:
-    """Promote used prepared actors, including those supplied by events.
-
-    Authored opening-preset drafts use an appearance-only gate: being mentioned
-    in the accepted prose is not enough; the trusted writer receipt must mark
-    them as actually appearing. Generated drafts keep the existing rule where
-    any mention can promote them.
-    """
+    """Promote used prepared actors, including those supplied by events."""
     stage = getattr(pending, "director_stage", None)
-    materials = (
-        stage.materials
-        if stage is not None
-        else []
-    )
-    appeared = appeared_names if appeared_names is not None else set()
+    materials = stage.materials if stage else []
     confirmations: list[DirectorNPCConfirmation] = []
     with stores.npc_profile as npc_store:
         scheduled = collect_scheduled_npcs(materials, npc_store, stores.director_npc)
@@ -82,7 +70,6 @@ def promote_staged_director_npc_profile(
                 disclosure_level=(
                     material.payload.get("view_mode") if material else "face_to_face"
                 ),
-                appeared=name_key in appeared,
             )
             if confirmation is not None:
                 confirmations.append(confirmation)
@@ -104,11 +91,17 @@ def prepare_used_npc_profiles(
     # Edited prose and legacy results have no usable receipt for this confirmation.
     usages = scene_result.usages_for_text(scene_text)
     used_names = {normalize_compact_key(item.name) for item in usages}
-    appeared_names = {
-        normalize_compact_key(item.name)
-        for item in usages
-        if item.presence == "appeared"
-    }
+    stage = getattr(pending, "director_stage", None)
+    materials = stage.materials if stage else []
+    used_ids = set(scene_result.director_usages_for_text(scene_text))
+    # An event receipt says nothing about which of its actors appeared.
+    used_names.update(
+        normalize_compact_key(item.payload["name"])
+        for item in materials
+        if item.kind == "npc" and item.resource_id in used_ids
+        and item.payload.get("source") in ("director_npc", "spontaneous")
+        and item.payload.get("name")
+    )
     if not used_names:
         return [], []
     confirmations = promote_staged_director_npc_profile(
@@ -116,10 +109,7 @@ def prepare_used_npc_profiles(
         turn_index=turn_index,
         stores=stores,
         used_names=used_names,
-        appeared_names=appeared_names,
     )
-    stage = getattr(pending, "director_stage", None)
-    materials = stage.materials if stage else []
     has_spontaneous = any(
         item.kind == "npc" and item.payload.get("source") == "spontaneous"
         and normalize_compact_key(item.payload.get("name", "")) in used_names
@@ -186,16 +176,10 @@ def ensure_director_npc_profile(
     turn_index: int,
     stores,
     disclosure_level=None,
-    appeared: bool | None = None,
 ) -> DirectorNPCConfirmation | None:
     with stores.director_npc as director_store, stores.npc_profile as npc_store:
         draft = director_store.get_by_id(draft_id)
         if draft is None or draft.status == "retired":
-            return None
-        # Authored opening-preset drafts are waiting backstage: a mention is
-        # not enough to establish them in the player world. Only a trusted
-        # writer receipt that records an actual appearance may promote them.
-        if draft.authored_prepared and appeared is not True:
             return None
         existing = (
             npc_store.get_by_source_director_npc_id(draft.draft_id)

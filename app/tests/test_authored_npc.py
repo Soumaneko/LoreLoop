@@ -10,22 +10,11 @@ from app.domain.npc_profile.schemas import NPCProfile
 from app.domain.scene_facts.schemas import SceneFactSet
 from app.domain.scene_writer.schemas import NPCUsage, SceneWriterResult
 from app.graph import confirmation_nodes
-from app.graph.confirmation_helpers import (
-    prepare_used_npc_profiles,
-    promote_staged_director_npc_profile,
-)
+from app.graph.confirmation_helpers import prepare_used_npc_profiles
 from app.graph.confirmation_state import ConfirmationState
 from app.runtime.paths import CampaignPaths
 from app.runtime.uow import CampaignUnitOfWork
 from app.tests.factories.director import make_current_state, make_director_npc
-
-
-def _draft(*, authored_prepared: bool):
-    return make_director_npc().model_copy(
-        update={
-            "authored_prepared": authored_prepared,
-        }
-    )
 
 
 def _material(draft, view_mode="face_to_face"):
@@ -44,38 +33,31 @@ def _material(draft, view_mode="face_to_face"):
 def _scene_result(
     scene_text: str,
     *,
-    presence: Literal["appeared", "mentioned_only"],
+    presence: Literal["appeared", "mentioned_only"] | None,
+    director_usages: list[str],
 ):
     return SceneWriterResult(
         scene_text=scene_text,
         npc_usages=[NPCUsage(
-            name="林澈",
-            surfaces=["医生"],
-            presence=presence,
-        )],
+            name="林澈", surfaces=["医生"], presence=presence,
+        )] if presence else [],
+        director_usages=director_usages,
         npc_usages_text_hash=hashlib.sha256(
             scene_text.encode("utf-8")
         ).hexdigest(),
     )
 
 
-def _prepare(
-    tmp_path,
-    draft,
-    *,
-    presence: Literal["appeared", "mentioned_only"],
-    scene_text: str,
-):
+def _prepare(tmp_path, draft, material, scene_result, scene_text):
     stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
     with stores.director_npc as store:
         store.save(draft)
     pending = SimpleNamespace(
         director_stage=DirectorStageResult(
             reasoning="安排候场人物登场。",
-            materials=[_material(draft)],
+            materials=[material],
         )
     )
-    scene_result = _scene_result(scene_text, presence=presence)
     prepared_ids, drafts = prepare_used_npc_profiles(
         pending,
         scene_result=scene_result,
@@ -101,24 +83,36 @@ def test_legacy_npc_records_load_without_authored_relations():
         assert "authored_relations" not in loaded.model_dump(mode="json")
 
 
+def test_legacy_prepared_flag_is_discarded():
+    draft = make_director_npc()
+    for model in (draft, draft.private_view()):
+        data = model.model_dump(mode="json")
+        assert "authored_prepared" not in data
+        for flag in (True, False):
+            loaded = type(model).model_validate({**data, "authored_prepared": flag})
+            assert loaded.model_dump(mode="json") == data
+
+
 @pytest.mark.parametrize(
-    "authored_prepared,presence,expected",
+    "presence,used_material,expected",
     [
-        (True, "appeared", True),
-        (True, "mentioned_only", False),
-        (False, "mentioned_only", True),
+        ("appeared", True, True),
+        ("mentioned_only", False, True),
+        (None, True, True),
+        (None, False, False),
     ],
 )
-def test_authored_prepared_promotion_requires_appeared_receipt(
-    tmp_path, authored_prepared, presence, expected,
+def test_prepared_npc_promotes_on_either_receipt(
+    tmp_path, presence, used_material, expected,
 ):
-    draft = _draft(authored_prepared=authored_prepared)
-    scene_text = "林澈走进屋内，在桌边坐下。"
+    draft = make_director_npc()
+    scene_text = "林澈走进屋内。" if presence != "mentioned_only" else "有人提起林澈。"
+    result = _scene_result(
+        scene_text, presence=presence,
+        director_usages=[draft.draft_id] if used_material else [],
+    )
     stores, prepared_ids, drafts = _prepare(
-        tmp_path,
-        draft,
-        presence=presence,
-        scene_text=scene_text,
+        tmp_path, draft, _material(draft), result, scene_text,
     )
 
     with stores.npc_profile as store:
@@ -134,30 +128,13 @@ def test_authored_prepared_promotion_requires_appeared_receipt(
 
 
 def test_edited_text_neither_promotes_nor_creates_duplicate_profile(tmp_path):
-    draft = _draft(authored_prepared=True)
-    stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
-    with stores.director_npc as store:
-        store.save(draft)
-    pending = SimpleNamespace(
-        director_stage=DirectorStageResult(
-            reasoning="安排候场人物登场。",
-            materials=[_material(draft)],
-        )
-    )
-    original_text = "林澈走进屋内。"
+    draft = make_director_npc()
     edited_text = "有人提起林澈，但没有人进屋。"
-    scene_result = _scene_result(original_text, presence="appeared")
-
-    prepared_ids, drafts = prepare_used_npc_profiles(
-        pending,
-        scene_result=scene_result,
-        scene_text=edited_text,
-        turn_index=3,
-        scene_id="scene_001",
-        trace_id="trace-authored-edited",
-        stores=stores,
-        gateway_factory=lambda: None,
-        core_memory=CoreMemory(items=[]),
+    scene_result = _scene_result(
+        "林澈走进屋内。", presence="appeared", director_usages=[draft.draft_id],
+    )
+    stores, prepared_ids, drafts = _prepare(
+        tmp_path, draft, _material(draft), scene_result, edited_text,
     )
 
     assert prepared_ids == []
@@ -194,25 +171,14 @@ def test_edited_text_neither_promotes_nor_creates_duplicate_profile(tmp_path):
         assert saved is not None and saved.status == "prepared"
 
 
-def test_promotion_helper_without_appearance_evidence_keeps_authored_draft(
-    tmp_path,
-):
-    draft = _draft(authored_prepared=True)
-    stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
-    with stores.director_npc as store:
-        store.save(draft)
-    pending = SimpleNamespace(
-        director_stage=DirectorStageResult(
-            reasoning="候选登场。",
-            materials=[_material(draft)],
-        )
+def test_event_receipt_alone_does_not_promote_actors(tmp_path):
+    draft = make_director_npc()
+    event = DirectorStageMaterial(
+        kind="event", resource_id="event_1", payload={"actors": [draft.name]},
     )
-
-    assert promote_staged_director_npc_profile(
-        pending,
-        turn_index=3,
-        stores=stores,
-        used_names={"林澈"},
-    ) == []
+    result = _scene_result(
+        "诊所门前排起长队。", presence=None, director_usages=[event.resource_id],
+    )
+    stores, _, _ = _prepare(tmp_path, draft, event, result, result.scene_text)
     with stores.npc_profile as store:
         assert store.list_all() == []

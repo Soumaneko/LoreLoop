@@ -1138,7 +1138,7 @@ NPC Profiles separate:
 - Director-only motivation, secret, behavior, provenance, and note fields.
 
 Ordinary public extraction and updates are grounded in Scene Facts. Composer's
-`npc_usages` supplies the complete used-person roster, archive names, in-prose
+`npc_usages` supplies the Scene Facts roster, archive names, in-prose
 surfaces and `appeared`/`mentioned_only` presence. Confirmation preparation first
 promotes used prepared drafts and backfills used spontaneous cards. Existing
 profiles are read without rebuilding them.
@@ -1635,17 +1635,23 @@ workflow, creating an independent draft or a new Event actor always requires one
 resolved Setting.
 
 Generation observes and may stage only `prepared` drafts. Confirmation preparation
-uses the selected Composer result's `npc_usages` before Scene Facts extraction.
-Both `appeared` and `mentioned_only` qualify: used prepared drafts (including event
-actors) become `introduced` and receive an NPCProfile; used spontaneous cards are
-backfilled at the same stage. Existing profiles are preserved, unmatched names
-and unused materials do not create profiles. Draft promotion retains the selected
-initial disclosure level (event actors use `face_to_face`). These writes share the
-confirmation transaction and rollback cache policy. An authored prepared NPC
-needs an `appeared` receipt and retains authored aliases on promotion.
-A receipt is usable only when
-its source text hash matches the accepted text; edited prose and legacy results
-without a source hash skip this automatic creation step and still confirm normally.
+combines two receipts from the selected Composer result before Scene Facts
+extraction. Both require a source hash matching the accepted prose. Edited
+prose and legacy results without a hash skip automatic creation.
+
+- `npc_usages` supplies archive names for both `appeared` and `mentioned_only`.
+- `director_usages` adds names from matching NPC material IDs in the selected
+  stage, limited to `director_npc` and `spontaneous` cards. An event receipt
+  alone cannot promote its actors. Event-only actors require a name in
+  `npc_usages`.
+
+The union of normalized names drives only draft promotion and spontaneous
+backfill. Preset and generated drafts follow the same rule. Used drafts become
+`introduced` and retain their aliases in the new NPCProfile. Initial disclosure
+follows the card's `view_mode` (event-only actors use `face_to_face`). Existing
+profiles are preserved. These writes share the confirmation transaction and
+rollback cache policy.
+
 The staged NPC is not pre-added to CurrentState participants: whether the
 character is actually present is decided by the normal StateUpdater from the
 confirmed prose's scene-ending snapshot, so a Director NPC that is merely
@@ -1760,10 +1766,10 @@ parsing remains in place. Records travel with `SceneWriterResult` and
 pending variants; a program-generated text hash identifies their source prose.
 Older saved results default to an empty list. Confirmation preparation consumes
 these records for draft promotion and spontaneous backfill, with identical
-creation eligibility for `appeared` and `mentioned_only`. All downstream identity
-and evidence projections now use the same valid usage roster, including already
-formal NPCs. Facts, state and summary projections carry that identity into later
-event review and Director observation.
+creation eligibility for `appeared` and `mentioned_only`. Downstream identity
+and evidence projections use the original valid `npc_usages` roster. Material
+IDs supply no presence or surfaces. Facts, state and summary projections carry
+that identity into later event review and Director observation.
 
 Composer also emits `director_usages` after `npc_usages`: a list of input Director material `resource_id` strings actually used in
 the prose. Partial use counts as use, each resource appears once, and no use
@@ -1772,9 +1778,9 @@ for identifying unused resources. Resource association accuracy is assessed offl
 The records travel with `SceneWriterResult` and pending variants, defaulting to
 an empty list for older saves. `director_usages_for_text` uses the existing
 `npc_usages_text_hash` as the shared source-prose hash, returning no records for
-edited or unbound text. Confirmation uses these receipts for deterministic Hook
-consumption as described in section 14. Event contact, resolution, and expiry
-are still handled by the existing reviewers.
+edited or unbound text. Confirmation uses these receipts for NPC promotion,
+spontaneous backfill and deterministic Hook consumption (section 14). Event
+contact, resolution, and expiry are still handled by the existing reviewers.
 
 Rephrase reruns the entire Composer with the saved authoritative context; prior
 resolution facts, events, and prose are not frozen as an intermediate contract.
