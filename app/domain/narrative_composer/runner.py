@@ -91,24 +91,39 @@ def composer_context_input(
         item.model_dump(mode="json") if hasattr(item, "model_dump") else item
         for item in context.action_judgments
     ]
+    if context.retrieved_context is not None:
+        retrieved_data = context.retrieved_context.model_dump(mode="json", exclude_none=True)
+        context_facts_json = json.dumps(retrieved_data, ensure_ascii=False, indent=2)
+        world_settings_json = json.dumps(
+            retrieved_data.get("world_settings", []), ensure_ascii=False, indent=2,
+        )
+        confirmed_history_excerpts_json = json.dumps(
+            retrieved_data.get("confirmed_history_excerpts", []), ensure_ascii=False, indent=2,
+        )
+        active_continuity_json = json.dumps(
+            retrieved_data.get("active_continuity", []), ensure_ascii=False, indent=2,
+        )
+    else:
+        context_facts_json = project_context_facts(context.context_facts)
+        world_settings_json = "[]"
+        confirmed_history_excerpts_json = context_facts_json
+        active_continuity_json = "[]"
     return {
         "turn_index": turn_index,
         "core_memory_json": context.core_memory.model_dump_json(indent=2),
         "current_state_json": project_current_state(context.current_state),
         "user_input": context.user_input,
         "action_judgments_json": json.dumps(judgments_data, ensure_ascii=False, indent=2),
-        "context_facts_json": (
-            context.retrieved_context.model_dump_json(indent=2, exclude_none=True)
-            if context.retrieved_context is not None
-            else project_context_facts(context.context_facts)
-        ),
+        "context_facts_json": context_facts_json,
+        "world_settings_json": world_settings_json,
+        "confirmed_history_excerpts_json": confirmed_history_excerpts_json,
+        "active_continuity_json": active_continuity_json,
         "npc_profiles_json": project_npc_profiles(context.npc_profiles),
         "director_stage_json": json.dumps(
-            (
-                context.director_stage.model_dump(mode="json")
-                if context.director_stage is not None
-                else None
-            ),
+            [
+                material.model_dump(mode="json", include={"kind", "resource_id", "payload"})
+                for material in context.director_stage.materials
+            ] if context.director_stage else [],
             ensure_ascii=False,
             indent=2,
         ),

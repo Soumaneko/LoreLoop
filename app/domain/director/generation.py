@@ -104,11 +104,7 @@ class DirectorGenerationExecutor:
             register_skill(
                 service,
                 "trigger_event",
-                handler=lambda args, guidance=None: _trigger_event(
-                    event_store,
-                    args,
-                    guidance=guidance,
-                ),
+                handler=lambda args, _: _trigger_event(event_store, args),
                 arguments_validator=lambda args: _trigger_event_actors(
                     _get_staged_event(event_store, args.event_id), args.actors,
                 ),
@@ -121,11 +117,7 @@ class DirectorGenerationExecutor:
         register_skill(
             service,
             "introduce_npc",
-            handler=lambda args, guidance=None: _introduce_npc(
-                director_npc_store,
-                args,
-                guidance=guidance,
-            ),
+            handler=lambda args, _: _introduce_npc(director_npc_store, args),
             arguments_validator=lambda args: _validate_introduce_npc(
                 args,
                 director_npc_store,
@@ -142,10 +134,9 @@ class DirectorGenerationExecutor:
             register_skill(
                 service,
                 "reveal_npc_secret",
-                handler=lambda args, guidance=None: _reveal_npc_secret(
+                handler=lambda args, _: _reveal_npc_secret(
                     npc_profile_store,
                     args,
-                    guidance=guidance,
                     candidate_ids=secret_candidate_ids,
                 ),
                 arguments_validator=lambda args: _get_secret_candidate(
@@ -154,6 +145,14 @@ class DirectorGenerationExecutor:
                     candidate_ids=secret_candidate_ids,
                 ),
             )
+        setting_names_by_id = (
+            {
+                setting.setting_id: setting.name
+                for setting in uow.world_setting.list_all()
+            }
+            if any(npc.source_setting_ids for npc in director_npcs)
+            else {}
+        )
         observation = DirectorObservation(
             phase="generation",
             turn_index=self._turn_index,
@@ -172,20 +171,11 @@ class DirectorGenerationExecutor:
                     for event in events
                 ],
                 "drafts": [
-                    {
-                        "npc_id": npc.draft_id,
-                        "source": "director_npc",
-                        **npc.private_view().model_dump(mode="json"),
-                    }
+                    _draft_selection_card(npc, setting_names_by_id)
                     for npc in director_npcs
                 ],
                 "npcs": [
-                    {
-                        "npc_id": profile.npc_id,
-                        "source": "npc_profile",
-                        **profile.director_view().model_dump(mode="json"),
-                        "disclosure_level": profile.scene_disclosure_level(present_npc_ids),
-                    }
+                    _npc_observation_card(profile, present_npc_ids)
                     for profile in selected_npc_profiles
                 ],
             },
@@ -227,11 +217,39 @@ class DirectorGenerationExecutor:
             decision,
         )
 
+
+def _draft_selection_card(npc, setting_names_by_id: dict[str, str]) -> dict:
+    return {
+        "npc_id": npc.draft_id,
+        "source": "director_npc",
+        "name": npc.name,
+        "role": npc.role,
+        "faction": npc.faction,
+        "source_setting_names": [
+            setting_names_by_id[setting_id]
+            for setting_id in npc.source_setting_ids if setting_id in setting_names_by_id
+        ],
+        "core_motivation": npc.core_motivation,
+    }
+
+
+def _npc_observation_card(profile: NPCProfile, present_npc_ids: set[str]) -> dict:
+    card = {
+        "npc_id": profile.npc_id,
+        "source": "npc_profile",
+        "name": profile.name,
+        "role": profile.role,
+        "last_known_location": profile.last_known_location,
+        "disclosure_level": profile.scene_disclosure_level(present_npc_ids),
+    }
+    if _has_unrevealed_secret(profile):
+        card["hidden_secret"] = profile.hidden_secret
+    return card
+
+
 def _trigger_event(
     store,
     args: TriggerEventArguments,
-    *,
-    guidance: str | None,
 ) -> DirectorStageMaterial:
     event = _get_staged_event(store, args.event_id)
     payload = composer_event_view(event)
@@ -242,7 +260,6 @@ def _trigger_event(
     return DirectorStageMaterial(
         kind="event",
         resource_id=event.event_id,
-        guidance=_require_generation_guidance(guidance),
         payload=payload,
     )
 
@@ -250,8 +267,6 @@ def _trigger_event(
 def _introduce_npc(
     director_npc_store,
     args: IntroduceNPCArguments,
-    *,
-    guidance: str | None,
 ) -> DirectorStageMaterial:
     clean_id = args.npc_id.strip() if args.npc_id and args.npc_id.strip() else None
     if clean_id:
@@ -294,7 +309,6 @@ def _introduce_npc(
     return DirectorStageMaterial(
         kind="npc",
         resource_id=resource_id,
-        guidance=_require_generation_guidance(guidance),
         payload=payload,
     )
 
@@ -303,7 +317,6 @@ def _reveal_npc_secret(
     npc_profile_store,
     args: RevealNPCSecretArguments,
     *,
-    guidance: str | None,
     candidate_ids: set[str],
 ) -> DirectorStageMaterial:
     profile = _get_secret_candidate(
@@ -317,7 +330,6 @@ def _reveal_npc_secret(
     return DirectorStageMaterial(
         kind="npc",
         resource_id=profile.npc_id,
-        guidance=_require_generation_guidance(guidance),
         payload=payload,
     )
 
@@ -336,13 +348,6 @@ def _trigger_event_actors(event, requested_names: list[str]):
             f"use event actor names: {[actor.name for actor in cast]!r}"
         )
     return [actor for actor in cast if normalize_compact_key(actor.name) in wanted]
-
-
-def _require_generation_guidance(guidance: str | None) -> str:
-    clean = str(guidance or "").strip()
-    if not clean:
-        raise DirectorRequestRejected("generation director skills require guidance")
-    return clean
 
 
 def _get_staged_event(store, event_id: str):

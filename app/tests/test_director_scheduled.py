@@ -52,7 +52,6 @@ def test_collect_scheduled_npcs_resolves_trigger_event_actor_refs(tmp_path):
     by_name = {entry.name: entry for entry in scheduled}
     assert set(by_name) == {"萨缪尔·灰潮", "特雷弗·石巷", "巷口乞儿"}
     assert all(entry.source == "trigger_event" for entry in scheduled)
-    assert all(entry.guidance == "萨缪尔与特雷弗同时逼近。" for entry in scheduled)
     assert by_name["萨缪尔·灰潮"].npc_id == profile_id
     assert by_name["萨缪尔·灰潮"].profile is not None
     assert by_name["特雷弗·石巷"].draft_id == draft.draft_id

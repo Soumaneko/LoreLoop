@@ -224,14 +224,7 @@ def test_length_policy_entry(
     )
 
 
-@pytest.mark.parametrize(
-    "guidance",
-    [
-        "让人物自然进入场景。",
-        {"name": "阿岚", "purpose": "引入人物", "description": "补充细节"},
-    ],
-)
-def test_spontaneous_npc_accept_limit_retries_for_every_guidance_shape(guidance):
+def test_spontaneous_npc_accept_limit_retries():
     service = DirectorSkillService()
     service.register(
         name="introduce_npc",
@@ -259,7 +252,6 @@ def test_spontaneous_npc_accept_limit_retries_for_every_guidance_shape(guidance)
                     },
                     "view_mode": "face_to_face",
                 },
-                "guidance": guidance,
             }],
         }, ensure_ascii=False)
 
@@ -306,7 +298,6 @@ def test_spontaneous_ability_description_retries_then_truncates():
                     },
                     "view_mode": "face_to_face",
                 },
-                "guidance": "让人物自然进入场景。",
             }],
         }, ensure_ascii=False)
 

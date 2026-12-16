@@ -15,7 +15,6 @@ class ScheduledNpc:
     role: str | None
     appearance: str | None
     personality_trait: str | None
-    guidance: str
     source: str
     npc_id: str | None = None
     draft_id: str | None = None
@@ -102,7 +101,6 @@ def collect_scheduled_npcs(materials, npc_store, director_npc_store) -> list[Sch
                     role=profile.role if profile is not None else None,
                     appearance=profile.appearance if profile is not None else None,
                     personality_trait=profile.personality_trait if profile is not None else None,
-                    guidance=material.guidance,
                     source="trigger_event",
                     npc_id=profile.npc_id if profile is not None else None,
                     draft_id=profile.source_director_npc_id if profile is not None else None,
@@ -119,7 +117,6 @@ def collect_scheduled_npcs(materials, npc_store, director_npc_store) -> list[Sch
                     role=payload.get("role") or None,
                     appearance=payload.get("appearance") or None,
                     personality_trait=payload.get("personality_trait") or None,
-                    guidance=material.guidance,
                     source=source,
                     npc_id=None,
                     draft_id=(
@@ -137,7 +134,6 @@ def collect_scheduled_npcs(materials, npc_store, director_npc_store) -> list[Sch
                     role=profile.role,
                     appearance=profile.appearance,
                     personality_trait=profile.personality_trait,
-                    guidance=material.guidance,
                     source="upgrade_disclosure",
                     npc_id=profile.npc_id,
                     profile=profile,

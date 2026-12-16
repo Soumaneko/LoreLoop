@@ -463,6 +463,8 @@ def test_composer_receives_only_active_event_projection(tmp_path, monkeypatch):
             updated_turn=1,
         )
 
+    from app.domain.director.schemas import DirectorStageResult
+
     active = make_event("暗巷交易", stage="active")
     staged = make_event("未切入的传闻", stage="staged")
     resolved = make_event("已经结束", stage="resolved")
@@ -481,20 +483,14 @@ def test_composer_receives_only_active_event_projection(tmp_path, monkeypatch):
             "current_state": make_default_state(),
             "action_judgments": [],
             "retrieved_context": RetrievedContext(),
+            "director_stage": DirectorStageResult(reasoning="后台判断不能出现在正文输入。"),
         })
 
+    assert json.loads(inputs["director_stage_json"]) == []
     projected = json.loads(inputs["active_events_json"])
     assert [event["event_id"] for event in projected] == [active.event_id]
-    projected_event = projected[0]
-    assert {
-        "event_id", "title", "subject", "conflict_core", "active_obstacles",
-        "current_situation", "player_rewards", "actors",
-    } <= set(projected_event)
-    assert projected_event["player_rewards"] == "取得夹层里的通行印签。"
-    assert {
-        "location", "resolution_criteria", "failure_or_ignore_impact",
-        "deadline_clock",
-    }.isdisjoint(projected_event)
+    assert projected[0]["location"] == active.location
+    assert projected[0]["dm_background"]["active_obstacles"] == active.active_obstacles
 
 
 @pytest.mark.parametrize("actor_storage", ["profiles", "prepared-drafts"])
@@ -621,6 +617,12 @@ def test_composer_schedules_trigger_event_actor_refs(
     before_state = state["current_state"].model_dump()
     generation_nodes.compose_narrative_node(state)
 
+    from app.domain.narrative_composer.runner import composer_context_input
+
+    inputs = composer_context_input(captured["context"], (), 2)
+    material, = json.loads(inputs["director_stage_json"])
+    assert "guidance" not in material
+    assert material["resource_id"] == "event_trigger"
     by_name = {
         profile.name: profile
         for profile in captured["context"].npc_profiles

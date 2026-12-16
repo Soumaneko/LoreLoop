@@ -15,7 +15,8 @@ from app.tests.factories.director import (
 )
 
 
-def test_generation_director_no_longer_observes_settings(tmp_path):
+def test_generation_director_sees_only_retrieved_setting_summaries(tmp_path):
+    from app.domain.context_facts.schemas import RetrievedContext
     from app.domain.world_setting import WorldSetting
 
     stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
@@ -45,7 +46,10 @@ def test_generation_director_no_longer_observes_settings(tmp_path):
         core_memory=CoreMemory(items=[]),
         current_state=make_current_state(),
         user_input="观察港口。",
-        context_facts=[],
+        context_facts=RetrievedContext(
+            confirmed_history_excerpts=[{"evidence_id": "e1", "turn_index": 1, "text": "历史原文"}],
+            world_settings=[setting.model_dump(include={"setting_id", "kind", "name", "summary", "public_facts"})],
+        ),
         recent_summaries=[],
         turn_index=3,
         trace_id="generation-director",
@@ -56,31 +60,29 @@ def test_generation_director_no_longer_observes_settings(tmp_path):
         gateway.input_data[0]["director_observation_json"]
     )
     assert "settings" not in observation["resources"]
+    facts = observation["context_facts"]
+    assert "confirmed_history_excerpts" not in facts
+    summary, = facts["world_settings"]
+    assert summary["summary"] == setting.summary
+    assert "public_facts" not in summary
 
 
+def test_generation_expands_draft_only_after_selection(tmp_path):
+    from app.domain.world_setting import WorldSetting
 
-
-def test_generation_observation_npcs_carry_disclosure_level(tmp_path):
     stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
-    with stores.npc_profile as store:
-        profile_id = store.upsert(NPCProfile(
-            name="顾晚棠",
-            role="阁主",
-            core_motivation="查明失窃真相。",
-            hidden_secret="暗中资助商会。",
-            disclosure_level="face_to_face",
-        ))
-        selected_profile = store.get_by_id(profile_id)
-    prepared = make_director_npc().model_copy(
-        update={"draft_id": "director_npc_plain_draft"}
+    town = WorldSetting(
+        kind="location", name="临江镇", summary="沿江商埠。",
+        public_facts=["镇上设有渡口。"], created_turn=1,
     )
+    stores.world_setting.save(town)
+    prepared = make_director_npc().model_copy(update={"source_setting_ids": [town.setting_id]})
     with stores.director_npc as store:
         store.save(prepared)
     gateway = ScriptedDirectorGateway(
         decision={"reasoning": "安排林澈交心。", "requests": [{
             "request_id": "intro", "skill": "introduce_npc",
             "arguments": {"npc_id": prepared.draft_id, "view_mode": "intimate"},
-            "guidance": "林澈愿意说出过去的秘密。",
         }]},
     )
 
@@ -94,29 +96,22 @@ def test_generation_observation_npcs_carry_disclosure_level(tmp_path):
         recent_summaries=[],
         turn_index=3,
         trace_id="generation-director",
-        npc_profiles=[selected_profile],
+        npc_profiles=[],
     )
 
     observation = json.loads(
         gateway.input_data[0]["director_observation_json"]
     )
-    resources = observation["resources"]
-    profiles = {
-        item["npc_id"]: item for item in resources["npcs"]
-    }
-    assert profiles[profile_id]["disclosure_level"] == "face_to_face"
-    assert profiles[profile_id]["source"] == "npc_profile"
-    assert all("disclosure_level" not in item for item in resources["drafts"])
-    assert all(item.get("source") == "director_npc" for item in resources["drafts"])
+    card, = observation["resources"]["drafts"]
+    assert card["npc_id"] == prepared.draft_id
+    assert card["source"] == "director_npc"
+    assert card["source_setting_names"] == [town.name]
+    assert card["core_motivation"] == prepared.core_motivation
+    assert {"hidden_secret", "appearance", "known_abilities", "disclosure_level"}.isdisjoint(card)
     material, = stage.materials
     assert material.payload["view_mode"] == "intimate"
     assert material.payload["hidden_secret"] == prepared.hidden_secret
-
-
-
-
-
-
+    assert material.payload["appearance"] == prepared.appearance
 
 
 def test_introduce_npc_rejects_regular_profiles(tmp_path):
@@ -141,7 +136,6 @@ def test_introduce_npc_rejects_regular_profiles(tmp_path):
                         "npc_id": profile_id,
                         "view_mode": "remote",
                     },
-                    "guidance": "通过转述体现人物。",
                 }
             ],
         }
@@ -191,7 +185,6 @@ def test_generation_director_introduce_spontaneous_npc_success(tmp_path):
                     },
                     "view_mode": "face_to_face",
                 },
-                "guidance": "主角询问矿石或兵器时，他态度冷淡，自顾自打铁。",
             }],
         },
     )
@@ -213,7 +206,6 @@ def test_generation_director_introduce_spontaneous_npc_success(tmp_path):
     material = stage.materials[0]
     assert material.kind == "npc"
     assert material.resource_id.startswith("spontaneous_npc_")
-    assert material.guidance == "主角询问矿石或兵器时，他态度冷淡，自顾自打铁。"
     assert material.payload["source"] == "spontaneous"
     assert material.payload["name"] == "严铁匠"
     assert material.payload["role"] == "陷空山脚下的铸灵匠人"
@@ -249,7 +241,6 @@ def test_generation_director_introduce_spontaneous_npc_name_collision_rejected(t
                     },
                     "view_mode": "face_to_face",
                 },
-                "guidance": "出现并打招呼。",
             }],
         },
     )
@@ -360,7 +351,6 @@ def test_generation_trigger_event_material_carries_actor_refs(tmp_path):
                     "event_id": event.event_id,
                     "actors": ["萨缪尔·灰潮"],
                 },
-                "guidance": "萨缪尔从巷尾逼近，逼玩家表态。",
             }],
         },
     )
@@ -382,10 +372,8 @@ def test_generation_trigger_event_material_carries_actor_refs(tmp_path):
     material, = stage.materials
     assert material.kind == "event"
     assert material.resource_id == event.event_id
-    assert material.guidance == "萨缪尔从巷尾逼近，逼玩家表态。"
     assert material.payload["event_id"] == event.event_id
-    assert "location" not in material.payload
-    assert material.payload["player_rewards"] == "取得夹层里的通行印签。"
+    assert material.payload["location"] == event.location
     actor, = material.payload["actors"]
     assert actor["name"] == "萨缪尔·灰潮"
     assert actor["ref"] == {"kind": "npc", "resource_id": profile_id}
@@ -406,7 +394,6 @@ def test_generation_does_not_register_trigger_event_without_staged_event(tmp_pat
                     "event_id": event.event_id,
                     "actors": [],
                 },
-                "guidance": "重新切入。",
             }],
         },
     )

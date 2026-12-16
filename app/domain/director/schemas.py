@@ -22,7 +22,7 @@ GUIDANCE_NAME_ACCEPT_LIMIT = 25
 GUIDANCE_PURPOSE_HARD_LIMIT = 100
 GUIDANCE_PURPOSE_ACCEPT_LIMIT = 125
 GUIDANCE_PURPOSE_SOFT_LIMIT = 150
-#: 自由文本 guidance 的接收上限；生成期舞台材料与确认期新建演员输入共用。
+#: 自由文本 guidance 的接收上限；确认期使用。
 DIRECTOR_GUIDANCE_SOFT_LIMIT = 500
 
 
@@ -45,6 +45,11 @@ class DirectorObservation(BaseModel):
     @field_serializer("context_facts")
     def _serialize_context_facts(self, context: RetrievedContext | list[str]):
         if isinstance(context, RetrievedContext):
+            if self.phase == "generation":
+                return context.model_dump(exclude_none=True, exclude={
+                    "confirmed_history_excerpts": True,
+                    "world_settings": {"__all__": {"public_facts"}},
+                })
             return context.model_dump(exclude_none=True)
         return context
 
@@ -64,13 +69,13 @@ class DirectorGuidance(BaseModel):
     description: str = Field(min_length=1, max_length=150)
 
 
-#: Free-form direction text (events, stage direction) OR structured guidance
+#: Free-form direction text (events) OR structured guidance
 #: (character creation/enrichment). Pydantic disambiguates on shape.
 DirectorGuidanceInput = Annotated[
-    str | DirectorGuidance,
+    str | DirectorGuidance | None,
     Field(
         description=(
-            "自由文本方向（事件/舞台调度），或 {name, purpose, description} "
+            "自由文本方向（事件），或 {name, purpose, description} "
             "结构化人物指导（create_npc）。"
         )
     ),
@@ -83,7 +88,7 @@ class DirectorSkillRequest(BaseModel):
     request_id: str = Field(min_length=1, max_length=80)
     skill: str = Field(min_length=1, max_length=80)
     arguments: dict[str, Any] = Field(default_factory=dict)
-    guidance: DirectorGuidanceInput
+    guidance: DirectorGuidanceInput = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class DirectorDecisionBatch(BaseModel):
@@ -123,7 +128,7 @@ class DirectorSkillRequestWire(BaseModel):
     request_id: str = Field(min_length=1, max_length=80)
     skill: str = Field(min_length=1, max_length=80)
     arguments: dict[str, Any] = Field(default_factory=dict)
-    guidance: str | DirectorGuidanceWire
+    guidance: str | DirectorGuidanceWire | None = None
 
 
 class DirectorDecisionBatchLoose(BaseModel):
@@ -169,7 +174,11 @@ class DirectorStageMaterial(BaseModel):
 
     kind: Literal["event", "npc"]
     resource_id: str = Field(min_length=1)
-    guidance: str = Field(min_length=1, max_length=DIRECTOR_GUIDANCE_SOFT_LIMIT)
+    # 保留旧待确认回合与冻结实验的原始材料，Composer 单独投影。
+    guidance: str | None = Field(
+        default=None, exclude_if=lambda v: v is None,
+        min_length=1, max_length=DIRECTOR_GUIDANCE_SOFT_LIMIT,
+    )
     payload: dict[str, Any]
 
     @field_validator("payload", mode="before")

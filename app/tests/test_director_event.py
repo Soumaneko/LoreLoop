@@ -283,15 +283,16 @@ def test_generation_view_separates_staged_location_from_active_resolution():
     assert "failure_or_ignore_impact" not in json.dumps(active, ensure_ascii=False)
 
 
-def test_composer_view_exposes_rewards_and_hides_location():
+def test_composer_view_separates_background_and_includes_location():
     event = _event()
     staged = composer_event_view(event)
-    assert "location" not in staged
-    assert staged["player_rewards"] == event.stakes_and_resolution.player_rewards
+    assert staged["current_situation"] == [fact.fact for fact in event.current_situation]
+    assert staged["dm_background"] == {
+        "conflict_core": event.conflict_core,
+        "active_obstacles": event.active_obstacles,
+        "player_rewards": event.stakes_and_resolution.player_rewards,
+    }
+    assert {"conflict_core", "active_obstacles", "player_rewards"}.isdisjoint(staged)
     assert "resolution_criteria" not in staged
     assert "failure_or_ignore_impact" not in staged
     assert "deadline_clock" not in staged
-
-    active = composer_event_view(event.model_copy(update={"stage": "active"}))
-    assert "location" not in active
-    assert active["active_obstacles"] == event.active_obstacles

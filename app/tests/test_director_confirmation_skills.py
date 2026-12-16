@@ -2,8 +2,6 @@ import pytest
 
 import json
 from pydantic import ValidationError
-from app.domain.director import DirectorSkillRequest
-from app.domain.director import DirectorSkillService
 from app.domain.core_memory import CoreMemory
 from app.domain.npc_profile.schemas import NPCProfile
 from app.domain.director.confirmation import DirectorConfirmationExecutor
@@ -11,9 +9,7 @@ from app.runtime.paths import CampaignPaths
 from app.runtime.uow import CampaignUnitOfWork
 from app.tests.factories.director import ScriptedDirectorGateway
 from app.tests.factories.director import make_current_state
-from app.tests.factories.director import make_decision_batch
 from app.tests.factories.director import make_event_selection_output
-from app.tests.factories.director_schemas import SkillEventSelectionArguments
 
 
 def _seed_event_setting(stores):
@@ -293,53 +289,6 @@ def test_wave_a_skips_only_requests_depending_on_a_failed_setting(tmp_path, monk
     assert draft.source_setting_ids == [setting.setting_id]
     assert executor.last_warnings[-1].code == "director_setting_creation_failed"
     assert "(faction)" in executor.last_warnings[-1].message
-
-
-def test_skill_guidance_flows_through_to_execution_handler():
-    service = DirectorSkillService()
-    seen_guidance: list[str | None] = []
-
-    def handle(arguments: SkillEventSelectionArguments, guidance: str | None = None):
-        seen_guidance.append(guidance)
-        return {"presented_event_id": arguments.event_id}
-
-    service.register(
-        name="trigger_event",
-        description="让已有事件进入本轮舞台。",
-        phases={"generation"},
-        mutates=False,
-        arguments_model=SkillEventSelectionArguments,
-        handler=handle,
-    )
-    batch = make_decision_batch(
-        reasoning="两个事件都与本轮行动直接相关。",
-        requests=[
-            DirectorSkillRequest(
-                request_id="request_1",
-                skill="trigger_event",
-                arguments={"event_id": "event_a"},
-                guidance="以压迫感为导向呈现该事件。",
-            ),
-            DirectorSkillRequest(
-                request_id="request_2",
-                skill="trigger_event",
-                arguments={"event_id": "event_b"},
-                guidance="以疏离感呈现该事件。",
-            ),
-        ],
-    )
-
-    result = service.execute_batch(batch, phase="generation")
-
-    assert seen_guidance == [
-        "以压迫感为导向呈现该事件。",
-        "以疏离感呈现该事件。",
-    ]
-    assert [execution.guidance for execution in result.executions] == [
-        "以压迫感为导向呈现该事件。",
-        "以疏离感呈现该事件。",
-    ]
-    assert result.executions[0].guidance == "以压迫感为导向呈现该事件。"
 
 
 def test_skill_guidance_is_forwarded_into_create_npc_prompt(tmp_path):

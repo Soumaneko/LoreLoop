@@ -72,7 +72,7 @@ def _guidance_ok(guidance) -> bool:
             and guidance.purpose.strip()
             and guidance.description.strip()
         )
-    return bool(str(guidance).strip())
+    return bool(guidance and guidance.strip())
 
 
 DirectorSkillHandler = Callable[[BaseModel, str | None], BaseModel | dict | DirectorSkillMutation | None]
@@ -162,7 +162,7 @@ class DirectorSkillService:
                     ensure_ascii=False,
                     sort_keys=True,
                 ),
-                _guidance_key(request.guidance),
+                _guidance_key(request.guidance) if phase == "confirmation" else None,
             )
             for request in batch.requests
         ]
@@ -181,7 +181,7 @@ class DirectorSkillService:
                 raise DirectorRequestRejected(
                     f"{problem}; available skills: {available}"
                 )
-            if not _guidance_ok(request.guidance):
+            if phase == "confirmation" and not _guidance_ok(request.guidance):
                 raise DirectorRequestRejected("director skills require guidance")
             request_counts[request.skill] = (
                 request_counts.get(request.skill, 0) + 1
@@ -221,7 +221,7 @@ class DirectorSkillService:
         def execute(request):
             raise_if_cancelled()
             try:
-                execution, mutation = self._execute_request(request, output_model)
+                execution, mutation = self._execute_request(request, output_model, phase)
             except (*DIRECTOR_MODEL_FAILURES, DirectorRequestRejected) as exc:
                 return None, None, DirectorWarning(
                     code="director_request_execution_failed",
@@ -252,12 +252,12 @@ class DirectorSkillService:
                 executions.append(execution)
         return DirectorSkillExecutionBatch(executions=executions)
 
-    def _execute_request(self, request, output_model):
+    def _execute_request(self, request, output_model, phase):
         registered = self._skills[request.skill]
         arguments = registered.arguments_model.model_validate(
             request.arguments
         )
-        guidance = _guidance_text(request.guidance)
+        guidance = _guidance_text(request.guidance) if phase == "confirmation" else None
         raw_output = registered.handler(arguments, guidance)
         mutation = None
         if isinstance(raw_output, DirectorSkillMutation):

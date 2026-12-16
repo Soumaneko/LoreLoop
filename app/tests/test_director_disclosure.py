@@ -125,7 +125,7 @@ def test_generation_director_reveals_only_eligible_npc_secrets(tmp_path):
     def request(profile):
         return {
             "request_id": "reveal", "skill": "reveal_npc_secret",
-            "arguments": {"npc_id": profile.npc_id}, "guidance": "谈及旧账时暗示秘密。",
+            "arguments": {"npc_id": profile.npc_id},
         }
 
     without_candidates = ScriptedDirectorGateway(decision={"reasoning": "没有可授权的秘密。"})
@@ -147,7 +147,12 @@ def test_generation_director_reveals_only_eligible_npc_secrets(tmp_path):
         "source": "reveal_npc_secret", "name": "林澈", "hidden_secret": "藏着旧账册。",
     }
     observed = json.loads(gateway.input_data[0]["director_observation_json"])
-    assert observed["resources"]["npcs"][0]["disclosure_level"] == "face_to_face"
+    cards = {card["npc_id"]: card for card in observed["resources"]["npcs"]}
+    assert cards[eligible.npc_id]["source"] == "npc_profile"
+    assert cards[eligible.npc_id]["disclosure_level"] == "face_to_face"
+    assert cards[eligible.npc_id]["hidden_secret"] == eligible.hidden_secret
+    assert "hidden_secret" not in cards[intimate.npc_id]
+    assert {"appearance", "known_abilities", "director_notes"}.isdisjoint(cards[eligible.npc_id])
     assert summarize_decision(decision, stores) == "揭露秘密「林澈」"
     assert collect_scheduled_npcs(stage.materials, stores.npc_profile, stores.director_npc) == []
     assert stores.npc_profile.get_by_id(eligible.npc_id).disclosure_level == "remote"

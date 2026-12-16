@@ -235,29 +235,22 @@ _CREATION_SETTING_RULES = {
 _DIRECTOR_SKILL_SPECS: tuple[DirectorSkillSpec, ...] = (
     DirectorSkillSpec(
         name="trigger_event",
-        description=(
-            "切入 staged 事件。只要主角未明显离开 location 的可触达范围，本轮就切入。"
-            "actors 仅选本轮出场的事件演员姓名。guidance 说明现场变化，保留主角的应对自由。"
-        ),
+        description="将 staged 事件推上台，actors 仅填本轮实际出场的事件演员姓名（可为 []）。",
         phases=_GENERATION,
         mutates=False,
         arguments_model=TriggerEventArguments,
-        prompt_rules={"trigger_event_rules": """\n\n事件切入规则：
-- 对照 `resources.events` 中 `staged` 事件的 `location` 与主角本轮所在地点及动向，按语义判断可触达范围，兼顾城镇周边与沿途遭遇，不要求地名完全一致。只要主角仍在范围内，就调用 `trigger_event`；仅当玩家明显离开该范围时才跳过。
-- `trigger_event` 的 `actors` 只填写本轮实际出场的事件演员姓名；空数组 `[]` 明确表示不安排任何演员入场。不得填写演员表之外或空白的姓名。
-- `guidance` 要结合玩家本轮真实输入、事件的 `conflict_core` 与 `current_situation`，写清本轮如何切入、现场如何推进出新一步动作或变数，保留主角的应对自由。"""},
+        prompt_rules={
+            "trigger_event_rules": """\n\n## 事件切入 trigger_event
+
+结合主角所在位置和本轮动向判断 `staged` 事件的 `location`。主角仍在发生地、周边或沿途可触达范围内，就把事件提供给 DM；已明显离开范围时跳过。由 DM 结合现场决定怎样演出。
+
+`actors` 只填本轮适合露面的事件演员姓名，无需安排演员时填 `[]`。`active` 事件已经交给 DM，无需再次提交。""",
+        },
         max_requests_per_batch=1,
     ),
     DirectorSkillSpec(
         name="introduce_npc",
-        description=(
-            "将一名新 NPC 首次引入本轮场景。适用场景：你规划该角色在场景中初次出现（登场或提及）。"
-            "优先使用 resources.drafts 中的 npc_id 起用准备好的草稿；"
-            "仅当 drafts 中无任何匹配当前场景的人物时，才允许使用 spontaneous 即兴提供轻量人物卡。"
-            "resources.npcs 中的已登场 NPC 禁止再引入。"
-            "view_mode 是该 NPC 首次披露授权：起用草稿时可选 remote/face_to_face/intimate；"
-            "即兴新建（spontaneous）必须且只能使用 face_to_face（初次当面接触）。"
-        ),
+        description="首次引入未登场的新 NPC（优先填 resources.drafts 的 npc_id；无匹配时才用 spontaneous）。",
         phases=_GENERATION,
         mutates=False,
         arguments_model=IntroduceNPCArguments,
@@ -269,29 +262,25 @@ _DIRECTOR_SKILL_SPECS: tuple[DirectorSkillSpec, ...] = (
             ("spontaneous", "known_abilities", "description"): 120,
         },
         prompt_rules={
-            "introduce_npc_rules": """\n\nNPC 引入与资源管理规则：
-- `resources.drafts`：尚未登场的 prepared 导演 NPC 草稿。
-  - Draft-First 优先法则：当本轮需要引入新 NPC 且 `resources.drafts` 中存在能匹配当前情境的草稿时，必须优先使用 `npc_id` 引入草稿！严禁弃用可用草稿而随意捏造同质化即兴角色。
-  - 标有 `authored_prepared` 的作者候场人物仅在适合实际登场时安排。调用 `introduce_npc` 时指导其如何入场，避免只在传闻里提及。
-  - 即兴新建：仅当 `resources.drafts` 为空，或现存草稿的身份/阵营完全无法匹配场景时，才允许填写 `spontaneous` 字段即兴提供轻量人物卡。
-  - `view_mode` 是该 NPC 首次披露授权：起用草稿时可选 `remote`/`face_to_face`/`intimate`；即兴新建（`spontaneous`）必须且只能使用 `face_to_face`（初次当面接触）。
-- `resources.npcs`：已登场的普通 NPC 档案（`source: "npc_profile"`），严禁对已登场 NPC 重复调用 `introduce_npc`；每条携带 `disclosure_level`（`remote` < `face_to_face` < `intimate`）。""",
+            "introduce_npc_rules": """\n\n## 人物引入 introduce_npc
+
+本轮需要尚未登场的人物时，先从 `resources.drafts` 中选择身份、动机和活动区域符合现场的人物，填写其 `npc_id`。已有档案或本轮事件已经安排的人物无需重复引入。没有合适人选且确实需要新人时，再用 `spontaneous` 补充轻量人物卡，保持已有物品的归属、位置和人物经历，不要把事件核心物品错安到外围路人身上。
+
+按实际接触选择 `view_mode`：`remote` 用于远观、传闻或间接接触；`face_to_face` 用于当面交流或直接交锋；`intimate` 会把该人物的 `hidden_secret` 完整且永久开放给 DM，仅用于足以直接触及私密真相的深入接触。即兴人物只用 `face_to_face`。""",
         },
     ),
     DirectorSkillSpec(
         name="reveal_npc_secret",
-        description=(
-            "向 Composer 揭露某位已有 NPC 档案中的 hidden_secret，"
-            "授权本回合及后续正文使用该秘密。"
-        ),
+        description="将已登场 NPC 尚未揭露的 hidden_secret 完整且永久开放给前台 DM。",
         phases=_GENERATION,
         mutates=False,
         arguments_model=RevealNPCSecretArguments,
         prompt_rules={
-            "reveal_npc_secret_rules": """\n\n`reveal_npc_secret` 专用于把已有 NPC 档案中的 `hidden_secret` 授权给本轮正文使用。
-- 适用时机：当剧情推进到该 NPC 的隐藏秘密适合松动、试探、逼问、交易或败露的关键节点时调用。
-- 面对追问或局势升级时，优先调用本技能消费角色已有的 `hidden_secret` 推动剧情，而不是在 `guidance` 中即兴编造后续或线索。
-- 在 `guidance` 中说明该秘密如何通过剧情自然流露，避免让正文生硬旁白全盘托出；没有合适时机时不要强行揭露。""",
+            "reveal_npc_secret_rules": """\n\n## 秘密放行 reveal_npc_secret
+
+调用本技能会把该人物的 `hidden_secret` 完整且永久开放给前台 DM（本回合及后续回合都会持续带出），它不是用来“稍微暗示一点破绽”的开关。
+
+只有当你判断本轮玩家的具体举动（追问、拆穿、交易、抓现行等）或局势变化，让 DM 确实可能需要动用这份秘密来演这一幕时，才放行对应的 `hidden_secret`；日常试探、旁听或仅需留悬念时不要调用。放行后由 DM 结合现场与检定决定如何处理。""",
         },
     ),
     DirectorSkillSpec(

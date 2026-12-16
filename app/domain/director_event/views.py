@@ -24,7 +24,12 @@ def generation_event_view(event: DirectorEvent) -> dict:
 
 def composer_event_view(event: DirectorEvent) -> dict:
     view = updater_event_view(event)
-    view["player_rewards"] = event.stakes_and_resolution.player_rewards
+    view["location"] = event.location
+    view["dm_background"] = {
+        "conflict_core": view.pop("conflict_core"),
+        "active_obstacles": view.pop("active_obstacles"),
+        "player_rewards": event.stakes_and_resolution.player_rewards,
+    }
     view["actors"] = [actor.name for actor in event.actors]
     view["current_situation"] = [fact.fact for fact in event.current_situation if fact.active]
     return view

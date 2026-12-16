@@ -124,6 +124,10 @@ def test_structured_guidance_forwards_name_purpose_and_discards_description():
         ],
     )
 
+    missing = batch.model_copy(deep=True)
+    missing.requests[0].guidance = None
+    with pytest.raises(ValueError, match="require guidance"):
+        service.validate_batch(missing, phase="confirmation")
     executed = service.execute_batch(batch, phase="confirmation")
 
     assert executed.executions[0].guidance == "林澈: 社区常驻的可靠医生。"
@@ -162,19 +166,20 @@ def test_director_agent_uses_registered_skill_and_validates_selection():
         trace_id="director-agent-test",
     )
 
+    assert result.requests[0].guidance is None
     assert result.requests[0].skill == "trigger_event"
     assert result.requests[0].arguments == {"event_id": "event_1"}
 
 
 @pytest.mark.parametrize("phase,available,rejected,historical,shown_rule,hidden_rule", [
     ("generation", ["introduce_npc", "reveal_npc_secret"], "trigger_event",
-     "create_event", "Draft-First 优先法则", "事件切入规则"),
+     "create_event", "## 人物引入 introduce_npc", "## 事件切入 trigger_event"),
     ("generation", ["trigger_event"], "create_event",
-     "maintain_event", "事件切入规则", "Draft-First 优先法则"),
+     "maintain_event", "## 事件切入 trigger_event", "## 人物引入 introduce_npc"),
     ("confirmation", ["create_npc"], "create_event",
      "trigger_event", "绝不用于正文已出场角色", "主动造物与局势推进"),
     ("confirmation", ["create_npc", "maintain_event"], "create_event",
-     "trigger_event", "绝不用于正文已出场角色", "Draft-First 优先法则"),
+     "trigger_event", "绝不用于正文已出场角色", "## 人物引入 introduce_npc"),
 ])
 def test_decision_prompt_and_retry_use_current_skill_registry(
     monkeypatch, phase, available, rejected, historical, shown_rule, hidden_rule,
@@ -209,10 +214,19 @@ def test_decision_prompt_and_retry_use_current_skill_registry(
     assert decide(observation).requests == []
 
     first, retry = prompts
-    schema, registered, recorded_history, _ = [
+    documents = [
         json.loads(document.split("```", 1)[0]) for document in first.split("```json\n")[1:]
     ]
-    field = schema["$defs"][DirectorSkillRequest.__name__]["properties"]["skill"]
+    if phase == "generation":
+        recorded_history, _, registered, schema = documents
+    else:
+        schema, registered, recorded_history, _ = documents
+    request = schema["$defs"][DirectorSkillRequest.__name__]
+    if phase == "generation":
+        assert "guidance" not in request["properties"]
+    else:
+        assert "guidance" in request["required"]
+    field = request["properties"]["skill"]
     assert field["enum"] == [spec["name"] for spec in registered] == available
     assert recorded_history == history
     assert shown_rule in first.split("# 输出 Schema", 1)[0]

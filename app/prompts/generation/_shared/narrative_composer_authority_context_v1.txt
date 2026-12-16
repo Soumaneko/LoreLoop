@@ -1,28 +1,53 @@
-第 {turn_index} 回合
+# 世界与主角设定
 
-世界与主角设定
+这些资料规定了世界的运行规则、主角的基本设定与你应遵循的叙事风格。
+
 {core_memory_json}
 
-当前状态
-{current_state_json}
+# DM 的幕后资料
 
-相关背景与往事
-{context_facts_json}
+以下资料仅供你主持游戏时使用。你可以据此安排人物的言行、环境的变化与事件的发展。
 
-人物资料（含人物自己的秘密）
+每个人物都有自己的经历、认知和立场。你知道的事情，他们未必知道。
+
+幕后资料即使没有直接出现在正文中，也可以充分发挥作用。
+
+## 世界背景
+{world_settings_json}
+
+## 人物档案
 {npc_profiles_json}
 
-导演提供的可选剧情素材
+## 本轮展开的幕后资料
 {director_stage_json}
 
-进行中的事件（player_rewards 是可能获得的回报）
+## 进行中的事件
 {active_events_json}
 
-最近已发生的场景
+# 玩家已经经历的故事与当前处境
+
+以下资料帮助你承接玩家至今的冒险经历。
+
+## 相关往事
+{confirmed_history_excerpts_json}
+
+## 尚在延续的事项
+{active_continuity_json}
+
+## 最近发生的场景
 {recent_scenes_json}
 
-玩家本回合的行动
+## 当前状态
+{current_state_json}
+
+# 本回合
+
+第 {turn_index} 回合
+
+## 玩家本回合的行动
 {user_input}
 
-行动检定（outcome_band 是每项行动已经确定的成败结果）
+## 行动检定
+outcome_band 是每项行动已经确定的成败结果。
+
 {action_judgments_json}

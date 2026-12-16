@@ -24,6 +24,7 @@ from .schemas import (
     DirectorGuidance,
     DirectorGuidanceWire,
     DirectorObservation,
+    DirectorPhase,
     DirectorSkillRequest,
     DirectorSkillRequestWire,
 )
@@ -117,7 +118,16 @@ class DirectorAgent:
                 ("requests", "guidance", "purpose"): GUIDANCE_PURPOSE_HARD_LIMIT,
             },
         ))
-        request_fields = output_schema["$defs"][DirectorSkillRequest.__name__]["properties"]
+        request_schema = output_schema["$defs"][DirectorSkillRequest.__name__]
+        request_fields = request_schema["properties"]
+        if observation.phase == "generation":
+            del request_fields["guidance"]
+            del output_schema["$defs"][DirectorGuidance.__name__]
+        else:
+            request_schema["required"].append("guidance")
+            guidance_schema = request_fields["guidance"]
+            guidance_schema.pop("default")
+            guidance_schema["anyOf"].remove({"type": "null"})
         request_fields["skill"]["enum"] = skill_names
 
         prompt_rules = dict.fromkeys(
@@ -179,7 +189,7 @@ class DirectorAgent:
             for index, raw in enumerate(output.requests):
                 try:
                     request, request_warnings, request_errors = (
-                        _parse_request_wire(raw, attempt=current_attempt)
+                        _parse_request_wire(raw, attempt=current_attempt, phase=observation.phase)
                     )
                 except ValidationError as exc:
                     retry_errors.append(f"request[{index}]: {exc}")
@@ -300,6 +310,7 @@ class DirectorAgent:
 def _parse_request_wire(
     raw: Any,
     *,
+    phase: DirectorPhase,
     attempt: int,
 ) -> tuple[DirectorSkillRequest | None, list[DirectorWarning], list[str]]:
     """Parse one request through the tolerant wire model with H/A/S rules.
@@ -316,6 +327,8 @@ def _parse_request_wire(
         for key in ("request_id", "skill"):
             if isinstance(raw.get(key), str):
                 raw[key] = raw[key].strip()
+        if phase == "generation":
+            raw.pop("guidance", None)
         guidance = raw.get("guidance")
         if isinstance(guidance, str):
             raw["guidance"] = guidance.strip()
@@ -328,7 +341,9 @@ def _parse_request_wire(
 
     # identifier / reference fields stay strict: no buffer, no truncation.
     guidance = wire.guidance
-    if isinstance(guidance, DirectorGuidanceWire):
+    if guidance is None:
+        domain_guidance = None
+    elif isinstance(guidance, DirectorGuidanceWire):
         name = guidance.name.strip()
         purpose = guidance.purpose.strip()
         description = guidance.description

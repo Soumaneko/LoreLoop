@@ -1357,15 +1357,16 @@ The common layer consists of:
 - `DirectorStageResult`: read-only materials admitted to composition.
 
 Generation and confirmation use separate Chinese decision prompts and trace task
-names. Every non-empty skill request requires request-level `guidance`; empty
-request batches are valid. Mutating skills cannot be registered for generation.
-The stage prompts insert Markdown rules from registered skill specs alongside
-shared rules. The display schema enumerates only currently registered skills,
+names. Confirmation requires request-level `guidance`. Generation omits it
+from the schema and discards it if supplied. Both allow empty batches.
+Mutating skills cannot be registered for generation.
+Each phase inserts Markdown rules from registered skills into its own prompt.
+The display schema enumerates only currently registered skills,
 and validation feedback lists them when rejecting an unavailable skill. The
 recent director log records original skill names from both phases.
 Free-text guidance is capped at 500 characters when parsing a decision, with a
-diagnostic on truncation. Generation materials and derived new-actor inputs use
-the same cap. Generation stage reasoning accepts the decision salvage limit of
+diagnostic on truncation. Derived new-actor inputs use the same cap.
+Generation stage reasoning accepts the decision salvage limit of
 750 characters.
 
 ### Recent Director Log
@@ -1407,11 +1408,14 @@ Generation exposes three read-only skills.
 - `reveal_npc_secret(npc_id)` for a selected profile with a nonblank secret
   whose disclosure level is below `intimate`.
 
-The observation includes player input, projected Action Judgments, CoreMemory,
-CurrentState, retrieved context, recent summaries/logs, staged and active
-Events, prepared Director NPC drafts, and selected NPC Profiles. NPC Profiles are
-the bounded union described in section 4 rather than
-the full store. Introduced Director NPCs are no longer observable as drafts; they
+The generation Director runs alongside adjudication and sees player input,
+CoreMemory, CurrentState, active continuity, public Setting summaries, recent
+summaries/logs, and staged and active Events. It skips history excerpts and
+detailed Setting facts. Draft cards give identity, role, faction, linked Setting
+names and motivation. Selected profiles (section 4) give identity, role, last
+location, disclosure level and only still-locked secrets. Full assets are
+projected at the authorized level after selection.
+Introduced Director NPCs are no longer observable as drafts; they
 remain visible through their promoted profiles.
 
 The generation Director compares a staged Event’s location with the protagonist’s
@@ -1426,7 +1430,6 @@ Each successful request produces one `DirectorStageMaterial`:
 ```text
 kind: event | npc
 resource_id
-guidance
 payload
 ```
 
@@ -1436,8 +1439,8 @@ continue to composition, and an empty material list is valid.
 The material schema accepts these two kinds. Resource references separately
 support Setting references for current Director operations.
 
-`guidance` tells Composer how to use the admitted material without deciding the
-protagonist's response or prewriting prose. For `introduce_npc`, the Agent selects
+Composer receives only the material list, including when reusing old pending
+turns. Reasoning stays backstage. For `introduce_npc`, the Agent selects
 a `view_mode` — `remote`
 (remote/indirect contact), `face_to_face` (in-person or combat), or `intimate`
 (deep exchange or mind-reading) — instead of picking individual fields. The
@@ -1600,10 +1603,11 @@ advances by the authored duration of 1–140 phases to derive the deadline.
 Generation is read-only. Trigger material uses the Event ID as its resource
 ID. Confirmation checks the accepted prose hash and Composer usage receipt
 before changing a staged Event to active, ahead of Director maintenance.
-Unused or edited-away material leaves the Event staged. Composer sees the
-conflict, obstacles, current facts, possible rewards and actors. Trigger guidance
-describes how the Event enters the scene. Location, resolution criteria, deadlines
-and the consequences of ignoring the Event stay backstage.
+Unused or edited-away material leaves the Event staged. Triggered and active
+Events give Composer their location, actors and current facts. `dm_background`
+groups the conflict, obstacles and possible rewards for DM simulation, separate
+from established facts and individual knowledge. Resolution criteria, deadlines
+and consequences of ignoring the Event stay backstage.
 
 After maintenance, due active Events go to one expiry review with the
 current summary and recent history. Continued involvement ends backstage
@@ -1736,7 +1740,7 @@ Its context contains:
 - CoreMemory and CurrentState;
 - retrieved context;
 - selected NPC disclosure views;
-- `DirectorStageResult` (which may contain no admitted material);
+- admitted Director materials (an empty list when none are selected);
 - active Events and admitted trigger material;
 - the most recent confirmed short-term scene.
 

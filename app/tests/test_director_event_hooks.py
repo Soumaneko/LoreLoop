@@ -120,7 +120,6 @@ def test_trigger_event_keeps_material_limits_and_actor_subset(tmp_path):
             "request_id": "evt_1",
             "skill": "trigger_event",
             "arguments": {"event_id": staged.event_id, "actors": ["顾晚棠"]},
-            "guidance": "传" * 501,
         }],
     })])
     stage, _decision = run_generation_director_agent(
@@ -132,7 +131,6 @@ def test_trigger_event_keeps_material_limits_and_actor_subset(tmp_path):
 
     material, = stage.materials
     assert stage.reasoning == "谋" * 750
-    assert material.guidance == "传" * 500
     assert material.kind == "event"
     assert material.resource_id == staged.event_id
     assert material.payload["event_id"] == staged.event_id
