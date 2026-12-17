@@ -2,21 +2,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-ActionType = Literal[
-    "move",
-    "observe",
-    "inspect_object",
-    "interact_object",
-    "speak",
-    "signal_ally",
-    "instruct_ally",
-    "hide_or_stealth",
-    "attack",
-    "defend",
-    "cast_or_use_power",
-    "wait",
-    "other",
-]
+ActionType = str  # Persisted actions may use legacy labels such as hide_or_stealth.
 
 ActionRiskLevel = Literal["low", "medium", "high"]
 
@@ -54,6 +40,10 @@ class AtomicAction(BaseModel):
     risk_level: ActionRiskLevel | None = None
 
 
+class ExtractedAction(AtomicAction):
+    action_type: str = Field(min_length=1, max_length=8, pattern=r"^\p{Han}+$")
+
+
 class Anchor(BaseModel):
     text: str
     normalized: str
@@ -77,7 +67,7 @@ class ActionExtractionResult(BaseModel):
         default_factory=list,
         max_length=8,
     )
-    atomic_actions: list[AtomicAction] = Field(default_factory=list)
+    atomic_actions: list[ExtractedAction] = Field(default_factory=list)
 
 
 class ActionExtractionResultLoose(BaseModel):

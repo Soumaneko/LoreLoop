@@ -323,7 +323,7 @@ def test_rejection_recovery_exposes_only_public_warning_and_expires_on_change(
         "rejection_message": "private",
         "atomic_actions": [{
             "action_id": "A1", "actor": ["季平"], "sequence": 1, "verb": "观察",
-            "action_type": "observe", "raw_text": "观察", "likely_needs_roll": False,
+            "action_type": "观察", "raw_text": "观察", "likely_needs_roll": False,
         }],
     })])
     monkeypatch.setattr(generation_nodes, "gateway_for", lambda state: mock.build_gateway())

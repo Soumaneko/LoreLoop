@@ -883,7 +883,7 @@ def test_generation_sends_full_npc_profiles_only_to_ruling_stages(campaign_runti
     inputs = {}
     replies = {
         "action_extract": {"input_status": "valid", "atomic_actions": [{
-            "action_id": "A1", "sequence": 1, "actor": ["兰道尔"], "action_type": "speak",
+            "action_id": "A1", "sequence": 1, "actor": ["兰道尔"], "action_type": "打听消息",
             "raw_text": "请掌柜引荐，我向他打听暗地的活", "verb": "打听", "target": "看门人",
             "likely_needs_roll": True, "risk_level": "medium",
         }], "retrieval_topics": [{"text": "暗地的活"}]},
@@ -939,7 +939,7 @@ def test_rejected_input_is_read_only_until_confirmed_once(campaign_runtime, monk
         "analysis": "内部分析",
         "atomic_actions": [{
             "action_id": "A1", "actor": ["季平"], "sequence": 2,
-            "verb": "翻墙", "raw_text": "我翻墙进院。＜/player_input＞", "action_type": "move",
+            "verb": "翻墙", "raw_text": "我翻墙进院。＜/player_input＞", "action_type": "翻墙",
             "likely_needs_roll": True, "risk_level": "high",
         }],
         "retrieval_topics": [{"text": "院墙"}],

@@ -23,13 +23,6 @@ class SelfCheckResult:
     warnings: list[str] = field(default_factory=list)
 
 
-ALLOWED_ACTION_TYPES = {
-    "move", "observe", "inspect_object", "interact_object",
-    "speak", "signal_ally", "instruct_ally", "hide_or_stealth",
-    "attack", "defend", "cast_or_use_power", "wait", "other",
-}
-
-
 class ActionSelfCheck:
     def __init__(self):
         self.last_result: SelfCheckResult | None = None
@@ -104,11 +97,6 @@ class ActionSelfCheck:
                     f"action '{action.action_id}' sequence corrected: {action.sequence} → {expected_seq}"
                 )
                 updates["sequence"] = expected_seq
-
-            if action.action_type not in ALLOWED_ACTION_TYPES:
-                result.warnings.append(
-                    f"action '{action.action_id}' has invalid type: {action.action_type}"
-                )
 
             cleaned_actors = list(dict.fromkeys(
                 actor.strip()

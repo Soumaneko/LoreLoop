@@ -2961,10 +2961,14 @@ paths do not override it, so they run at most two model calls per task.
 
 ### Generation: Action Parser (H2)
 
-- Each atomic action represents a unit that can be judged independently. The
-  prompt groups setup and dialogue that serve the same immediate goal in one
-  action, preserving those details in the action text and method. Distinct
-  targets and steps with independent outcomes remain separate actions.
+- The extractor identifies actions the player commits to this turn and
+  separates outcomes worth resolving independently, including automatic
+  successes. It keeps the relevant player wording in `raw_text`.
+- The prompt and displayed schema request a Chinese `action_type` label of
+  1–4 characters. The parser accepts 1–8 Han characters after trimming.
+  Saved action snapshots still accept the previous English action types.
+- Only `likely_needs_roll` selects actions for dice. Missing risk defaults to
+  `medium` before the existing failure adjustment.
 - The displayed contract requires `input_status` after `analysis`. Old saved
   `ActionParseResult` objects default to `valid`. The loose gateway container
   defers item validation to the parser so malformed optional data cannot
@@ -3001,6 +3005,9 @@ paths do not override it, so they run at most two model calls per task.
 
 - `build_action_judgments` deterministically maps every parsed action and roll
   to an immutable `outcome_band`; non-roll actions are automatic successes.
+- New player resolution rows use the Chinese label in both outcome and full
+  display modes. Full mode keeps the dice and modifiers. Composer judgments
+  retain the original action text. Stored history keeps its saved display text.
 - The judgments are emitted to the player immediately after roll resolution and
   do not wait for narrative composition.
 - Missing roll results remain integrity failures and propagate. No LLM fallback

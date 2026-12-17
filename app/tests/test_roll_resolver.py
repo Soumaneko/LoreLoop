@@ -63,9 +63,9 @@ def test_modifier_clamps_to_dice_range(seed, modifier, raw, final):
 
 def test_automatic_actions_are_excluded_even_from_explicit_roll_selection():
     actions = [
-        _action("wait", 1, action_type="wait"),
-        _action("walk", 2, action_type="move", risk_level="low"),
-        _action("climb", 3, action_type="move", risk_level="high"),
+        _action("wait", 1, action_type="等待", needs_roll=False),
+        _action("walk", 2, action_type="赶路", risk_level="low", needs_roll=False),
+        _action("climb", 3, action_type="翻墙", risk_level="high"),
     ]
     parsed = ActionParseResult(atomic_actions=actions)
     resolver = RollResolver()

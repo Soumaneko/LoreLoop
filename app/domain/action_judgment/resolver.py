@@ -1,5 +1,4 @@
 from app.domain.action.schemas import ActionParseResult, AtomicAction
-from app.domain.roll.resolver import action_never_rolls
 from app.domain.roll.schemas import RollResultBatch
 
 from .schemas import (
@@ -30,19 +29,7 @@ def map_roll_to_band(value: int, sides: int) -> OutcomeBand:
 
 
 def infer_risk_level(action: AtomicAction, band: OutcomeBand) -> RiskLevel:
-    if action.risk_level is not None:
-        base = action.risk_level
-    elif action.action_type in {
-        "attack",
-        "defend",
-        "cast_or_use_power",
-        "hide_or_stealth",
-    }:
-        base = "high"
-    elif action.action_type in {"speak", "observe", "inspect_object", "wait"}:
-        base = "low"
-    else:
-        base = "medium"
+    base = action.risk_level or "medium"
     if band in {"critical_failure", "failure"}:
         if base == "low":
             return "medium"
@@ -59,7 +46,7 @@ def build_action_judgments(
     judgments: list[ActionJudgment] = []
     for action in parse_result.atomic_actions:
         roll = roll_by_id.get(action.action_id)
-        if roll is None and action.likely_needs_roll and not action_never_rolls(action):
+        if roll is None and action.likely_needs_roll:
             raise ValueError(
                 f"Missing roll result for action requiring a roll: {action.action_id}"
             )
@@ -104,7 +91,8 @@ def build_player_turn_resolution(
         roll = roll_by_id.get(action.action_id)
         actions.append(
             PlayerActionResolution(
-                action_text=action.raw_text,
+                # Legacy English action types were never player-facing.
+                action_text=action.raw_text if action.action_type.isascii() else action.action_type,
                 resolution_source="roll" if roll is not None else "automatic",
                 outcome_band=judgment.outcome_band,
                 dice=roll.dice if roll is not None else None,

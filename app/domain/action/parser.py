@@ -8,12 +8,12 @@ from app.core.llm.errors import (
     LLMOutputParseError,
     LLMOutputValidationError,
 )
-from app.core.llm.schema import schema_json
+from app.core.llm.schema import display_schema_json
 from app.domain.action.schemas import (
     ActionExtractionResult,
     ActionExtractionResultLoose,
     ActionRetrievalTopic,
-    AtomicAction,
+    ExtractedAction,
     InputStatus,
     neutralize_input_boundaries,
 )
@@ -34,19 +34,19 @@ class _AttemptRecord:
     analysis: str = ""
     input_status: InputStatus | None = None
     topics: list[ActionRetrievalTopic] = field(default_factory=list)
-    actions: list[AtomicAction] = field(default_factory=list)
+    actions: list[ExtractedAction] = field(default_factory=list)
     warnings: list[ActionParserWarning] = field(default_factory=list)
 
 
-_ACTION_ADAPTER = TypeAdapter(AtomicAction)
+_ACTION_ADAPTER = TypeAdapter(ExtractedAction)
 _TOPIC_ADAPTER = TypeAdapter(ActionRetrievalTopic)
 _REJECTED_STATUSES = ("off_topic", "meta_or_injection")
 
 
-def _parse_atomic_action(raw: Any) -> AtomicAction:
+def _parse_atomic_action(raw: Any) -> ExtractedAction:
     if isinstance(raw, dict):
         cleaned = dict(raw)
-        for key in ("action_id", "raw_text", "verb", "target", "method", "condition"):
+        for key in ("action_id", "action_type", "raw_text", "verb", "target", "method", "condition"):
             value = cleaned.get(key)
             if isinstance(value, str):
                 cleaned[key] = value.strip()
@@ -120,7 +120,7 @@ def _collect_record(
 
     if not isinstance(output.atomic_actions, list):
         retry_errors.append("atomic_actions must be a list")
-        actions: list[AtomicAction] = []
+        actions: list[ExtractedAction] = []
     else:
         actions = []
         for index, raw in enumerate(output.atomic_actions):
@@ -204,7 +204,10 @@ class ActionParser:
                     "current_state_json": project_current_state(current_state),
                     "npc_profiles_json": project_npc_profiles(npc_profiles or []),
                     "core_memory_json": core_memory.model_dump_json(indent=2),
-                    "output_schema_json": schema_json(ActionExtractionResult),
+                    "output_schema_json": display_schema_json(
+                        ActionExtractionResult,
+                        max_lengths={("atomic_actions", "action_type"): 4},
+                    ),
                 },
                 output_schema=ActionExtractionResultLoose,
                 output_validator=validate_output,
