@@ -26,7 +26,6 @@
       }
     },
     "scene_text": "风息酒馆内喧嚣依旧。莱尔靠在木椅上，艾琳正低头擦拭着短弩，托马斯则压低声音对两人说：“明天一早，我们或许可以去东郊遗迹碰碰运气，听说那里的地宫刚被震开。”莱尔端起麦酒喝了一口，微微点头，三人在昏暗的桌旁继续默默等待雨停。",
-    "scene_facts_json": "{\n  \"facts\": [\n    { \"fact_id\": \"f1\", \"content\": \"托马斯向莱尔与艾琳提议明日前往东郊遗迹。\" },\n    { \"fact_id\": \"f2\", \"content\": \"莱尔、艾琳与托马斯在风息酒馆内等待雨停。\" }\n  ],\n  \"npc_mentions\": [\n    { \"primary_surface\": \"艾琳\", \"presence\": \"appeared\", \"alias_relations\": [], \"evidence_fact_ids\": [\"f1\", \"f2\"], \"evidence_paragraph_ids\": [] },\n    { \"primary_surface\": \"托马斯\", \"presence\": \"appeared\", \"alias_relations\": [], \"evidence_fact_ids\": [\"f1\", \"f2\"], \"evidence_paragraph_ids\": [] }\n  ]\n}",
     "expected_state": {
       "location": "风息酒馆",
       "day": 1,
@@ -63,7 +62,6 @@
       }
     },
     "scene_text": "莱尔拉紧斗篷，独自推开了酒馆吱呀作响的木门。冷冽的湿风扑面而来，他没有惊动任何人，一个人沿着泥泞的石板路向城北走去。路过废弃喷泉时，他甚至驻足看了一眼枯萎的藤蔓。经过半个时辰的独自行进，他终于抵达了孤立在寒风中的北门哨塔。",
-    "scene_facts_json": "{\n  \"facts\": [\n    { \"fact_id\": \"f1\", \"content\": \"莱尔独自离开风息酒馆前往城北。\" },\n    { \"fact_id\": \"f2\", \"content\": \"莱尔已独自抵达北门哨塔。\" }\n  ],\n  \"npc_mentions\": []\n}",
     "expected_state": {
       "location": "北门哨塔",
       "day": 1,
@@ -100,7 +98,6 @@
       }
     },
     "scene_text": "莱尔起身按住腰间的剑柄。艾琳晃了晃杯中的残酒，挑眉道：“你们去吧，那帮密探随时可能回来，我留在酒馆吧台盯着他们更合适。”托马斯拔出短刃点了点头：“我跟莱尔去接头。”两人快步穿过吵闹的后巷与衰败的菜畦，不多时便摸到了城外荒草丛生的废弃农舍中隐蔽下来。",
-    "scene_facts_json": "{\n  \"facts\": [\n    { \"fact_id\": \"f1\", \"content\": \"艾琳决定留在风息酒馆盯梢。\" },\n    { \"fact_id\": \"f2\", \"content\": \"托马斯随莱尔一同离开。\" },\n    { \"fact_id\": \"f3\", \"content\": \"莱尔与托马斯已抵达废弃农舍隐蔽。\" }\n  ],\n  \"npc_mentions\": [\n    { \"primary_surface\": \"艾琳\", \"presence\": \"appeared\", \"alias_relations\": [], \"evidence_fact_ids\": [\"f1\"], \"evidence_paragraph_ids\": [] },\n    { \"primary_surface\": \"托马斯\", \"presence\": \"appeared\", \"alias_relations\": [], \"evidence_fact_ids\": [\"f2\", \"f3\"], \"evidence_paragraph_ids\": [] }\n  ]\n}",
     "expected_state": {
       "location": "废弃农舍",
       "day": 1,
@@ -136,7 +133,6 @@
       }
     },
     "scene_text": "货轮的汽笛声撕破了黄昏的寂静。加雷斯将烟斗在缆桩上磕了磕，最后看了莱尔一眼：“后会有期了，小子。”他转身踩着晃动的跳板跨上甲板。水手们收起缆绳，巨轮缓缓退入翻滚的白色浪花与无边的暮色之中。海风呼啸，偌大空旷的黑石码头上，唯有莱尔形单影只地伫立在原地。",
-    "scene_facts_json": "{\n  \"facts\": [\n    { \"fact_id\": \"f1\", \"content\": \"加雷斯登船并随货轮启航离开。\" },\n    { \"fact_id\": \"f2\", \"content\": \"黑石码头上仅剩莱尔一人独处。\" }\n  ],\n  \"npc_mentions\": [\n    { \"primary_surface\": \"加雷斯\", \"presence\": \"appeared\", \"alias_relations\": [], \"evidence_fact_ids\": [\"f1\"], \"evidence_paragraph_ids\": [] }\n  ]\n}",
     "expected_state": {
       "location": "黑石码头",
       "day": 2,
@@ -170,7 +166,6 @@
       }
     },
     "scene_text": "清晨的薄雾尚未散去，莱尔便悄然离开了青石客栈。他快步穿过叫卖声初起的中央集市，又在火星四溅的铁匠铺后巷避开了一队城防卫兵。随后，他按照密信指引撬开一口枯井，顺着湿滑的暗道层层深入。当他终于推开锈蚀的铁闸门时，潮湿冰冷的王城地牢出现在眼前，重装看守长布鲁诺正拄着大斧冷冷盯视着他。",
-    "scene_facts_json": "{\n  \"facts\": [\n    { \"fact_id\": \"f1\", \"content\": \"莱尔离开青石客栈，穿过集市与铁匠铺后巷。\" },\n    { \"fact_id\": \"f2\", \"content\": \"莱尔通过暗道抵达王城地牢。\" },\n    { \"fact_id\": \"f3\", \"content\": \"看守长布鲁诺正在王城地牢驻守。\" }\n  ],\n  \"npc_mentions\": [\n    { \"primary_surface\": \"布鲁诺\", \"presence\": \"appeared\", \"alias_relations\": [], \"evidence_fact_ids\": [\"f3\"], \"evidence_paragraph_ids\": [] }\n  ]\n}",
     "expected_state": {
       "location": "王城地牢",
       "day": 1,
@@ -204,7 +199,6 @@
       }
     },
     "scene_text": "从清晨的北门哨所策马飞驰，荒原的烈日在头顶炙烤，随后落日将天地染成血红。战马不知疲倦地奔跑，直到远方黑石要塞的巍峨黑影刺入苍穹。夜色已经深沉如墨，冷月高悬在万籁俱寂的荒野之上，更夫的梆子声在遥远城头隐约回响，此时已是整座要塞沉睡的深夜。",
-    "scene_facts_json": "{\n  \"facts\": [\n    { \"fact_id\": \"f1\", \"content\": \"莱尔策马从北门哨所长途奔波至黑石要塞。\" },\n    { \"fact_id\": \"f2\", \"content\": \"经过整日奔波，抵达黑石要塞时已是深夜。\" }\n  ],\n  \"npc_mentions\": []\n}",
     "expected_state": {
       "location": "黑石要塞",
       "day": 1,
@@ -240,7 +234,6 @@
       }
     },
     "scene_text": "昏暗的学者密室中，亚伦颤抖着合上古卷，对莱尔低语道：“事情比我们想象的更糟。城主沃尔夫已经下了必杀令，大主教克莱门特也在教廷默许了此事，甚至传说中的刺客影月此时正在城中搜寻你的踪迹！”莱尔静静地听着，密室内烛火摇曳。",
-    "scene_facts_json": "{\n  \"facts\": [\n    { \"fact_id\": \"f1\", \"content\": \"亚伦在学者密室中向莱尔透露沃尔夫、克莱门特及影月的威胁。\" }\n  ],\n  \"npc_mentions\": [\n    { \"primary_surface\": \"亚伦\", \"presence\": \"appeared\", \"alias_relations\": [], \"evidence_fact_ids\": [\"f1\"], \"evidence_paragraph_ids\": [] },\n    { \"primary_surface\": \"沃尔夫\", \"presence\": \"mentioned_only\", \"alias_relations\": [], \"evidence_fact_ids\": [\"f1\"], \"evidence_paragraph_ids\": [] },\n    { \"primary_surface\": \"克莱门特\", \"presence\": \"mentioned_only\", \"alias_relations\": [], \"evidence_fact_ids\": [\"f1\"], \"evidence_paragraph_ids\": [] },\n    { \"primary_surface\": \"影月\", \"presence\": \"mentioned_only\", \"alias_relations\": [], \"evidence_fact_ids\": [\"f1\"], \"evidence_paragraph_ids\": [] }\n  ]\n}",
     "expected_state": {
       "location": "学者密室",
       "day": 1,
@@ -276,7 +269,6 @@
       }
     },
     "scene_text": "药剂铺内弥漫着草药的苦涩气味。罗恩指着货架上的药剂说：“这高级治疗药水原本要20金币。”莱尔一番交涉后，将钱袋里的15枚金币排在柜台上。罗恩耸耸肩收下金币，将2瓶封着蜡印的治疗药水递了过来，莱尔顺手放入怀中。",
-    "scene_facts_json": "{\n  \"facts\": [\n    { \"fact_id\": \"f1\", \"content\": \"莱尔支付15金币购买药剂。\" },\n    { \"fact_id\": \"f2\", \"content\": \"莱尔获得2瓶治疗药水。\" }\n  ],\n  \"npc_mentions\": [\n    { \"primary_surface\": \"药剂师罗恩\", \"presence\": \"appeared\", \"alias_relations\": [], \"evidence_fact_ids\": [\"f1\", \"f2\"], \"evidence_paragraph_ids\": [] }\n  ]\n}",
     "expected_state": {
       "location": "炼金药铺",
       "day": 1,
@@ -312,7 +304,6 @@
       }
     },
     "scene_text": "落霞峰顶微风拂过。苏念薇坐在石凳上，轻柔地提起紫砂壶为萧欢添满灵茶：“萧师兄，此次前往古剑冢历练，切莫逞强。”萧欢颔首微笑，端起茶杯一饮而尽。",
-    "scene_facts_json": "{\n  \"facts\": [\n    { \"fact_id\": \"f1\", \"content\": \"苏念薇在落霞峰茶亭为萧欢添茶并叮嘱。\" }\n  ],\n  \"npc_mentions\": [\n    { \"primary_surface\": \"苏念薇\", \"presence\": \"appeared\", \"alias_relations\": [], \"evidence_fact_ids\": [\"f1\"], \"evidence_paragraph_ids\": [] }\n  ]\n}",
     "expected_state": {
       "location": "落霞峰茶亭",
       "day": 1,
@@ -346,7 +337,6 @@
       }
     },
     "scene_text": "莱尔盘坐在竹林静室中，窗外日光正好。看着桌上的断剑，他的思绪不由自主地飘回到了三年前那个血雨腥风的深夜——在万剑宗天极峰之巅，宗主云天河手持天罡神剑，在雷鸣电闪中一剑震碎了他的本命灵刃。那一夜的惨烈至今历历在目。良久，莱尔缓缓睁开双眼，长舒一口气，静室之内唯有竹影婆娑。",
-    "scene_facts_json": "{\n  \"facts\": [\n    { \"fact_id\": \"f1\", \"content\": \"莱尔在竹林静室中回忆三年前万剑宗天极峰的决战。\" }\n  ],\n  \"npc_mentions\": [\n    { \"primary_surface\": \"云天河\", \"presence\": \"mentioned_only\", \"alias_relations\": [], \"evidence_fact_ids\": [\"f1\"], \"evidence_paragraph_ids\": [] }\n  ]\n}",
     "expected_state": {
       "location": "竹林静室",
       "day": 3,
@@ -382,7 +372,6 @@
       }
     },
     "scene_text": "清晨的阳光斜照进酒馆。托马斯将一张泛黄的地图摊在桌上，指着上面的标记低声道：“等到了黄昏时分，我们就潜入死灵地牢。我已经安排了狱卒老皮特在东侧通风口接应我们。”莱尔点了点头：“好，在此之前我们就在酒馆耐心待命。”两人收起地图，继续在桌前坐着喝水。",
-    "scene_facts_json": "{\n  \"facts\": [\n    { \"fact_id\": \"f1\", \"content\": \"托马斯计划于黄昏潜入死灵地牢并由老皮特接应。\" },\n    { \"fact_id\": \"f2\", \"content\": \"莱尔与托马斯决定在风息酒馆待命。\" }\n  ],\n  \"npc_mentions\": [\n    { \"primary_surface\": \"托马斯\", \"presence\": \"appeared\", \"alias_relations\": [], \"evidence_fact_ids\": [\"f1\", \"f2\"], \"evidence_paragraph_ids\": [] },\n    { \"primary_surface\": \"老皮特\", \"presence\": \"mentioned_only\", \"alias_relations\": [], \"evidence_fact_ids\": [\"f1\"], \"evidence_paragraph_ids\": [] }\n  ]\n}",
     "expected_state": {
       "location": "风息酒馆",
       "day": 1,
@@ -418,7 +407,6 @@
       }
     },
     "scene_text": "在珍宝阁柜台前，莱尔掏出沉甸甸的100金币袋子推了过去：“这块怀表我买了。”店主奥利弗连连摆手将钱袋推了回来：“不卖不卖，这是非卖品。”随后奥利弗从抽屉里取出一柄水晶放大镜递给莱尔：“你只能借这个看一眼上面的古代符文。”莱尔接过放大镜仔细端详了片刻，随后礼貌地将放大镜还给了奥利弗并收好自己的钱袋。",
-    "scene_facts_json": "{\n  \"facts\": [\n    { \"fact_id\": \"f1\", \"content\": \"莱尔提出购买怀表被奥利弗拒绝，钱袋被退回。\" },\n    { \"fact_id\": \"f2\", \"content\": \"莱尔借用放大镜观察符文后已归还给奥利弗。\" }\n  ],\n  \"npc_mentions\": [\n    { \"primary_surface\": \"店主奥利弗\", \"presence\": \"appeared\", \"alias_relations\": [], \"evidence_fact_ids\": [\"f1\", \"f2\"], \"evidence_paragraph_ids\": [] }\n  ]\n}",
     "expected_state": {
       "location": "珍宝阁",
       "day": 1,
@@ -454,7 +442,6 @@
       }
     },
     "scene_text": "风息酒馆里很是冷清。巡警队长雷恩推门大步迈入，在吧台猛灌了一大碗凉水，警惕地扫视了莱尔一眼后便招呼手下：“没有异常，去下一条街！”说完雷恩便带队快步离开。窗外，行脚商老李挑着担子吆喝着缓缓走过街角。嘈杂声散去，酒馆大堂里最终只剩下女仆莉莉正拿着抹布安静地擦拭着空桌。",
-    "scene_facts_json": "{\n  \"facts\": [\n    { \"fact_id\": \"f1\", \"content\": \"巡警队长雷恩进店喝水排查后带队离开。\" },\n    { \"fact_id\": \"f2\", \"content\": \"行脚商老李从酒馆窗外走过。\" },\n    { \"fact_id\": \"f3\", \"content\": \"酒馆大堂中仅有女仆莉莉与莱尔在场。\" }\n  ],\n  \"npc_mentions\": [\n    { \"primary_surface\": \"女仆莉莉\", \"presence\": \"appeared\", \"alias_relations\": [], \"evidence_fact_ids\": [\"f3\"], \"evidence_paragraph_ids\": [] },\n    { \"primary_surface\": \"雷恩\", \"presence\": \"appeared\", \"alias_relations\": [], \"evidence_fact_ids\": [\"f1\"], \"evidence_paragraph_ids\": [] },\n    { \"primary_surface\": \"老李\", \"presence\": \"mentioned_only\", \"alias_relations\": [], \"evidence_fact_ids\": [\"f2\"], \"evidence_paragraph_ids\": [] }\n  ]\n}",
     "expected_state": {
       "location": "风息酒馆",
       "day": 1,
@@ -492,7 +479,6 @@
       }
     },
     "scene_text": "箭雨骤然射入暗巷据点。艾琳搭弓反击，大喊道：“我往西街射火箭引开主力，你们快走！”加雷斯背起昏迷的联络员沉声道：“我掩护伤员从排污管道撤退，分头行动！”托马斯则一把拉住莱尔：“跟我来，翻过这道高墙就是城主府！”两人手脚并用攀上砖墙跃下。落入杂草丛生的城主府后院后，四周重归死寂，唯有托马斯手握滴血的长剑警惕地蹲伏在莱尔身旁。",
-    "scene_facts_json": "{\n  \"facts\": [\n    { \"fact_id\": \"f1\", \"content\": \"艾琳前往西街引开追兵主力。\" },\n    { \"fact_id\": \"f2\", \"content\": \"加雷斯护送伤员经排污管道撤离。\" },\n    { \"fact_id\": \"f3\", \"content\": \"莱尔与托马斯翻墙抵达城主府后院潜伏。\" }\n  ],\n  \"npc_mentions\": [\n    { \"primary_surface\": \"艾琳\", \"presence\": \"appeared\", \"alias_relations\": [], \"evidence_fact_ids\": [\"f1\"], \"evidence_paragraph_ids\": [] },\n    { \"primary_surface\": \"加雷斯\", \"presence\": \"appeared\", \"alias_relations\": [], \"evidence_fact_ids\": [\"f2\"], \"evidence_paragraph_ids\": [] },\n    { \"primary_surface\": \"托马斯\", \"presence\": \"appeared\", \"alias_relations\": [], \"evidence_fact_ids\": [\"f3\"], \"evidence_paragraph_ids\": [] }\n  ]\n}",
     "expected_state": {
       "location": "城主府后院",
       "day": 1,
@@ -528,7 +514,6 @@
       }
     },
     "scene_text": "在古老石厅中，黑袍法师发出沙哑刺耳的冷笑：“莱尔，我们后会有期。”话音未落，那名黑袍人周身腾起阵阵浓烈黑烟，整个人化作一缕虚影瞬间遁入石缝中消散不见。空旷的石厅里尘埃落定，唯余莱尔一人执剑而立。",
-    "scene_facts_json": "{\n  \"facts\": [\n    { \"fact_id\": \"f1\", \"content\": \"黑袍法师化作黑烟消散离开。\" },\n    { \"fact_id\": \"f2\", \"content\": \"石厅内仅剩莱尔一人。\" }\n  ],\n  \"npc_mentions\": [\n    { \"primary_surface\": \"黑袍法师\", \"presence\": \"appeared\", \"alias_relations\": [], \"evidence_fact_ids\": [\"f1\"], \"evidence_paragraph_ids\": [] }\n  ]\n}",
     "expected_state": {
       "location": "古老石厅",
       "day": 1,
@@ -565,7 +550,6 @@
       }
     },
     "scene_text": "莱尔一剑斩断了街边的拒马木桩，剑锋上爆发出耀眼的雷光。面对这惊人的威势，聚集在暗巷里的卫兵们吓得魂飞魄散，纷纷丢下手里的长矛和火把，作鸟兽散，争先恐后地逃出了暗巷尽头。整条小巷瞬间安静下来，唯有火把残骸在地上滋滋作响。",
-    "scene_facts_json": "{\n  \"facts\": [\n    { \"fact_id\": \"f1\", \"content\": \"莱尔斩断拒马震慑敌人。\" },\n    { \"fact_id\": \"f2\", \"content\": \"卫兵们丢下武器逃离暗巷。\" }\n  ],\n  \"npc_mentions\": []\n}",
     "expected_state": {
       "location": "城门暗巷",
       "day": 1,
@@ -603,7 +587,6 @@
       }
     },
     "scene_text": "浑身是血的莱尔拼死击退了最后一次扑咬，随后眼前一黑，彻底失去了知觉。不知昏迷了多久，温暖的阳光洒在他脸上。莱尔艰难地睁开双眼，发现自己正躺在圣光医馆干净整洁的木床上，修女安娜正微笑着为他换上新的草药纱布。",
-    "scene_facts_json": "{\n  \"facts\": [\n    { \"fact_id\": \"f1\", \"content\": \"莱尔重伤昏迷。\" },\n    { \"fact_id\": \"f2\", \"content\": \"莱尔在圣光医馆醒来，修女安娜正在照料他。\" }\n  ],\n  \"npc_mentions\": [\n    { \"primary_surface\": \"修女安娜\", \"presence\": \"appeared\", \"alias_relations\": [], \"evidence_fact_ids\": [\"f2\"], \"evidence_paragraph_ids\": [] }\n  ]\n}",
     "expected_state": {
       "location": "圣光医馆",
       "day": 1,
@@ -640,7 +623,6 @@
       }
     },
     "scene_text": "长剑刺穿了刺客首领的胸膛，对方面目扭曲地倒在血泊中彻底气绝。随后赶到的城防军宪兵队迅速控制了现场，给缴械求饶的蒙面随从戴上沉重的铁镣并强行押解带出了大门。喧闹过后，空荡荡的仓库里只剩下莱尔一人在昏暗的火把下清理剑上的血迹。",
-    "scene_facts_json": "{\n  \"facts\": [\n    { \"fact_id\": \"f1\", \"content\": \"刺客首领被击杀倒地身亡。\" },\n    { \"fact_id\": \"f2\", \"content\": \"蒙面随从被赶来的城防军押解带离。\" },\n    { \"fact_id\": \"f3\", \"content\": \"仓库内仅剩莱尔一人独处。\" }\n  ],\n  \"npc_mentions\": [\n    { \"primary_surface\": \"刺客首领\", \"presence\": \"appeared\", \"alias_relations\": [], \"evidence_fact_ids\": [\"f1\"], \"evidence_paragraph_ids\": [] },\n    { \"primary_surface\": \"蒙面随从\", \"presence\": \"appeared\", \"alias_relations\": [], \"evidence_fact_ids\": [\"f2\"], \"evidence_paragraph_ids\": [] }\n  ]\n}",
     "expected_state": {
       "location": "废弃码头仓库",
       "day": 1,

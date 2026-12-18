@@ -10,7 +10,6 @@ from app.core.diagnostics import DiagnosticLogger
 from app.domain.core_memory import CoreMemory
 from app.domain.current_state import CurrentState, PlayerState, SceneState
 from app.domain.current_state.changes import StateChangeSet, StateChangeWarning
-from app.domain.scene_facts.schemas import SceneFactSet
 from app.domain.scene_summary.schemas import SceneSummary
 from app.domain.scene_writer.schemas import NextActionDirection, SceneWriterResult
 from app.graph import confirmation_nodes
@@ -55,7 +54,6 @@ def test_state_update_warning_is_emitted_and_diagnosed(
         "cache": {},
         "state_before_update": current_state,
         "effective_scene_text": "主角走入门内。",
-        "scene_facts_json": "{}",
         "core_memory": CoreMemory(items=[]),
         "existing_npc_profiles": [],
         "events": [],
@@ -221,12 +219,11 @@ def test_node_error_wrapper_reraise_cancellation():
     assert state["node_errors"] == []
 
 
-def test_edited_scene_preview_drops_original_directions_and_uses_scene_facts(
+def test_edited_scene_preview_drops_original_directions_and_uses_scene_text(
     monkeypatch,
     configure_runtime_services,
 ):
     captured = {}
-    scene_facts = SceneFactSet(scene_focus="编辑后的场景", facts=[])
     scene_result = SceneWriterResult(
         scene_text="原始正文",
         next_action_directions=[
@@ -264,13 +261,12 @@ def test_edited_scene_preview_drops_original_directions_and_uses_scene_facts(
         ),
         "core_memory": CoreMemory(items=[]),
         "recent_summaries": [],
-        "scene_facts": scene_facts,
     }
 
     confirmation_nodes.action_preview_node(state)
 
     assert captured["next_action_directions"] == []
-    assert captured["scene_facts"] == scene_facts
+    assert captured["scene_text"] == "编辑后的正文"
 
 
 @pytest.mark.parametrize("material_kind,receipt,presence,expected", [

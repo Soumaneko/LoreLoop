@@ -42,7 +42,7 @@ class DirectorEventPlanner:
     def __init__(self, llm: LLMGateway):
         self.llm = llm
 
-    def plan(self, *, core_memory, current_state, scene_facts, recent_summaries,
+    def plan(self, *, core_memory, current_state, scene_text: str, recent_summaries,
              npcs, settings, recent_events, trace_id) -> DirectorEventPlan:
         npc_ids = {row["npc_id"] for row in npcs}
         facts = {
@@ -65,7 +65,7 @@ class DirectorEventPlanner:
                 "output_schema_json": schema_json(DirectorEventPlan),
                 "core_memory_json": core_memory.model_dump_json(indent=2),
                 "current_state_json": project_current_state(current_state),
-                "scene_facts_json": json.dumps(scene_facts, ensure_ascii=False),
+                "scene_text": scene_text,
                 "recent_summaries_json": project_scene_summaries(recent_summaries),
                 "npcs_json": json.dumps(npcs, ensure_ascii=False),
                 "settings_json": json.dumps(settings, ensure_ascii=False),

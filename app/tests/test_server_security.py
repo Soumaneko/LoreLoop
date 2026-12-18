@@ -178,7 +178,7 @@ def test_save_export_failure_cleans_up_archive(tmp_path, monkeypatch, failure_ph
     ("ClientValidationError", "Pending turn not found.", "validation_error", True),
     ("auth_failed", "credential rejected", "auth_failed", True),
     ("provider_error", None, "provider_error", False),
-    ("timeout", "scene_facts", "timeout", False),
+    ("timeout", "private story timeout detail", "timeout", False),
     ("LLMProviderError", "private story secret-key", "operation_failed", False),
 ])
 def test_operation_failure_feedback(error_type, message, code, public_cause):

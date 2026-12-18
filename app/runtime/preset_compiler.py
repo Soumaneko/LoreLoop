@@ -21,8 +21,6 @@ from app.domain.opening_preset.schemas import (
     CompiledOpening,
     OpeningPreset,
 )
-from app.domain.scene_facts.extractor import SceneFactExtractor
-from app.domain.scene_facts.schemas import SceneFactExtractInput, SceneParagraphInput
 from app.domain.scene_summary.summarizer import SceneSummarizer
 from app.domain.scene_writer.schemas import NPCUsage
 
@@ -46,7 +44,7 @@ def _npc_usages(preset, text):
     return usages
 
 
-def _compile_npcs(preset, gateway, state, scene_facts, usages, evidence, paragraphs, trace_id):
+def _compile_npcs(preset, gateway, state, usages, evidence, paragraphs, trace_id):
     assets = OpeningAssets.resolve(preset, save_id="compile")
     store = NPCProfileStore(connect_sqlite(":memory:"), owns_connection=True)
     try:
@@ -54,7 +52,7 @@ def _compile_npcs(preset, gateway, state, scene_facts, usages, evidence, paragra
         for npc in active:
             store.upsert(assets.active_profile(npc, scene_id=state.scene.scene_id))
         result = apply_npc_batch_update(
-            npc_store=store, gateway=gateway, scene_facts=scene_facts, npc_usages=usages,
+            npc_store=store, gateway=gateway, npc_usages=usages,
             evidence_documents=evidence, current_state=state, turn_index=0,
             admitted_at=utc_now(), trace_id=trace_id,
         )
@@ -91,12 +89,6 @@ def compile_authored_opening_preset_stream(preset: OpeningPreset, *, factory):
     paragraphs = {doc.document_id: doc.paragraph_index for doc in documents}
     usages = _npc_usages(preset, text)
 
-    yield {"step": "scene_facts"}
-    facts = SceneFactExtractor(factory()).extract(SceneFactExtractInput(
-        scene_text=text, core_memory=core, current_state=state,
-        scene_paragraphs=[SceneParagraphInput(document_id=doc.document_id, text=doc.text) for doc in documents],
-        used_npcs=[usage.model_dump() for usage in usages],
-    ), trace_id=trace_id)
     yield {"step": "scene_summary"}
     summarizer = SceneSummarizer(factory())
     summary = summarizer.summarize_turn(
@@ -119,12 +111,12 @@ def compile_authored_opening_preset_stream(preset: OpeningPreset, *, factory):
             preview_task = pool.submit(
                 lambda: ActionPreviewAgent(factory()).generate(
                     current_state=state, core_memory=core, recent_summaries=[summary],
-                    scene_facts=facts, scene_text=text, trace_id=trace_id,
+                    scene_text=text, trace_id=trace_id,
                 ),
             )
         yield {"step": "npc_profile"}
         npc_task = pool.submit(
-            lambda: _compile_npcs(preset, factory(), state, facts, usages, evidence, paragraphs, trace_id),
+            lambda: _compile_npcs(preset, factory(), state, usages, evidence, paragraphs, trace_id),
         )
         continuity = [
             CompiledContinuityEntry(

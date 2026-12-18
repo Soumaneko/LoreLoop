@@ -61,7 +61,7 @@ def expire_active_events_workflow(
     *,
     due_events: list[DirectorEvent],
     user_input: str,
-    scene_facts: str,
+    scene_text: str,
     current_state: CurrentState,
     core_memory: CoreMemory,
     scene_summaries: list[SceneSummary],
@@ -73,7 +73,7 @@ def expire_active_events_workflow(
     batch = reviewer.review_batch(
         events=due_events,
         user_input=user_input,
-        scene_facts=scene_facts,
+        scene_text=scene_text,
         current_state=current_state,
         core_memory=core_memory,
         scene_summaries=scene_summaries,

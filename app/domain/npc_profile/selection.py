@@ -90,7 +90,7 @@ def _profile_texts(profile: NPCProfile) -> list[str]:
     ]
 
 
-def select_profiles_by_fact_texts(
+def select_profiles_by_texts(
     *,
     texts: list[str],
     npc_store: NPCProfileStore,
@@ -131,7 +131,7 @@ def select_profiles_by_retrieved_context(
         texts.extend([item.subject, item.premise, *item.entities, item.location or ""])
     for setting in retrieved_context.world_settings:
         texts.extend([setting.name, setting.summary, *setting.public_facts])
-    return select_profiles_by_fact_texts(texts=texts, npc_store=npc_store, limit=limit)
+    return select_profiles_by_texts(texts=texts, npc_store=npc_store, limit=limit)
 
 
 def select_profiles_by_active_events(

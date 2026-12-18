@@ -36,15 +36,13 @@ class _Operation(BaseModel):
 
     operation_id: str = Field(min_length=1)
     reason: str = Field(min_length=1)
-    evidence_fact_ids: list[str] = Field(default_factory=list)
     evidence_paragraph_ids: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _requires_evidence(self):
-        if not (self.evidence_fact_ids or self.evidence_paragraph_ids):
+        if not self.evidence_paragraph_ids:
             raise ValueError(
-                "operation requires at least one evidence_fact_id or "
-                "evidence_paragraph_id"
+                "operation requires at least one evidence_paragraph_id"
             )
         return self
 
@@ -227,7 +225,6 @@ def compile_frame_operations(
     """
 
     warnings: list[StateChangeWarning] = []
-    evidence_fact_ids = list(frame.evidence_fact_ids)
     evidence_paragraph_ids = list(frame.evidence_paragraph_ids)
     reason = "由落幕终态定格（FinalSceneFrame）确定性编译"
     operations: list[StateOperation] = []
@@ -251,7 +248,6 @@ def compile_frame_operations(
         operations.append(LocationChange(
             operation_id="frame_location",
             reason=reason,
-            evidence_fact_ids=evidence_fact_ids,
             evidence_paragraph_ids=evidence_paragraph_ids,
             type="location_change",
             location=final_location,
@@ -276,7 +272,6 @@ def compile_frame_operations(
         operations.append(WorldClockAdvance(
             operation_id="frame_clock",
             reason=reason,
-            evidence_fact_ids=evidence_fact_ids,
             evidence_paragraph_ids=evidence_paragraph_ids,
             type="world_clock_advance",
             phases=phases,
@@ -314,7 +309,6 @@ def compile_frame_operations(
         operations.append(ParticipantAdd(
             operation_id=f"frame_present_{index}",
             reason=reason,
-            evidence_fact_ids=evidence_fact_ids,
             evidence_paragraph_ids=evidence_paragraph_ids,
             type="participant_add",
             name=canonical,
@@ -334,7 +328,6 @@ def compile_frame_operations(
             operations.append(ParticipantRemove(
                 operation_id=f"frame_departed_{len(departed_seen)}",
                 reason=reason,
-                evidence_fact_ids=evidence_fact_ids,
                 evidence_paragraph_ids=evidence_paragraph_ids,
                 type="participant_remove",
                 name=_canonical(name),
@@ -350,7 +343,6 @@ def compile_frame_operations(
                 reason=(
                     "地点变更且未出现在落幕在场名单，默认不跟随"
                 ),
-                evidence_fact_ids=evidence_fact_ids,
                 evidence_paragraph_ids=evidence_paragraph_ids,
                 type="participant_remove",
                 name=name,

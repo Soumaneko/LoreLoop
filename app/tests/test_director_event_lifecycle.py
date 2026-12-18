@@ -87,13 +87,15 @@ def test_planner_creates_event_with_new_actors(tmp_path, with_additional):
         core_memory=CoreMemory(items=[]),
         current_state=make_current_state(),
         user_input="询问昨夜发生的事。",
-        scene_facts={"scene_focus": "主角走访社区。", "facts": []},
+        scene_text="主角走访社区。",
         recent_summaries=[],
         selection_summaries=[],
         turn_index=3,
         trace_id="confirmation-director",
     ).run()
 
+    planner_input = gateway.input_data[gateway.tasks.index("director_event_plan")]
+    assert planner_input["scene_text"] == "主角走访社区。"
     from app.domain.director.log import assemble_director_log_entry
     assert not decision.requests
     log = assemble_director_log_entry(turn_index=3, phase="confirmation", decision=decision,
@@ -237,7 +239,7 @@ def test_failed_event_creation_preserves_fact_and_discards_actors(
         core_memory=CoreMemory(items=[]),
         current_state=make_current_state(),
         user_input="询问昨夜发生的事。",
-        scene_facts={"scene_focus": "主角走访社区。", "facts": []},
+        scene_text="主角走访社区。",
         recent_summaries=[],
         selection_summaries=[],
         turn_index=3,
@@ -269,7 +271,7 @@ def _observe(stores, turn, key="unknown", fact="unknown"):
     )
     executor = DirectorConfirmationExecutor(
         gateway=gateway, stores=stores, core_memory=CoreMemory(items=[]),
-        current_state=make_current_state(), user_input="在旅店休整。", scene_facts={},
+        current_state=make_current_state(), user_input="在旅店休整。", scene_text="主角回房歇下。",
         recent_summaries=[], selection_summaries=[], turn_index=turn, trace_id="window",
     )
     decision, executions = executor.run()

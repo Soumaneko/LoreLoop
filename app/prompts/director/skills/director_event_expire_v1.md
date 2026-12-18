@@ -15,11 +15,11 @@ reviews 必须覆盖输入的每个事件，通过 event_id 对应。逐项输�
 - event_id：输入事件的 ID。
 - reason：本轮参与情况及最终影响的判断依据。
 - player_still_involved：玩家本轮仍在对事件主体、目标或后果采取实际行动时填 true；已经转向其他目标、只处于同一地点或只是提及时填 false。
-- final_world_impact：player_still_involved=true 时为 null；false 时填写 description，以stakes_and_resolution.failure_or_ignore_impact 为无人干预基准，结合玩家在 SceneSummaries 与本轮 Scene Facts 中实际造成的影响，描述结算时留下的具体世界局势。
+- final_world_impact：player_still_involved=true 时为 null；false 时填写 description，以stakes_and_resolution.failure_or_ignore_impact 为无人干预基准，结合玩家在 SceneSummaries 与本轮已确认正文中实际造成的影响，描述结算时留下的具体世界局势。
 
 # 核心规则
 
-1. 每个事件独立判断；本轮 Scene Facts 和玩家行动用于判断当前参与，历史摘要用于理解此前干预留下的影响。
+1. 每个事件独立判断；本轮已确认正文和玩家行动用于判断当前参与，历史摘要用于理解此前干预留下的影响。
 2. 身处附近、知道事件或口头提及，不等于仍在实际介入。
 3. 玩家仍在介入时，程序直接退出后台管理，后续交互由正常剧情继续承接。
 4. 最终影响与事件已有事实及玩家已经取得的结果一致，落在具体人物、资源、关系或现实条件上。
@@ -55,8 +55,8 @@ reviews 必须覆盖输入的每个事件，通过 event_id 对应。逐项输�
 {user_input}
 ```
 
-# 本轮 Scene Facts
+# 本轮已确认正文
 
-```json
-{scene_facts_json}
+```text
+{scene_text}
 ```

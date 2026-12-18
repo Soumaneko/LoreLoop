@@ -18,12 +18,10 @@ from app.domain.action_preview.schemas import (
 )
 from app.domain.core_memory.schemas import CoreMemory
 from app.domain.current_state.schemas import CurrentState
-from app.domain.scene_facts.schemas import SceneFactSet
 from app.domain.scene_writer.schemas import NextActionDirection
 from app.domain.scene_summary.schemas import SceneSummary
 from app.domain.views import (
     project_current_state,
-    project_scene_facts,
     project_scene_summaries,
 )
 
@@ -54,19 +52,10 @@ class ActionPreviewAgent:
         core_memory: CoreMemory,
         recent_summaries: list[SceneSummary],
         next_action_directions: list[NextActionDirection] | None = None,
-        scene_facts: SceneFactSet | None = None,
         scene_text: str | None = None,
         trace_id: str | None = None,
     ) -> ActionPreviewResult:
         self.last_warnings = []
-        scene_text_section = ""
-        if scene_text and (scene_facts is None or not scene_facts.facts):
-            scene_text_section = (
-                "## 本轮正文\n\n"
-                "Scene Facts 为空，以下正文是当前轮次的场景依据；"
-                "建议必须紧扣该正文。\n\n"
-                f"```text\n{scene_text}\n```\n\n"
-            )
 
         attempt_records: dict[int, _AttemptRecord] = {}
         current_attempt = 0
@@ -188,12 +177,7 @@ class ActionPreviewAgent:
                             ensure_ascii=False,
                             indent=2,
                         ),
-                        "scene_facts_json": (
-                            project_scene_facts(scene_facts)
-                            if scene_facts is not None
-                            else "{}"
-                        ),
-                        "scene_text_section": scene_text_section,
+                        "scene_text": scene_text or "",
                         "current_state_json": project_current_state(current_state),
                         "core_memory_json": core_memory.model_dump_json(indent=2),
                         "recent_summaries_json": project_scene_summaries(

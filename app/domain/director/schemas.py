@@ -36,7 +36,7 @@ class DirectorObservation(BaseModel):
     player_input: str = ""
     core_memory: dict[str, Any]
     current_state: dict[str, Any]
-    scene_facts: dict[str, Any] | None = None
+    scene_text: str = Field(default="", exclude_if=lambda v: not v)
     context_facts: RetrievedContext | list[str] = Field(default_factory=list)
     recent_summaries: list[dict[str, Any]] = Field(default_factory=list)
     resources: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)

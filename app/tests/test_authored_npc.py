@@ -7,7 +7,6 @@ import pytest
 from app.domain.core_memory import CoreMemory
 from app.domain.director.schemas import DirectorStageMaterial, DirectorStageResult
 from app.domain.npc_profile.schemas import NPCProfile
-from app.domain.scene_facts.schemas import SceneFactSet
 from app.domain.scene_writer.schemas import NPCUsage, SceneWriterResult
 from app.graph import confirmation_nodes
 from app.graph.confirmation_helpers import prepare_used_npc_profiles
@@ -158,7 +157,6 @@ def test_edited_text_neither_promotes_nor_creates_duplicate_profile(tmp_path):
             gateway=lambda **kwargs: None,
         ),
         "updated_state": make_current_state(),
-        "scene_facts": SceneFactSet(scene_focus="有人提起林澈。"),
         "npc_usages": scene_result.usages_for_text(edited_text),
         "effective_scene_text": edited_text,
     }

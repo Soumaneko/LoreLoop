@@ -38,7 +38,7 @@ def test_confirmation_agent_observation_prepends_current_turn_gen_entry(
         core_memory=CoreMemory(items=[]),
         current_state=make_current_state(),
         user_input="询问昨夜发生的事。",
-        scene_facts={"scene_focus": "主角走访社区。", "facts": []},
+        scene_text="主角走访社区。",
         recent_summaries=[],
         selection_summaries=[],
         turn_index=3,
@@ -98,7 +98,7 @@ def test_confirmation_agent_rejects_npc_creation_without_setting(tmp_path):
         core_memory=CoreMemory(items=[]),
         current_state=make_current_state(),
         user_input="询问昨夜发生的事。",
-        scene_facts={"scene_focus": "主角走访社区。", "facts": []},
+        scene_text="主角走访社区。",
         recent_summaries=[],
         selection_summaries=[],
         turn_index=3,
@@ -181,7 +181,7 @@ def test_confirmation_agent_passes_existing_setting_to_npc_creator(tmp_path):
         core_memory=CoreMemory(items=[]),
         current_state=make_current_state(),
         user_input="询问昨夜发生的事。",
-        scene_facts={"scene_focus": "主角走访社区。", "facts": []},
+        scene_text="主角走访社区。",
         recent_summaries=[],
         selection_summaries=[],
         turn_index=3,
@@ -232,7 +232,7 @@ def test_confirmation_agent_observes_only_prepared_director_npcs(tmp_path):
         core_memory=CoreMemory(items=[]),
         current_state=make_current_state(),
         user_input="询问昨夜发生的事。",
-        scene_facts={"scene_focus": "主角走访社区。", "facts": []},
+        scene_text="主角走访社区。",
         recent_summaries=[],
         selection_summaries=[],
         turn_index=3,
@@ -317,10 +317,7 @@ def test_confirmation_observation_two_tier_npcs(tmp_path):
         core_memory=CoreMemory(items=[]),
         current_state=make_current_state(),
         user_input="询问昨夜发生的事。",
-        scene_facts={
-            "scene_focus": "顾晚棠在客栈露面。",
-            "facts": [{"fact_id": "f1", "fact": "顾晚棠向主角提及商路失窃。"}],
-        },
+        scene_text="顾晚棠在客栈露面。顾晚棠向主角提及商路失窃。",
         recent_summaries=[],
         selection_summaries=[],
         turn_index=3,
@@ -330,6 +327,7 @@ def test_confirmation_observation_two_tier_npcs(tmp_path):
     observation = json.loads(
         gateway.input_data[0]["director_observation_json"]
     )
+    assert observation["scene_text"] == "顾晚棠在客栈露面。顾晚棠向主角提及商路失窃。"
     resources = observation["resources"]
     index = {
         item["npc_id"]: item

@@ -52,25 +52,16 @@ def _state() -> CurrentState:
     )
 
 
-def _facts() -> str:
-    return json.dumps(
-        {
-            "scene_focus": "测试变更",
-            "facts": [
-                {"fact_id": f"f{i}", "fact": f"测试事实{i}"}
-                for i in range(1, 13)
-            ],
-        },
-        ensure_ascii=False,
-    )
+def _paragraphs() -> dict[str, str]:
+    return {"turn_1_p001": "测试正文段落，明确记录本轮变化。"}
 
 
 def _operation(operation_id: str, operation_type: str, **fields) -> dict:
     return {
         "operation_id": operation_id,
         "type": operation_type,
-        "reason": "Scene Facts 明确支持该变化。",
-        "evidence_fact_ids": ["f1"],
+        "reason": "正文段落明确支持该变化。",
+        "evidence_paragraph_ids": ["turn_1_p001"],
         **fields,
     }
 
@@ -82,7 +73,6 @@ def _frame(**overrides) -> dict:
         "final_phase": None,
         "active_present_npcs": [],
         "departed_npcs": [],
-        "evidence_fact_ids": [],
         "evidence_paragraph_ids": [],
     }
     frame.update(overrides)
@@ -91,7 +81,7 @@ def _frame(**overrides) -> dict:
 
 def _update(response: dict, *, state: CurrentState | None = None):
     response = {
-        "decision": "Scene Facts 支持以下状态变化。",
+        "decision": "正文段落支持以下状态变化。",
         **response,
     }
     response.setdefault("frame", _frame())
@@ -100,8 +90,8 @@ def _update(response: dict, *, state: CurrentState | None = None):
     updater = StateUpdater(mock.build_gateway())
     result = updater.update(
         state or _state(),
-        _facts(),
         core_memory=CoreMemory(items=[]),
+        paragraph_texts=_paragraphs(),
     )
     return result, updater.last_change_set
 
@@ -112,7 +102,7 @@ def test_no_operations_preserve_the_complete_state():
     result, changes = _update({"operations": []}, state=state)
 
     assert result == state
-    assert changes.decision == "Scene Facts 支持以下状态变化。"
+    assert changes.decision == "正文段落支持以下状态变化。"
     assert changes.operations == []
 
 
@@ -120,7 +110,7 @@ def test_frame_relocation_evicts_unlisted_participants():
     result, changes = _update({
         "frame": _frame(
             final_location="城门",
-            evidence_fact_ids=["f1"],
+            evidence_paragraph_ids=["turn_1_p001"],
         ),
     })
 
@@ -166,7 +156,7 @@ def test_unknown_operation_evidence_is_stripped_without_retry():
                 "operations": [
                     {
                         **_operation("op1", "money_delta", delta=5),
-                        "evidence_fact_ids": ["f1", "missing"],
+                        "evidence_paragraph_ids": ["turn_1_p001", "missing"],
                     }
                 ],
             },
@@ -177,8 +167,8 @@ def test_unknown_operation_evidence_is_stripped_without_retry():
 
     result = updater.update(
         _state(),
-        _facts(),
         core_memory=CoreMemory(items=[]),
+        paragraph_texts=_paragraphs(),
     )
 
     assert result.resources.money == 25
@@ -258,8 +248,8 @@ def test_cancellation_is_never_swallowed():
     with pytest.raises(CancelledError):
         updater.update(
             _state(),
-            _facts(),
             core_memory=CoreMemory(items=[]),
+            paragraph_texts=_paragraphs(),
         )
 
     assert updater.last_warnings == []
@@ -271,8 +261,8 @@ def test_provider_error_propagates():
     with pytest.raises(LLMProviderError):
         updater.update(
             _state(),
-            _facts(),
             core_memory=CoreMemory(items=[]),
+            paragraph_texts=_paragraphs(),
         )
 
 
@@ -301,7 +291,6 @@ def test_frame_paragraph_evidence_applies_location():
     updater = StateUpdater(mock.build_gateway())
     result = updater.update(
         state,
-        json.dumps({"scene_focus": "降级", "facts": []}, ensure_ascii=False),
         core_memory=CoreMemory(items=[]),
         paragraph_texts={"turn_1_p001": "主角离开酒馆前往城门。"},
     )
@@ -344,7 +333,10 @@ def test_model_schema_lists_only_current_resolution_operations():
 def test_out_of_scope_model_operations_are_dropped_without_retry():
     response = {
         "decision": "定格人物去留和记录玩家伤势。",
-        "frame": _frame(active_present_npcs=["米莉", "杰克"], evidence_fact_ids=["f1"]),
+        "frame": _frame(
+            active_present_npcs=["米莉", "杰克"],
+            evidence_paragraph_ids=["turn_1_p001"],
+        ),
         "operations": [
             _operation("op1", "participant_add", name="路人"),
             _operation("op2", "temporary_asset_add", asset="临时通行证"),
@@ -355,7 +347,11 @@ def test_out_of_scope_model_operations_are_dropped_without_retry():
     provider = _CountingProvider([json.dumps(response, ensure_ascii=False)])
     updater = StateUpdater(_gateway(provider))
 
-    result = updater.update(_state(), _facts(), core_memory=CoreMemory(items=[]))
+    result = updater.update(
+        _state(),
+        core_memory=CoreMemory(items=[]),
+        paragraph_texts=_paragraphs(),
+    )
 
     assert provider.calls == 1
     assert result.scene.participant_names == ["主角", "米莉", "杰克"]
@@ -371,7 +367,7 @@ def _structural_error_operation(operation_id: str) -> dict:
     return {
         "operation_id": operation_id,
         "reason": "缺少 type，属于结构错误。",
-        "evidence_fact_ids": ["f1"],
+        "evidence_paragraph_ids": ["turn_1_p001"],
     }
 
 
@@ -401,8 +397,8 @@ def test_salvage_uses_second_attempt_valid_subset_only():
 
     result = updater.update(
         _state(),
-        _facts(),
         core_memory=CoreMemory(items=[]),
+        paragraph_texts=_paragraphs(),
     )
 
     assert result.scene.location == "酒馆"
@@ -448,8 +444,8 @@ def test_over_limit_operations_preserve_first_thirty_valid_ops():
 
     result = updater.update(
         _state(),
-        _facts(),
         core_memory=CoreMemory(items=[]),
+        paragraph_texts=_paragraphs(),
     )
 
     assert result.resources.money == 50
@@ -466,7 +462,7 @@ def test_frame_and_llm_operations_have_no_combined_cap():
         {
             "frame": _frame(
                 active_present_npcs=[f"npc{i:02d}" for i in range(1, 32)],
-                evidence_fact_ids=["f1"],
+                evidence_paragraph_ids=["turn_1_p001"],
             ),
             "operations": [
                 _operation(f"op{i}", "money_delta", delta=1)

@@ -177,7 +177,6 @@ def _prepare_persistence_test(monkeypatch, *, opening_pending=None, pending_turn
     from app.domain.current_state.changes import StateChangeSet
     from app.domain.narrative_composer.schemas import NarrativeComposerContext
     from app.domain.scene_summary.schemas import SceneSummary
-    from app.domain.scene_facts.schemas import SceneFactSet
     from app.graph.confirmation_lifecycle import ConfirmationMaintenanceScheduler
 
     runtime = get_campaign_runtime()
@@ -201,7 +200,6 @@ def _prepare_persistence_test(monkeypatch, *, opening_pending=None, pending_turn
     def computed_wave(_graph, state):
         # Replay LLM outputs, retaining deterministic Event activation writes and finalization.
         base_state = pending.current_state if opening_pending else pending.state_before
-        state["scene_facts"] = SceneFactSet(scene_focus=state["effective_scene_text"])
         state["updated_state"] = base_state if opening_pending else base_state.model_copy(update={
             "scene": base_state.scene.model_copy(update={"location": "北门"}),
         })

@@ -40,12 +40,6 @@ from app.domain.current_state.schemas import (
     WorldClock,
 )
 from app.domain.current_state.updater import StateUpdater
-from app.domain.scene_facts import (
-    SceneFactExtractInput,
-    SceneFactExtractor,
-    SceneParagraphInput,
-)
-from app.domain.views import project_scene_facts
 
 
 DEFAULT_CASES_PATH = ROOT_DIR / "benchmarks" / "state_updater" / "cases.json"
@@ -164,7 +158,6 @@ DROPPED_WARNING_CODES = frozenset({
 def evaluate_single_case(
     case: dict[str, Any],
     updater: StateUpdater,
-    extractor: SceneFactExtractor | None = None,
     call_counter: _CallCountingProvider | None = None,
 ) -> CaseEvalResult:
     case_id = case["case_id"]
@@ -174,26 +167,8 @@ def evaluate_single_case(
     expected = case["expected_state"]
 
     paragraph_texts = {
-        "p1": case["scene_text"]
+        "turn_1_p001": case["scene_text"]
     }
-
-    # 动态通过 SceneFactExtractor 抽取事实（完全模拟真实确认管线中的两阶段流转）
-    if extractor is not None:
-        paragraphs_input = [
-            SceneParagraphInput(document_id="p1", text=case["scene_text"])
-        ]
-        extracted_facts = extractor.extract(
-            SceneFactExtractInput(
-                scene_text=case["scene_text"],
-                current_state=initial_state,
-                core_memory=core_memory,
-                scene_paragraphs=paragraphs_input,
-            ),
-            trace_id=f"fact_{case_id}",
-        )
-        scene_facts_json = project_scene_facts(extracted_facts)
-    else:
-        scene_facts_json = case["scene_facts_json"]
 
     # 执行状态更新
     if call_counter is not None:
@@ -201,7 +176,6 @@ def evaluate_single_case(
     start_time = time.perf_counter()
     updated_state = updater.update(
         initial_state,
-        scene_facts_json,
         core_memory=core_memory,
         paragraph_texts=paragraph_texts,
         trace_id=f"bench_{case_id}",
@@ -285,7 +259,6 @@ def run_benchmark(cases_path: Path) -> dict[str, Any]:
     gateway = create_gateway()
     call_counter = _CallCountingProvider(gateway.provider)
     gateway._provider = call_counter  # type: ignore[assignment]
-    extractor = SceneFactExtractor(gateway)
     updater = StateUpdater(gateway)
 
     results: list[CaseEvalResult] = []
@@ -295,7 +268,7 @@ def run_benchmark(cases_path: Path) -> dict[str, Any]:
     for idx, case in enumerate(cases, 1):
         print(f"[{idx}/{len(cases)}] 测试用例: {case['case_id']} ({case['name']})...", end=" ", flush=True)
         res = evaluate_single_case(
-            case, updater, extractor=extractor, call_counter=call_counter
+            case, updater, call_counter=call_counter
         )
         status_str = "✅ PASS" if res.passed else "❌ FAIL"
         print(status_str)

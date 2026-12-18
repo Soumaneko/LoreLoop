@@ -129,7 +129,6 @@ class FinalSceneFrame(BaseModel):
     final_phase: WorldPhase | None = None
     active_present_npcs: list[str] = Field(default_factory=list)
     departed_npcs: list[str] = Field(default_factory=list)
-    evidence_fact_ids: list[str] = Field(default_factory=list)
     evidence_paragraph_ids: list[str] = Field(default_factory=list)
 
     @field_validator(

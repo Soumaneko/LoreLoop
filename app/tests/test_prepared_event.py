@@ -99,7 +99,7 @@ def run_executor(stores, gateway, *, turn_index=2, world_clock=None):
         core_memory=CoreMemory(items=[]),
         current_state=current_state,
         user_input="去旧盐仓附近看看。",
-        scene_facts={"scene_focus": "主角靠近旧盐仓。", "facts": []},
+        scene_text="主角靠近旧盐仓。",
         recent_summaries=[],
         selection_summaries=[],
         turn_index=turn_index,

@@ -2,7 +2,7 @@
 
 确定性身份解析（``identity_resolver``）已把「称呼→档案」归并完成，本模块只做两件事：
 
-1. 单次 LLM 调用：把每个已解析 NPC 的当前档案 + 本章对应 facts/evidence 投影成
+1. 单次 LLM 调用：把本轮 appeared NPC 名册与完整编号正文投影成
    ``npc_batch_json``，让 LLM 只输出 ``npc_id → field changes``（不再判断
    mention/alias/new/ignore，不再生成新 NPC 完整档案）；
 2. 确定性 per-field 容错 admission：单条/单字段非法只丢那一项，CurrentState 同步
@@ -65,7 +65,6 @@ from app.domain.npc_profile.turn_contract import (
     NPC_SCENE_SUMMARY_HARD_LIMIT,
     NPC_SCENE_SUMMARY_SOFT_LIMIT,
 )
-from app.domain.scene_facts.schemas import SceneFactSet
 from app.domain.scene_writer.schemas import NPCUsage
 
 _SOURCE_SCENE_PARAGRAPH = "scene_paragraph"
@@ -106,8 +105,8 @@ class NPCBatchUpdater:
         *,
         resolved: list[ResolvedNpc],
         profiles: list[NPCProfile],
-        scene_facts: SceneFactSet,
         evidence_documents: dict[str, HistoryDocument],
+        player_name: str,
         turn_index: int,
         scene_id: str,
         trace_id: str | None = None,
@@ -117,8 +116,8 @@ class NPCBatchUpdater:
         input_data = build_npc_batch_input(
             resolved=resolved,
             profiles=profiles,
-            scene_facts=scene_facts,
             evidence_documents=evidence_documents,
+            player_name=player_name,
         )
         input_data["output_schema_json"] = schema_json(NPCBatchUpdateDisplay)
         expected_npc_ids = {item.npc_id for item in resolved}
@@ -509,56 +508,22 @@ def build_npc_batch_input(
     *,
     resolved: list[ResolvedNpc],
     profiles: list[NPCProfile],
-    scene_facts: SceneFactSet,
     evidence_documents: dict[str, HistoryDocument],
+    player_name: str,
 ) -> dict[str, str]:
-    """确定性请求投影：每 npc 的当前公开字段 + 本章相关 facts + 相关正文 evidence。
+    """确定性请求投影：玩家姓名 + appeared NPC 名册 + 一次完整编号正文段落。
 
     processor 与 benchmark 的 staleness 镜像共用同一事实源。调用方应传入已过滤为
-    本轮本场景正文段落的 ``evidence_documents``。
+    本轮本场景正文段落的 ``evidence_documents``；正文按段落顺序完整提供一次，
+    不按人物姓名筛选。
     """
     by_id = {profile.npc_id: profile for profile in profiles}
-    entries: list[dict] = []
+    roster: list[dict] = []
     for item in resolved:
         profile = by_id.get(item.npc_id)
         if profile is None:
             continue
-        identity_surfaces = [
-            item.canonical_name, *item.primary_surfaces,
-        ]
-        surface_keys = [
-            normalize_compact_key(surface) for surface in identity_surfaces
-        ]
-        fact_evidence = set(item.evidence_fact_ids)
-        paragraph_evidence = set(item.evidence_paragraph_ids)
-        facts = [
-            {"fact_id": fact.fact_id, "fact": fact.fact}
-            for fact in scene_facts.facts
-            if fact.fact_id in fact_evidence
-            or any(key in normalize_compact_key(fact.fact) for key in surface_keys)
-        ]
-        evidence = [
-            {"document_id": document.document_id, "text": document.text}
-            for document in sorted(
-                (
-                    document
-                    for document in evidence_documents.values()
-                    if document.source_type == _SOURCE_SCENE_PARAGRAPH
-                    and (
-                        document.document_id in paragraph_evidence
-                        or any(
-                            key in normalize_compact_key(document.text)
-                            for key in surface_keys
-                        )
-                    )
-                ),
-                key=lambda document: (
-                    document.paragraph_index if document.paragraph_index is not None else 0,
-                    document.document_id,
-                ),
-            )
-        ]
-        entries.append({
+        roster.append({
             "npc_id": item.npc_id,
             "name": item.canonical_name,
             "surfaces": list(item.primary_surfaces),
@@ -567,10 +532,28 @@ def build_npc_batch_input(
                 "appearance": profile.appearance,
                 "faction": profile.faction,
             },
-            "facts": facts,
-            "evidence": evidence,
         })
-    return {"npc_batch_json": json.dumps(entries, ensure_ascii=False, indent=2)}
+    paragraphs = [
+        {"document_id": document.document_id, "text": document.text}
+        for document in sorted(
+            (
+                document
+                for key, document in evidence_documents.items()
+                if key == document.document_id
+                and document.source_type == _SOURCE_SCENE_PARAGRAPH
+            ),
+            key=lambda document: (
+                document.paragraph_index if document.paragraph_index is not None else 0,
+                document.document_id,
+            ),
+        )
+    ]
+    payload = {
+        "player_name": player_name,
+        "npcs": roster,
+        "paragraphs": paragraphs,
+    }
+    return {"npc_batch_json": json.dumps(payload, ensure_ascii=False, indent=2)}
 
 
 def _current_scene_evidence(
@@ -598,7 +581,6 @@ def apply_npc_batch_update(
     *,
     npc_store: NPCProfileStore,
     gateway: LLMGateway,
-    scene_facts: SceneFactSet,
     npc_usages: list[NPCUsage],
     evidence_documents: dict[str, HistoryDocument],
     current_state: CurrentState,
@@ -620,7 +602,6 @@ def apply_npc_batch_update(
     profiles = npc_store.list_all()
     resolution = resolve_npc_identities(
         profiles=profiles,
-        npc_mentions=scene_facts.npc_mentions,
         npc_usages=npc_usages,
         player_name=current_state.player.name,
     )
@@ -681,8 +662,8 @@ def apply_npc_batch_update(
             if item.presence == "appeared"
         ],
         profiles=profiles,
-        scene_facts=scene_facts,
         evidence_documents=current_evidence,
+        player_name=current_state.player.name,
         turn_index=turn_index,
         scene_id=scene_id,
         trace_id=trace_id,

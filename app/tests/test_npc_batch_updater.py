@@ -24,7 +24,11 @@ from app.domain.current_state.schemas import (
     PlayerState,
     SceneState,
 )
-from app.domain.npc_profile.batch_updater import NPCBatchUpdater, apply_npc_batch_update
+from app.domain.npc_profile.batch_updater import (
+    NPCBatchUpdater,
+    apply_npc_batch_update,
+    build_npc_batch_input,
+)
 from app.domain.npc_profile.change_admission import admit_npc_batch_update
 from app.domain.npc_profile.changes import NPCBatchCoverage
 from app.domain.npc_profile.identity_resolver import ResolvedNpc
@@ -32,12 +36,6 @@ from app.domain.npc_profile.schemas import NPCProfile
 from app.domain.npc_profile.selection import select_context_profiles
 from app.domain.npc_profile.turn_contract import NPCBatchUpdateEntry, NPCSceneSummaryDraft, ScalarStableChange
 from app.domain.scene_writer.schemas import NPCUsage
-from app.domain.scene_facts.schemas import (
-    NpcPresence,
-    SceneFact,
-    SceneFactSet,
-    SceneNpcMention,
-)
 
 _SCENE_ID = "scene_001"
 _TURN_INDEX = 3
@@ -78,18 +76,6 @@ def _evidence(scene_text=_SCENE_TEXT) -> dict:
             scene_text=scene_text,
         )
     }
-
-
-def _facts(*, mentions=None, fact_text="沈孤鸿让沈二关门。") -> SceneFactSet:
-    return SceneFactSet(
-        scene_focus="沈孤鸿在醉花楼。",
-        facts=[SceneFact(fact_id="f1", fact=fact_text)],
-        npc_mentions=list(mentions or []),
-    )
-
-
-def _mention(primary, *, presence: NpcPresence = "appeared") -> SceneNpcMention:
-    return SceneNpcMention(primary_surface=primary, presence=presence, evidence_fact_ids=["f1"])
 
 
 def _entry(npc_id, *, stable_changes=None, scene_summary=None) -> NPCBatchUpdateEntry:
@@ -213,7 +199,6 @@ def test_parse_batch_updates_rejects_known_abilities_but_keeps_other_fields():
 
 
 def test_workflow_resolves_and_applies_to_store():
-    mentions = [_mention("沈孤鸿")]
     gateway = _gateway({
         "updates": [
             {
@@ -229,8 +214,7 @@ def test_workflow_resolves_and_applies_to_store():
         result = apply_npc_batch_update(
             npc_store=store,
             gateway=gateway,  # type: ignore[arg-type]
-            scene_facts=_facts(mentions=mentions),
-            npc_usages=[NPCUsage(name="沈孤鸿", surfaces=["沈孤鸿", "沈二爷", "他"], presence=mentions[0].presence)],
+            npc_usages=[NPCUsage(name="沈孤鸿", surfaces=["沈孤鸿", "沈二爷", "他"], presence="appeared")],
             evidence_documents=_evidence(_SCENE_TEXT.replace("沈二在", "沈二爷在")),
             current_state=_state(),
             turn_index=_TURN_INDEX,
@@ -248,7 +232,6 @@ def test_workflow_resolves_and_applies_to_store():
 
 
 def test_mentioned_only_npc_excluded_from_batch_and_field_output():
-    mentions = [_mention("沈孤鸿", presence="mentioned_only")]
     response = {
         "updates": [
             {
@@ -265,8 +248,7 @@ def test_mentioned_only_npc_excluded_from_batch_and_field_output():
         result = apply_npc_batch_update(
             npc_store=store,
             gateway=gateway,  # type: ignore[arg-type]
-            scene_facts=_facts(mentions=mentions),
-            npc_usages=[NPCUsage(name="沈孤鸿", surfaces=["沈孤鸿", "沈二爷", "他"], presence=mentions[0].presence)],
+            npc_usages=[NPCUsage(name="沈孤鸿", surfaces=["沈孤鸿", "沈二爷", "他"], presence="mentioned_only")],
             evidence_documents=_evidence(_SCENE_TEXT.replace("沈二在", "沈二爷在")),
             current_state=_state(),
             turn_index=_TURN_INDEX,
@@ -296,7 +278,7 @@ def test_descriptive_recall_ends_on_first_formal_mention_or_expiry(reveal):
                 NPCUsage(name=profile.name, surfaces=surfaces, presence="appeared")
             ] if surfaces else []
             apply_confirmed_npc_turn(
-                npc_store=store, gateway=_gateway({"updates": []}), scene_facts=_facts(),
+                npc_store=store, gateway=_gateway({"updates": []}),
                 npc_usages=usages, current_state=state, user_input="", scene_text=text,
                 turn_index=turn, scene_id=_SCENE_ID,
             )
@@ -348,7 +330,6 @@ def test_no_usage_never_scans_prose_into_batch():
         result = apply_npc_batch_update(
             npc_store=store,
             gateway=gateway,  # type: ignore[arg-type]
-            scene_facts=_facts(mentions=[]),
             npc_usages=[],
             evidence_documents=_evidence(),
             current_state=_state(),
@@ -378,11 +359,44 @@ def _run_processor(mock):
             )
         ],
         profiles=[_profile()],
-        scene_facts=_facts(),
         evidence_documents=_evidence(),
+        player_name="萧欢",
         turn_index=_TURN_INDEX,
         scene_id=_SCENE_ID,
     )
+
+
+def test_build_batch_input_provides_roster_and_complete_ordered_paragraphs():
+    scene_text = "沈孤鸿走进醉花楼。\n\n门外传来脚步声。\n\n沈二在门口守着。"
+    evidence = _evidence(scene_text)
+    result = build_npc_batch_input(
+        resolved=[
+            ResolvedNpc(
+                npc_id="npc_001",
+                canonical_name="沈孤鸿",
+                presence="appeared",
+                primary_surfaces=("沈孤鸿", "沈二"),
+            )
+        ],
+        profiles=[_profile(aliases=["沈二"])],
+        evidence_documents=dict(reversed(list(evidence.items()))),
+        player_name="萧欢",
+    )
+
+    payload = json.loads(result["npc_batch_json"])
+    assert payload["player_name"] == "萧欢"
+    assert [npc["npc_id"] for npc in payload["npcs"]] == ["npc_001"]
+    assert payload["npcs"][0]["surfaces"] == ["沈孤鸿", "沈二"]
+    assert [paragraph["document_id"] for paragraph in payload["paragraphs"]] == [
+        "turn_3_p001",
+        "turn_3_p002",
+        "turn_3_p003",
+    ]
+    assert [paragraph["text"] for paragraph in payload["paragraphs"]] == [
+        "沈孤鸿走进醉花楼。",
+        "门外传来脚步声。",
+        "沈二在门口守着。",
+    ]
 
 
 def test_processor_provider_failure_propagates():

@@ -1114,7 +1114,6 @@ function stepTasks(scope, stepName) {
     scene_written: ["narrative_compose"],
   };
   const confirmation = {
-    scene_facts_done: ["scene_fact_extract"],
     state_update_done: ["state_update"],
     continuity_projected: ["continuity_project"],
     npc_profile_updated: ["npc_batch_update"],
@@ -1189,7 +1188,6 @@ function stepSummary(name, data) {
   if (name === "narrative_revised") return "Composer retried";
   if (name === "scene_written") return `turn ${data.turn_index || "?"}`;
   if (name === "state_update_done") return "state updated";
-  if (name === "scene_facts_done") return `${data.scene_facts?.facts?.length || 0} facts`;
   if (name === "continuity_projected") return `${data.continuity_projection?.operations?.length || 0} operations`;
   if (name === "npc_profile_updated") return `${data.new_npc_candidates?.length || 0} 候选 · ${data.warnings?.length || 0} 警告`;
   if (name === "finish") return data.status || "done";
@@ -1267,19 +1265,15 @@ function contextFactCard(fact) {
 function renderConfirmation() {
   const c = merged("confirmation");
   if (!state.run.confirmation.order.length) return `<div class="empty">暂无确认流程。</div>`;
-  const sceneFacts = c.scene_facts || step("confirmation", "scene_facts_done")?.scene_facts;
-  const facts = sceneFacts?.facts || [];
-  const npcMentions = sceneFacts?.npc_mentions || [];
   const npcUpdate = step("confirmation", "npc_profile_updated") || c;
   const candidates = npcUpdate.new_npc_candidates || [];
   const warnings = npcUpdate.warnings || c.warnings || step("confirmation", "npc_profiles_updated")?.warnings || [];
   const updatedNpcIds = c.updated_npc_profile_ids || step("confirmation", "npc_profiles_updated")?.updated_npc_profile_ids;
   return `
     ${timeline("confirmation", "确认事件")}
-    ${card("Scene Facts", facts.length ? facts.map(contextFactCard).join("") : `<div class="empty">暂无事实</div>`)}
     ${renderStateDiff()}
     ${card("Continuity Operations", renderContinuityProjection(c.continuity_projection || step("confirmation", "continuity_projected")?.continuity_projection))}
-    ${card("NPC Profile Updates", renderNpcUpdates(npcMentions, candidates, warnings, updatedNpcIds))}
+    ${card("NPC Profile Updates", renderNpcUpdates(candidates, warnings, updatedNpcIds))}
   `;
 }
 
@@ -1311,8 +1305,6 @@ function renderSettingDebug() {
 
 function renderNpcDebug() {
   const c = merged("confirmation");
-  const sceneFacts = c.scene_facts || step("confirmation", "scene_facts_done")?.scene_facts;
-  const npcMentions = sceneFacts?.npc_mentions || [];
   const npcUpdate = step("confirmation", "npc_profile_updated") || c;
   const candidates = npcUpdate.new_npc_candidates || [];
   const warnings = npcUpdate.warnings || c.warnings || step("confirmation", "npc_profiles_updated")?.warnings || [];
@@ -1322,7 +1314,7 @@ function renderNpcDebug() {
   const npcCount = server.npc_profile_count ?? npcProfiles.length;
   const npcActiveCount = server.npc_active_profile_count ?? npcProfiles.filter((p) => p.active !== false).length;
   return `
-    ${card("NPC 提取", renderNpcUpdates(npcMentions, candidates, warnings, updatedIds))}
+    ${card("NPC 提取", renderNpcUpdates(candidates, warnings, updatedIds))}
     ${card(`NPC 档案 (${npcActiveCount}/${npcCount})`, npcProfiles.length ? npcProfiles.map(npcProfileCard).join("") : `<div class="empty">暂无 NPC 档案</div>`)}
   `;
 }
@@ -1613,40 +1605,22 @@ function stateSummary(s) {
   ]);
 }
 
-function renderNpcUpdates(mentions, candidates = [], warnings = [], updatedIds = []) {
-  const mentionCount = mentions?.length || 0;
+function renderNpcUpdates(candidates = [], warnings = [], updatedIds = []) {
   const candidateCount = candidates?.length || 0;
   const warningCount = warnings?.length || 0;
-  if (!mentionCount && !candidateCount && !warningCount && !updatedIds?.length) {
-    return `<div class="empty">No write_db 或本轮无 NPC 人物簇/候选/警告。</div>`;
+  if (!candidateCount && !warningCount && !updatedIds?.length) {
+    return `<div class="empty">本轮无 NPC 候选/更新/警告。</div>`;
   }
   return `
     ${metrics([
-      metric("人物簇", mentionCount),
       metric("新候选", candidateCount, candidateCount ? "ok" : ""),
       metric("更新档案", updatedIds?.length || 0, "ok"),
       metric("警告", warningCount, warningCount ? "warn" : ""),
     ])}
-    ${mentionCount ? details(`人物簇 (${mentionCount})`, (mentions || []).map(npcMentionCard).join(""), true) : ""}
     ${candidateCount ? details(`新候选 (${candidateCount})`, (candidates || []).map(npcCandidateCard).join("")) : ""}
     ${warningCount ? details(`警告 (${warningCount})`, (warnings || []).map(npcWarningCard).join("")) : ""}
     ${updatedIds?.length ? card("更新 NPC 档案ID", chips(updatedIds)) : ""}
   `;
-}
-
-function npcMentionCard(mention) {
-  const primary = mention.primary_surface || "?";
-  const relations = mention.alias_relations || [];
-  const facts = mention.evidence_fact_ids || [];
-  const paragraphs = mention.evidence_paragraph_ids || [];
-  return `<div class="section-card">
-    <div class="card-title"><span>${esc(text(primary))}</span></div>
-    ${relations.length ? kv([["关系", relations.map((r) => `${esc(text(r.surface))}（${esc(r.basis)}）`).join("，")]]) : ""}
-    ${facts.length || paragraphs.length ? kv([
-      ["事实证据", facts.length ? chips(facts) : ""],
-      ["段落证据", paragraphs.length ? chips(paragraphs) : ""],
-    ]) : ""}
-  </div>`;
 }
 
 function npcCandidateCard(candidate) {
@@ -1919,7 +1893,6 @@ function handleGenerationPipelineEvent(event, { retry = false } = {}) {
 
 function handleConfirmationPipelineEvent(event) {
   if (event.step === "state_update_done") state.activeTab = "diff";
-  if (event.step === "scene_facts_done") state.activeTab = "confirmation";
   if (event.step === "npc_profile_updated") state.activeTab = "npc";
   if (event.step === "action_preview_done") state.activeTab = "preview";
   if (event.step === "finish") {

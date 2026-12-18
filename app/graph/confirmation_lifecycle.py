@@ -133,7 +133,6 @@ class ConfirmationPreparer:
             "confirmation_scene_text": confirmation_scene_text,
             "existing_npc_profiles": existing_npc_profiles,
             "npc_usages": npc_usages,
-            "used_npcs": used_npcs,
             "core_memory": core_memory,
         }
 

@@ -1,14 +1,16 @@
-"""Associate Composer's archive names with profiles and Scene Facts evidence."""
+"""Associate Composer's archive names with profiles."""
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import Literal
 
 from app.core.text import normalize_compact_key
 from app.domain.current_state.schemas import CurrentState
 from app.domain.npc_profile.schemas import NPCProfile
-from app.domain.scene_facts.schemas import NpcPresence, SceneNpcMention
 from app.domain.scene_writer.schemas import NPCUsage
+
+NpcPresence = Literal["appeared", "mentioned_only"]
 
 
 @dataclass(frozen=True)
@@ -17,8 +19,6 @@ class ResolvedNpc:
     canonical_name: str
     presence: NpcPresence
     primary_surfaces: tuple[str, ...] = ()
-    evidence_fact_ids: tuple[str, ...] = ()
-    evidence_paragraph_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -38,11 +38,10 @@ class NpcIdentityResolution:
 
 def resolve_npc_identities(
     *, profiles: list[NPCProfile], npc_usages: list[NPCUsage],
-    npc_mentions: list[SceneNpcMention], player_name: str,
+    player_name: str,
 ) -> NpcIdentityResolution:
     player = normalize_compact_key(player_name)
     by_name = {normalize_compact_key(profile.name): profile for profile in profiles}
-    evidence = {normalize_compact_key(item.primary_surface): item for item in npc_mentions}
     resolved = {}
     unmatched = 0
     for usage in npc_usages:
@@ -54,7 +53,6 @@ def resolve_npc_identities(
             unmatched += 1
             continue
         old = resolved.get(profile.npc_id)
-        mention = evidence.get(key)
         surfaces = list(dict.fromkeys([
             *(old.primary_surfaces if old else ()), *usage.surfaces,
         ]))
@@ -62,8 +60,6 @@ def resolve_npc_identities(
             npc_id=profile.npc_id, canonical_name=profile.name,
             presence="appeared" if usage.presence == "appeared" or (old and old.presence == "appeared") else "mentioned_only",
             primary_surfaces=tuple(surfaces),
-            evidence_fact_ids=tuple(mention.evidence_fact_ids) if mention else (),
-            evidence_paragraph_ids=tuple(mention.evidence_paragraph_ids) if mention else (),
         )
     values = tuple(sorted(resolved.values(), key=lambda item: (item.canonical_name, item.npc_id)))
     appeared = sum(item.presence == "appeared" for item in values)

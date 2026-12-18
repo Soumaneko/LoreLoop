@@ -15,7 +15,6 @@ const TASK_LABELS = {
   opening_foundation: "开局基础",
   opening_setting_requirements: "世界设定推导",
   opening_scene: "序章生成",
-  scene_fact_extract: "场景事实提取",
   state_update: "世界状态更新",
   continuity_project: "未决事项",
   npc_batch_update: "人物资料批量更新",

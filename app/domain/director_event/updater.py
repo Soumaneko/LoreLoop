@@ -1,4 +1,4 @@
-"""Record confirmed scene facts on an existing Event."""
+"""Update Event facts from the confirmed scene text."""
 
 import json
 from collections.abc import Sequence
@@ -46,7 +46,7 @@ class DirectorEventFactUpdater:
         self.llm = llm
 
     def update(
-        self, *, event: DirectorEvent, scene_text: str, scene_facts: dict,
+        self, *, event: DirectorEvent, scene_text: str,
         user_input: str, current_state: CurrentState, core_memory: CoreMemory,
         fact_changes: str, actor_candidates: Sequence[NPCProfile] = (),
         trace_id: str | None = None,
@@ -73,7 +73,6 @@ class DirectorEventFactUpdater:
             input_data={
                 "event_json": json.dumps(updater_event_view(event), ensure_ascii=False, indent=2),
                 "scene_text": scene_text,
-                "scene_facts_json": json.dumps(scene_facts, ensure_ascii=False, indent=2),
                 "user_input": user_input,
                 "current_state_json": current_state.model_dump_json(indent=2),
                 "core_memory_json": core_memory.model_dump_json(indent=2),

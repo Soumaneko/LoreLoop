@@ -7,7 +7,6 @@ from app.domain.director import DirectorDecisionBatch, DirectorObservation
 from app.domain.director_event.composition import DirectorEventComposition
 from app.domain.director_event.schemas import DirectorEvent
 from app.domain.director_npc import DirectorNPCDraft
-from app.domain.scene_facts.schemas import SceneFactSet
 
 
 def run_generation_director_agent(**kwargs):
@@ -154,7 +153,7 @@ def make_review_node_state(
         ),
         "core_memory": CoreMemory(items=[]),
         "updated_state": updated_state,
-        "scene_facts": SceneFactSet(scene_focus="深夜码头。"),
+        "effective_scene_text": "深夜码头。",
         "recent_summaries": [],
         "events": [],
     }

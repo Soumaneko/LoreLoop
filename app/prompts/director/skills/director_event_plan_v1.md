@@ -54,10 +54,10 @@
 {current_state_json}
 ```
 
-## 本回合已确认场景事实
+## 本轮已确认正文
 
-```json
-{scene_facts_json}
+```text
+{scene_text}
 ```
 
 ## SceneSummaries（最近 5 条）

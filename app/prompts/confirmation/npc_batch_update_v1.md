@@ -14,10 +14,10 @@
 
 # 字段语义
 
-逐个 NPC 对照 `current`、`facts` 和 `evidence`，把本轮新确认的信息归入最合适的字段。同一段正文可以同时明确支持多个字段，应对每个字段分别判断，完整记录它所支持的变化。
+逐个 NPC 对照 `current` 和 `paragraphs`，把本轮新确认的信息归入最合适的字段。同一段正文可以同时明确支持多个字段，应对每个字段分别判断，完整记录它所支持的变化。
 
 - `scene_summary`：该 NPC 本轮**实际参与**场景的公开表现记录，20–160 字压缩本轮其言语、行动、明确决定与可观察状态。只写本轮正文直接呈现的内容。
-- 条目层的 `evidence_ids`：仅支持同条目的 `scene_summary`，引用 1–6 条直接支持它的 `evidence.document_id`（同一 `document_id` 不重复计入）。
+- 条目层的 `evidence_ids`：仅支持同条目的 `scene_summary`，引用 1–6 条直接支持它的 `paragraphs[].document_id`（同一 `document_id` 不重复计入）。
 - `role`：人物的长期身份、职业、职位或社会角色。
 - `faction`：人物明确所属、效忠或代表的组织。职位同时明确了组织归属时，可同时更新 `role` 和 `faction`。
 - `appearance`：相对稳定、可用于识别人物的外貌特征。
@@ -31,9 +31,9 @@
 
 # 处理原则
 
-1. 从 `facts` 理解本轮变化，用 `evidence` 确认稳定字段的依据。可以将正文明确表达的信息规范化、简洁归纳，保持事实含义不变。
+1. 从 `paragraphs` 的完整本轮正文判断本轮变化，可以将正文明确表达的信息规范化、简洁归纳，保持事实含义不变。
 2. 每个输入 NPC 都必须输出一条 `scene_summary`；即使该 NPC 的 stable 字段没有变化（`stable_changes` 为空），仍必须输出 `scene_summary`。不能因为「没有字段变化」就省略该 NPC 的摘要。
-3. 条目层的 `evidence_ids` 支持摘要；每条 `stable_changes` 内的 `evidence_ids` 支持该字段变化。分别从该 NPC 的 `evidence` 列表中选取直接支持对应内容的 `document_id`。
+3. 条目层的 `evidence_ids` 支持摘要；每条 `stable_changes` 内的 `evidence_ids` 支持该字段变化。分别从 `paragraphs` 的 `document_id` 中选取直接支持对应内容的段落；正文按顺序完整提供，不按人物姓名筛选，段落中可能以代词、称谓或描述指代该 NPC。
 4. `scene_summary` 只描述本轮实际出场（appeared）NPC 的公开表现；只被谈论、回忆或转述的 NPC 不输出 `scene_summary`。
 5. `scene_summary` 严禁写成人物传记或跨回合经历：不搬运 `current` 中已有的信息，不叠加前几回合的内容，不推断内心动机、隐藏计划或环境铺陈；同一 NPC 的两次出场各写各的独立摘要。
 6. `npc_id` 使用输入 `npc_batch_json` 中给出的值。
@@ -47,11 +47,12 @@
 {npc_batch_json}
 ```
 
-每个条目包含：
+包含三个部分：
 
-- `surfaces`：本轮正文中对应此人的称呼，与 `name` 指向同一人物。
-- `npc_id`：既有档案的唯一标识（程序确定，不可自造）；
-- `name`：该 NPC 的规范名；
-- `current`：该 NPC 当前档案的公开字段，作为变化判断的基线；
-- `facts`：该 NPC 本轮相关的 Scene Facts 事实（含 `fact_id`）；
-- `evidence`：该 NPC 本轮相关的正文段落（`document_id` + 文本）。
+- `player_name`：玩家角色的规范名。正文中以第二人称“你”指代玩家角色；在 `scene_summary` 中提及玩家时使用该姓名（若为空则称“玩家”），不要混用“你 / 对方 / 主角”等称呼。
+- `npcs`：本轮可更新的 appeared NPC 名单（程序确定）：
+  - `surfaces`：本轮正文中对应此人的称呼，与 `name` 指向同一人物。
+  - `npc_id`：既有档案的唯一标识（程序确定，不可自造）；
+  - `name`：该 NPC 的规范名；
+  - `current`：该 NPC 当前档案的公开字段，作为变化判断的基线。
+- `paragraphs`：本轮完整正文段落，按正文顺序各提供一次（`document_id` + `text`）。所有 `evidence_ids` 必须引用这里的 `document_id`。

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from app.core.cancellation import raise_if_cancelled
@@ -23,17 +22,11 @@ from app.domain.director_event.workflows import (
     expire_active_events_workflow,
 )
 from app.core.text import normalize_compact_key
-from app.domain.npc_profile.identity_resolver import archive_alias_surfaces, project_used_npcs
+from app.domain.npc_profile.identity_resolver import archive_alias_surfaces
 from app.domain.npc_profile.workflows import (
     apply_confirmed_npc_turn,
 )
-from app.domain.scene_facts import (
-    SceneFactExtractInput,
-    SceneFactExtractor,
-    SceneParagraphInput,
-)
 from app.domain.scene_summary.summarizer import SceneSummarizer
-from app.domain.views import project_scene_facts
 from app.domain.world_setting.creator import WorldSettingCreator
 from app.domain.world_setting.replenishment import replenishment_inputs
 from app.domain.world_setting.schemas import setting_matches_text
@@ -107,78 +100,6 @@ def continuity_project_node(state: ConfirmationState) -> ConfirmationState:
     }
 
 
-def scene_fact_extract_node(state: ConfirmationState) -> ConfirmationState:
-    pipeline_input = state["pipeline_input"]
-    trace_id = state["trace_id"]
-    cache = ConfirmationCache(state["cache"])
-    core_memory = state["core_memory"]
-    used_npcs = state["used_npcs"]
-    scene_paragraphs = [
-        SceneParagraphInput(
-            document_id=document.document_id,
-            text=document.text,
-        )
-        for document in build_turn_documents(
-            scene_id=state["state_before_update"].scene.scene_id,
-            turn_index=pipeline_input.turn_index,
-            user_input=pipeline_input.user_input,
-            scene_text=state["effective_scene_text"],
-        )
-        if document.source_type == "scene_paragraph"
-    ]
-
-    computed = False
-
-    def compute_scene_facts():
-        nonlocal computed
-        computed = True
-        return SceneFactExtractor(_gateway_for(state)).extract(
-            SceneFactExtractInput(
-                scene_text=state["effective_scene_text"],
-                current_state=state["state_before_update"],
-                core_memory=core_memory,
-                scene_paragraphs=scene_paragraphs,
-                used_npcs=used_npcs,
-            ),
-            trace_id=trace_id,
-        )
-
-    scene_facts = cache.compute_if_missing("scene_facts", compute_scene_facts)
-    diagnostics = _diagnostics(state)
-    if computed and scene_facts.degraded:
-        reasons = set(scene_facts.degraded_reasons)
-        if reasons & {"facts", "provider", "parse", "structure"} or not reasons:
-            diagnostics.warning(
-                source="scene_facts",
-                code="scene_facts_degraded",
-                message="Scene Facts 降级：facts 或整体输出不可用。",
-                trace_id=trace_id,
-                task="scene_facts",
-                turn_index=getattr(pipeline_input, "turn_index", None),
-            )
-        if "npc_mentions" in reasons:
-            diagnostics.warning(
-                source="scene_facts",
-                code="npc_mentions_degraded",
-                message="Scene Facts 降级：npc_mentions 不可用或部分被清理。",
-                trace_id=trace_id,
-                task="scene_facts",
-                turn_index=getattr(pipeline_input, "turn_index", None),
-            )
-    return {
-        "scene_facts": scene_facts,
-        "scene_facts_json": project_scene_facts(scene_facts),
-        "events": [{
-            "step": "scene_facts_done",
-            "data": {
-                "warning_codes": (["scene_facts_degraded"] if scene_facts.degraded else [])
-                                 + (["npc_mentions_degraded"] if "npc_mentions" in scene_facts.degraded_reasons else []),
-                "scene_facts": model_data(scene_facts),
-            },
-        }],
-    }
-
-
 def state_update_node(state: ConfirmationState) -> ConfirmationState:
     pipeline_input = state["pipeline_input"]
     trace_id = state["trace_id"]
@@ -220,7 +141,6 @@ def state_update_node(state: ConfirmationState) -> ConfirmationState:
         }
         updated_state = updater.update(
             state["state_before_update"],
-            state["scene_facts_json"],
             core_memory=state["core_memory"],
             npc_aliases=npc_aliases,
             paragraph_texts=paragraph_texts,
@@ -332,12 +252,7 @@ def action_preview_node(state: ConfirmationState) -> ConfirmationState:
                 if scene_was_edited
                 else pipeline_input.scene_result.next_action_directions
             ),
-            scene_facts=state["scene_facts"],
-            scene_text=(
-                state["effective_scene_text"]
-                if not state["scene_facts"].facts
-                else None
-            ),
+            scene_text=state["effective_scene_text"],
             trace_id=trace_id,
         )
 
@@ -387,7 +302,6 @@ def director_agent_confirm_node(state: ConfirmationState) -> ConfirmationState:
             core_memory=state["core_memory"],
             current_state=state["updated_state"],
             user_input=pipeline_input.user_input,
-            scene_facts=state["scene_facts"].model_dump(mode="json"),
             recent_summaries=state.get("recent_summaries", []),
             selection_summaries=state.get("selection_summaries", []),
             turn_index=pipeline_input.turn_index,
@@ -444,7 +358,6 @@ def npc_profile_update_node(state: ConfirmationState) -> ConfirmationState:
             return apply_confirmed_npc_turn(
                 npc_store=npc_store,
                 gateway=_gateway_for(state),
-                scene_facts=state["scene_facts"],
                 npc_usages=state.get("npc_usages", []),
                 current_state=state["updated_state"],
                 user_input=pipeline_input.user_input,
@@ -569,11 +482,6 @@ def director_event_expiry_node(state: ConfirmationState) -> ConfirmationState:
     turn_index = pipeline_input.turn_index
     reviews = []
     review_warnings: list[tuple[str, str]] = []
-    scene_facts_json = json.dumps(
-        state["scene_facts"].model_dump(mode="json"),
-        ensure_ascii=False,
-        indent=2,
-    )
     with state["runtime_services"].stores.director_event as event_store:
         active_events = [
             event
@@ -590,7 +498,7 @@ def director_event_expiry_node(state: ConfirmationState) -> ConfirmationState:
                 active_results = expire_active_events_workflow(
                     due_events=due_events,
                     user_input=pipeline_input.user_input,
-                    scene_facts=scene_facts_json,
+                    scene_text=state["effective_scene_text"],
                     current_state=state["updated_state"],
                     core_memory=state["core_memory"],
                     scene_summaries=state.get("selection_summaries", []),

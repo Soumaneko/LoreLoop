@@ -1,4 +1,3 @@
-import json
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -77,17 +76,17 @@ class StateUpdater:
     def update(
         self,
         current_state: CurrentState,
-        scene_facts: str,
         *,
         core_memory: CoreMemory,
+        paragraph_texts: dict[str, str],
         npc_aliases: dict[str, list[str]] | None = None,
-        paragraph_texts: dict[str, str] | None = None,
         trace_id: str | None = None,
     ) -> CurrentState:
         self.last_warnings = []
+        if not any(text.strip() for text in paragraph_texts.values()):
+            raise ValueError("State update requires confirmed scene paragraphs")
         schema = schema_json(StateResolutionOutput)
-        valid_fact_ids = _scene_fact_ids(scene_facts)
-        valid_paragraph_ids = set(paragraph_texts or {})
+        valid_paragraph_ids = set(paragraph_texts)
         paragraph_section = _paragraph_evidence_section(paragraph_texts)
         validation_feedback = "无（若这是修正输出，请以附加校验错误为准）。"
 
@@ -122,7 +121,6 @@ class StateUpdater:
             frame = _validate_frame(
                 output.frame,
                 record=record,
-                valid_fact_ids=valid_fact_ids,
                 valid_paragraph_ids=valid_paragraph_ids,
             )
 
@@ -217,12 +215,9 @@ class StateUpdater:
                 _strip_unknown_evidence(
                     operation,
                     record=record,
-                    valid_fact_ids=valid_fact_ids,
                     valid_paragraph_ids=valid_paragraph_ids,
                 )
-                if not (
-                    operation.evidence_fact_ids or operation.evidence_paragraph_ids
-                ):
+                if not operation.evidence_paragraph_ids:
                     record.warnings.append(StateChangeWarning(
                         operation_id=operation.operation_id,
                         operation_type=operation.type,
@@ -255,7 +250,6 @@ class StateUpdater:
                 input_data={
                     "core_memory_json": core_memory.model_dump_json(indent=2),
                     "current_state_json": current_state.model_dump_json(indent=2),
-                    "scene_facts_json": scene_facts,
                     "scene_paragraphs_section": paragraph_section,
                     "validation_feedback": validation_feedback,
                     "output_schema_json": schema,
@@ -397,7 +391,6 @@ def _validate_frame(
     raw_frame: Any,
     *,
     record: _AttemptRecord,
-    valid_fact_ids: set[str],
     valid_paragraph_ids: set[str],
 ) -> FinalSceneFrame | None:
     """Validate the final frame and enforce its evidence tolerance rules."""
@@ -419,13 +412,10 @@ def _validate_frame(
         ))
         return None
 
-    unknown_facts = sorted(
-        set(frame.evidence_fact_ids) - valid_fact_ids,
-    )
     unknown_paragraphs = sorted(
         set(frame.evidence_paragraph_ids) - valid_paragraph_ids,
     )
-    if unknown_facts or unknown_paragraphs:
+    if unknown_paragraphs:
         record.warnings.append(StateChangeWarning(
             operation_id="frame",
             operation_type="final_scene_frame",
@@ -433,15 +423,10 @@ def _validate_frame(
             code="frame_evidence_unknown_stripped",
             message=(
                 "frame evidence stripped of unknown IDs: "
-                f"facts={unknown_facts}, paragraphs={unknown_paragraphs}"
+                f"paragraphs={unknown_paragraphs}"
             ),
         ))
         frame = frame.model_copy(update={
-            "evidence_fact_ids": [
-                fact_id
-                for fact_id in frame.evidence_fact_ids
-                if fact_id in valid_fact_ids
-            ],
             "evidence_paragraph_ids": [
                 paragraph_id
                 for paragraph_id in frame.evidence_paragraph_ids
@@ -456,9 +441,7 @@ def _validate_frame(
         or frame.active_present_npcs
         or frame.departed_npcs
     )
-    if has_content and not (
-        frame.evidence_fact_ids or frame.evidence_paragraph_ids
-    ):
+    if has_content and not frame.evidence_paragraph_ids:
         record.warnings.append(StateChangeWarning(
             operation_id="frame",
             operation_type="final_scene_frame",
@@ -477,16 +460,12 @@ def _strip_unknown_evidence(
     operation: StateOperation,
     *,
     record: _AttemptRecord,
-    valid_fact_ids: set[str],
     valid_paragraph_ids: set[str],
 ) -> None:
-    unknown_facts = sorted(
-        set(operation.evidence_fact_ids) - valid_fact_ids,
-    )
     unknown_paragraphs = sorted(
         set(operation.evidence_paragraph_ids) - valid_paragraph_ids,
     )
-    if not (unknown_facts or unknown_paragraphs):
+    if not unknown_paragraphs:
         return
     record.warnings.append(StateChangeWarning(
         operation_id=operation.operation_id,
@@ -495,15 +474,9 @@ def _strip_unknown_evidence(
         code="state_update_evidence_unknown_stripped",
         message=(
             f"{operation.operation_id} ({operation.type}) evidence stripped "
-            f"of unknown IDs: facts={unknown_facts}, "
-            f"paragraphs={unknown_paragraphs}"
+            f"of unknown IDs: paragraphs={unknown_paragraphs}"
         ),
     ))
-    operation.evidence_fact_ids = [
-        fact_id
-        for fact_id in operation.evidence_fact_ids
-        if fact_id in valid_fact_ids
-    ]
     operation.evidence_paragraph_ids = [
         paragraph_id
         for paragraph_id in operation.evidence_paragraph_ids
@@ -531,44 +504,22 @@ def _item_has_no_evidence(item: Any) -> bool:
 
     if not isinstance(item, dict):
         return False
-    fact_ids = item.get("evidence_fact_ids")
     paragraph_ids = item.get("evidence_paragraph_ids")
     return not (
-        (isinstance(fact_ids, list) and any(
-            str(value).strip() for value in fact_ids
-        ))
-        or (isinstance(paragraph_ids, list) and any(
-            str(value).strip() for value in paragraph_ids
-        ))
+        isinstance(paragraph_ids, list)
+        and any(str(value).strip() for value in paragraph_ids)
     )
 
 
-def _scene_fact_ids(scene_facts: str) -> set[str]:
-    try:
-        data = json.loads(scene_facts)
-    except (json.JSONDecodeError, TypeError):
-        return set()
-    return {
-        str(item.get("fact_id"))
-        for item in data.get("facts", [])
-        if isinstance(item, dict) and item.get("fact_id")
-    }
-
-
-def _paragraph_evidence_section(
-    paragraph_texts: dict[str, str] | None,
-) -> str:
-    if not paragraph_texts:
-        return ""
+def _paragraph_evidence_section(paragraph_texts: dict[str, str]) -> str:
     lines = [
         f"- {paragraph_id}: {text}"
         for paragraph_id, text in paragraph_texts.items()
     ]
     return (
-        "## 本轮正文段落（第一手依据）\n\n"
-        "以下带 ID 的正文段落是本轮确认场景的完整原文，是状态推导的主要观察材料；"
-        "Scene Facts 仅为辅助压缩参考，两者冲突时以正文段落为准。"
-        "状态操作必须引用 paragraph ID 或真实存在的 Scene Fact ID，不得虚构。\n\n"
+        "## 本轮正文段落（唯一证据来源）\n\n"
+        "以下带 ID 的正文段落是本轮确认场景的完整原文，是状态推导的唯一观察材料。"
+        "状态操作与 frame 必须引用以下真实存在的 paragraph ID，不得虚构。\n\n"
         + "\n".join(lines)
         + "\n\n"
     )

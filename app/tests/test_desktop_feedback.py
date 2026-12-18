@@ -97,7 +97,7 @@ def test_operational_notices_explain_partial_work_without_private_payloads():
     from app.runtime.runtime_feedback import notices_from_event
     for step, data, expected in [
         ("finish", {"warning_codes": ["confirmation_maintenance_schedule_failed"]}, "回合已确认"),
-        ("scene_facts_done", {"warning_codes": ["scene_facts_degraded"]}, "场景事实"),
+        ("state_update_done", {"warning_codes": ["state_update_fallback"]}, "世界状态"),
         ("canon_queries_generated", {"warning_codes": ["canon_query_fallback"]}, "历史查询"),
         ("feedback_rewrite_strategy_selected", {"reason_code": "strategy_unavailable"}, "原文已保留"),
         ("npc_profile_updated", {"warnings": [{"code": "invalid_update_entry", "npc_name": "private identity"}]}, "部分人物档案更新"),
@@ -110,9 +110,10 @@ def test_operational_notices_explain_partial_work_without_private_payloads():
 def test_runtime_notice_actions_match_confirmation_and_maintenance_phases():
     from app.runtime.runtime_feedback import notices_from_event
 
-    facts = notices_from_event("scene_facts_done", {"warning_codes": ["scene_facts_degraded"]})[0]
-    assert "世界状态和人物档案" in facts["message"]
-    assert "编辑正文" not in facts["message"]
+    state_update = notices_from_event("state_update_done", {"warning_codes": ["state_update_fallback"]})[0]
+    assert "世界状态" in state_update["message"]
+    assert "撤销" in state_update["message"]
+    assert "编辑正文" not in state_update["message"]
     for step in ("director_agent_staged", "director_agent_done"):
         decision = notices_from_event(step, {"warning_codes": ["director_decision_fallback"]})[0]
         assert "撤销" not in decision["message"]

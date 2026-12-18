@@ -12,7 +12,6 @@ from app.domain.current_state.changes import StateChangeSet, StateChangeWarning
 from app.domain.director import DirectorDecisionBatch, DirectorSkillExecutionBatch
 from app.domain.director_npc.schemas import DirectorNPCDraft
 from app.domain.npc_profile.schemas import NPCProfile
-from app.domain.scene_facts.schemas import SceneFactSet
 from app.domain.scene_summary.schemas import SceneSummary
 from app.domain.scene_writer.schemas import NPCUsage, SceneWriterResult
 from app.runtime.session import PendingOpening, PendingTurn
@@ -68,14 +67,11 @@ class ConfirmationState(TypedDict, total=False):
     confirmation_scene_text: str
     existing_npc_profiles: list[NPCProfile]
     npc_usages: list[NPCUsage]
-    used_npcs: list[dict[str, Any]]
     core_memory: CoreMemory
     scene_summaries: list[SceneSummary]
     recent_summaries: list[SceneSummary]
     selection_summaries: list[SceneSummary]
     turn_summary: SceneSummary
-    scene_facts: SceneFactSet
-    scene_facts_json: str
     updated_state: CurrentState
     state_change_set: StateChangeSet
     state_update_warnings: list[StateChangeWarning]

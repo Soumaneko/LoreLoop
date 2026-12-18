@@ -27,7 +27,6 @@ from .confirmation_nodes import (
     director_event_activation_node,
     director_staged_expiry_node,
     npc_profile_update_node,
-    scene_fact_extract_node,
     scene_summarize_node,
     setting_appearance_update_node,
     setting_replenishment_node,
@@ -61,10 +60,6 @@ def capture_confirmation_node_errors(
 def build_confirmation_first_wave_graph():
     graph = StateGraph(ConfirmationState)
     graph.add_node(
-        "scene_fact_extract",
-        capture_confirmation_node_errors("scene_fact_extract", scene_fact_extract_node),
-    )
-    graph.add_node(
         "state_update",
         capture_confirmation_node_errors("state_update", state_update_node),
     )
@@ -73,8 +68,7 @@ def build_confirmation_first_wave_graph():
         capture_confirmation_node_errors("scene_summarize", scene_summarize_node),
     )
 
-    graph.add_edge(START, "scene_fact_extract")
-    graph.add_edge("scene_fact_extract", "state_update")
+    graph.add_edge(START, "state_update")
     graph.add_edge("state_update", "scene_summarize")
     graph.add_edge("scene_summarize", END)
 

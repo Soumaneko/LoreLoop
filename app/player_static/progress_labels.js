@@ -19,7 +19,6 @@ export const PROGRESS_LABELS = {
   feedback_source_rewrite_done: "局部修订完成",
   feedback_recompose_done: "重新构思完成",
   confirm_started: "正在读取最终正文",
-  scene_facts_done: "场景事实已提取 · 正在更新状态",
   state_update_done: "状态已更新 · 正在生成本回合摘要",
   scene_summarized: "摘要已生成 · 正在整理本回合记录",
   continuity_projected: "未决事项已整理",

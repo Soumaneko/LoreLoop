@@ -89,14 +89,6 @@ def _mock_compiler_gateway(monkeypatch):
     paragraph = "turn_0_p001"
     npc_summary = "林九在东门守候，交代自己已接管城门，并敲响门前的铜钟。"
     responses = {
-        "scene_fact_extract": {
-            "scene_focus": "东门鸣钟",
-            "facts": [{"fact": "林九敲钟。"}],
-            "npc_mentions": [{
-                "primary_surface": "林九", "evidence_fact_ids": ["f1"],
-                "evidence_paragraph_ids": [paragraph],
-            }],
-        },
         "scene_summarize": {"content": "林九鸣钟，城门仍关闭。"},
         "continuity_project": [{
             "operation": "create",
@@ -117,7 +109,7 @@ def _mock_compiler_gateway(monkeypatch):
         def run(self, *, task, input_data, **kwargs):
             calls.append(task)
             if task == "npc_batch_update":
-                npc, = json.loads(input_data["npc_batch_json"])
+                npc, = json.loads(input_data["npc_batch_json"])["npcs"]
                 result = {"updates": [{
                     "npc_id": npc["npc_id"], "scene_summary": npc_summary, "evidence_ids": [paragraph],
                     "stable_changes": [{
@@ -161,8 +153,8 @@ def test_authored_opening_has_immutable_baseline_and_independent_assets(
     calls, npc_summary = _mock_compiler_gateway(monkeypatch)
     events = list(preset_compiler.compile_user_opening_preset_stream(preset_id, payload))
     assert events[-1]["step"] == "preset_compiled"
-    assert calls[:2] == ["scene_fact_extract", "scene_summarize"]
-    assert set(calls[2:]) == {"continuity_project", "action_preview", "npc_batch_update"}
+    assert calls[:1] == ["scene_summarize"]
+    assert set(calls[1:]) == {"continuity_project", "action_preview", "npc_batch_update"}
     assert "turn_0_p" not in json.dumps(events[-1]["data"]["published"]["compiled_opening"])
     assert events[-1]["data"]["published"]["npcs"][0]["role"] == "守卫"
 

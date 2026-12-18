@@ -10,7 +10,6 @@ from app.domain.director import DirectorDecisionBatch, DirectorSkillExecutionBat
 from app.domain.director_npc.schemas import DirectorNPCDraft
 from app.domain.npc_profile.schemas import NPCProfile
 from app.domain.npc_profile.workflows import NPCConfirmedTurnResult
-from app.domain.scene_facts.schemas import SceneFactSet
 from app.domain.scene_summary.schemas import SceneSummary
 
 T = TypeVar("T")
@@ -29,7 +28,6 @@ T = TypeVar("T")
 # - ``scheduled_work``: handles of scheduled post-commit work.
 _SLOT_CATEGORIES: dict[str, frozenset[str]] = {
     "result": frozenset({
-        "scene_facts",
         "updated_state",
         "state_change_set",
         "state_update_warnings",
@@ -80,7 +78,6 @@ class ConfirmationCacheData(TypedDict, total=False):
     """
 
     key: str
-    scene_facts: SceneFactSet
     updated_state: CurrentState
     state_change_set: StateChangeSet
     state_update_warnings: list[StateChangeWarning]

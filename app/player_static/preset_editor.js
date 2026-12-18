@@ -52,7 +52,6 @@ const STEPS = [
 ];
 
 const COMPILE_STEPS = {
-  scene_facts: "提取场景事实",
   scene_summary: "生成开场摘要",
   continuity: "分析未决事项",
   action_preview: "生成行动建议",

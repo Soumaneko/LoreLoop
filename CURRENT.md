@@ -475,27 +475,26 @@ cache.
 
 Confirmation always projects the final accepted scene text, including any player
 edit. If prepared Director NPCs or disclosure upgrades were staged by the
-confirmed variant, they are promoted/applied and projected into the confirmation
-context before Scene Facts are extracted. They are protected by the confirmation
-snapshot and retry cache. The same `collect_scheduled_npcs` fold over the
-confirmed variant's materials supplies Scene Facts with the turn's arranged
-participants as identity clues: a prose-only description (e.g. "灰衣人") can
-bind to the true NPC on the confirmation side while the name never has to
-appear in the player-facing prose.
+confirmed variant, they are promoted/applied before confirmation derivation
+begins. They are protected by the confirmation snapshot and retry cache. The
+confirmed variant's used-NPC receipt and `collect_scheduled_npcs` fold over its
+materials identify the turn's used people for promotion and backfill: a
+prose-only description (e.g. "灰衣人") can bind to the true NPC on the
+confirmation side while the name never has to appear in the player-facing
+prose.
 
 The confirmation retry cache (`ConfirmationCache`) isolates data into two
 distinct invalidation domains:
 - `preload`: read-only preloaded profiles and staged Director NPC drafts
   (`existing_npc_profiles`, `director_npc_profile_ids`,
   `confirmed_director_npc_drafts`), retained across scene text edits;
-- `result`: text-derived outputs (`scene_facts`, `updated_state`,
-  `turn_summary`, etc.), invalidated
-  whenever the effective scene text changes.
+- `result`: text-derived outputs (`updated_state`, `turn_summary`, etc.),
+  invalidated whenever the effective scene text changes.
 
 ```text
 prepare and validate pending scene
 -> first wave, serialized
-   Scene Facts -> CurrentState update -> per-turn Scene Summary
+   CurrentState update -> per-turn Scene Summary
 -> second wave
    ├─ Action Preview
    ├─ Continuity lifecycle projection (active items preloaded)
@@ -511,10 +510,9 @@ prepare and validate pending scene
 
 The Director subsystem runs for every real confirmation (`write_db=true`); a
 dry-run (`write_db=false`) skips it. After activation, the director graph chooses
-the creation or regular path described in section 13. The Agent observes
-updated CurrentState, Scene Facts, compact
-resource catalogs, selected detailed NPCs, and the current turn's newly detected
-NPCs.
+the creation or regular path described in section 13. The Agent observes the
+accepted prose, updated CurrentState, compact resource catalogs, selected
+detailed NPCs, and the current turn's newly detected NPCs.
 
 Finalization persists CurrentState, the turn summary, short-term scene data,
 Confirmed History documents, Continuity operations, NPC field-change logs and
@@ -570,7 +568,7 @@ campaign setup's public ability baseline. Replenishment also includes the
 identity and personal ability items from CoreMemory. Section 16 describes
 which replenishment directions additionally receive current scene state.
 
-## 7. Current State and Scene Facts
+## 7. Current State
 
 `CurrentState` represents only the present:
 
@@ -583,22 +581,20 @@ Old states and opening presets may contain a retired `temporary_assets` field.
 Resource and opening models discard it on load. Saving a frozen opening
 therefore drops the field while retaining the original opening ID.
 
-`SceneFactExtractor` converts confirmed prose into one structured fact set.
-Profiles, Continuity, and Director confirmation consume that shared projection
-instead of independently reinterpreting the prose. The StateUpdater instead
-reads the confirmed prose paragraphs directly and freezes a `FinalSceneFrame`
+The StateUpdater reads the confirmed prose's program-generated ID-tagged
+paragraphs directly as its sole evidence source and freezes a `FinalSceneFrame`
 scene-ending snapshot (final location, day offset, final phase, present and
 departed NPCs) that the deterministic diff engine compiles into
-location/participant/clock operations; Scene Facts remain only an auxiliary
-reference for it. Raw accepted prose remains available where exact text is
-required, including Confirmed History, short-term history, per-turn summary,
-and the StateUpdater paragraph evidence.
+location/participant/clock operations. Raw accepted prose remains available
+where exact text is required, including Confirmed History, short-term history,
+per-turn summary, and the StateUpdater paragraph evidence.
 
 The full prose preserves the spatial and temporal context needed to identify
 the ending scene. The model supplies that semantic frame; Python computes
-participant differences and clock arithmetic. The shared Scene Facts projection
-serves the other consumers, accepting additional prose input for the StateUpdater
-to keep these responsibilities separate.
+participant differences and clock arithmetic. Other confirmation consumers
+(per-turn summary, Continuity, Action Preview, NPC updates, Director
+confirmation and event lifecycle) read the accepted prose or its ID-tagged
+paragraphs directly instead of a shared extracted fact projection.
 
 ## 8. Confirmed History, Context Retrieval, and Canon Validation
 
@@ -1137,34 +1133,31 @@ NPC Profiles separate:
 - public identity and continuity fields used by player-facing narrative;
 - Director-only motivation, secret, behavior, provenance, and note fields.
 
-Ordinary public extraction and updates are grounded in Scene Facts. Composer's
-`npc_usages` supplies the Scene Facts roster, archive names, in-prose
-surfaces and `appeared`/`mentioned_only` presence. Confirmation preparation first
-promotes used prepared drafts and backfills used spontaneous cards. Existing
-profiles are read without rebuilding them.
+Ordinary public extraction and updates are grounded in the accepted prose.
+Composer's `npc_usages` remains the trusted receipt for the roster, archive names,
+in-prose surfaces, and `appeared`/`mentioned_only` participation. Confirmation
+preparation first promotes used prepared drafts and backfills used spontaneous
+cards. Existing profiles are read without rebuilding them.
 
-Scene Facts receives these used people projected to name, role, appearance,
-personality, surfaces and presence. Its model emits `npc_mentions` containing only
-`primary_surface` (the supplied archive name), `evidence_fact_ids` and
-`evidence_paragraph_ids`. The program restores presence and surfaces from the
-receipt, including people whose evidence entry was omitted or invalid; Scene Facts
-no longer discovers people, classifies aliases, or decides participation.
-
-`resolve_npc_identities` associates archive names directly with formal profiles
-and attaches the extracted evidence. It does not match surfaces to other profiles,
-scan prose for additional people, or create unmatched candidates. The NPC updater
-archives reported surfaces found in accepted prose for both presence types.
+NPC identity resolution associates the receipt's archive names directly with
+formal profiles. It does not match surfaces to other profiles, scan prose for
+additional people, or create unmatched candidates. The NPC updater archives
+reported surfaces found in accepted prose for both presence types.
 Confirmed fragments of the formal name, at least two characters within a name
 segment, may become permanent aliases. Authored and player-edited aliases remain
 permanent. Other surfaces, excluding common pronouns, may be retained only while
 the character has no confirmed formal-name or permanent-alias hit.
-The batch model's existing npc_id/name/current/facts/evidence projection is retained,
-with `surfaces` added to make the identity mapping explicit. Only appeared people
-enter the existing field-update call; its output and paragraph evidence rules are
-unchanged. StateUpdater retains its name-to-alias input, augmented from the same
-usage records; scene-summary identity notes also use these records instead of
-Director scheduling candidates. Neither participation nor archive creation implies
-that the person remains present at the scene's ending.
+The batch model receives one complete ID-tagged copy of the turn's accepted
+prose and the updatable NPC roster; each person's updates cite paragraph IDs from
+that prose, so a paragraph need not contain the archive name or a recorded
+surface. Trusted `npc_usages` decides the roster and participation; the Issue 09
+union of receipts drives only draft promotion and spontaneous backfill. Only
+appeared people enter the existing field-update call; its output and paragraph
+evidence rules are unchanged. StateUpdater retains its name-to-alias input,
+augmented from the same usage records; scene-summary identity notes also use
+these records instead of Director scheduling candidates. Neither participation
+nor archive creation implies that the person remains present at the scene's
+ending.
 
 The batch updater splits existing-profile changes into two channels:
 
@@ -1178,7 +1171,7 @@ The batch updater splits existing-profile changes into two channels:
   Each change is atomic and must carry structurally valid evidence referencing
   this turn's confirmed scene paragraphs (the same `build_turn_documents`
   documents that back Continuity, referenced by `document_id`, matching the
-  current `turn_index`) and/or Scene Fact ids. `None` means unchanged and
+  current `turn_index`). `None` means unchanged and
   whitespace-only strings are normalized to `None`, so fields cannot be cleared;
   explicit clearing is not supported.
 
@@ -1199,9 +1192,8 @@ unresolved `npc_id`, an invalid change, or a bad evidence reference drops only
 that entry or field and is recorded as a diagnostic plus a confirmation event;
 CurrentState synchronization runs independently; only program errors (scene
 mismatch, unknown profiles, blank aliases, cross-profile alias collisions) fail
-the whole batch. Accepted stable fields carry their evidence
-(fact ids and paragraph ids) and are persisted as a field-change log during
-confirmation finalization (below).
+the whole batch. Accepted stable fields carry their paragraph evidence and are
+persisted as a field-change log during confirmation finalization (below).
 
 `scene_summary` evidence pointers are bounded at six **valid** ids. Duplicates
 are de-duplicated in order before counting, and invalid pointers (not a confirmed
@@ -1235,7 +1227,7 @@ are promoted into `NPCProfile` with `source_director_npc_id` provenance.
 
 Known limitation: the evidence gate is structural only. It verifies that each
 cited `document_id` is a confirmed scene paragraph of the current turn (with a
-matching `turn_index`) and that fact ids reference the current Scene Facts, but
+matching `turn_index`), but
 it does not judge whether the evidence semantically supports the field or the
 proposed value (nor whether it mentions the NPC), so a real but irrelevant
 paragraph about the same NPC can still back a change. Program-level semantic
@@ -1471,7 +1463,7 @@ maintain the same Event twice. After selecting tasks, the Director describes
 important confirmed fact changes in `fact_changes` (empty when none);
 free-text `guidance` explains the operation choices.
 Only `update_situation` invokes an additional model (`director_event_update`). It
-receives the accepted prose, Scene Facts, current Event, player input, CoreMemory,
+receives the accepted prose, current Event, player input, CoreMemory,
 and updated CurrentState, plus `fact_changes` and the active NPC profiles still
 present at scene end that are absent from the Event's cast. Cast lookup resolves
 Director draft references to promoted profile identities. The updater returns
@@ -1518,8 +1510,8 @@ event role. `subject` is the Event's core causal identity; the actor list is the
 concrete cast. Independent NPC assets use `create_npc` alone.
 
 The confirmation observation exposes compact identity rows for all profiles,
-but full Director detail for at most eight profiles selected from Scene Facts and
-active Event actors. It separately carries prepared drafts,
+but full Director detail for at most eight profiles selected from the accepted
+prose and active Event actors. It separately carries prepared drafts,
 active Events, and compact Setting references. This keeps resource matching
 possible without importing every full NPC profile.
 
@@ -1610,7 +1602,7 @@ from established facts and individual knowledge. Resolution criteria, deadlines
 and consequences of ignoring the Event stay backstage.
 
 After maintenance, due active Events go to one expiry review with the
-current summary and recent history. Continued involvement ends backstage
+accepted prose, current summary and recent history. Continued involvement ends backstage
 tracking without automatic impact. Disengagement records the reviewed
 impact. Due staged Events resolve deterministically using
 `failure_or_ignore_impact`. Both paths skip Events created this turn.
@@ -1635,9 +1627,9 @@ workflow, creating an independent draft or a new Event actor always requires one
 resolved Setting.
 
 Generation observes and may stage only `prepared` drafts. Confirmation preparation
-combines two receipts from the selected Composer result before Scene Facts
-extraction. Both require a source hash matching the accepted prose. Edited
-prose and legacy results without a hash skip automatic creation.
+combines two receipts from the selected Composer result. Both require a source
+hash matching the accepted prose. Edited prose and legacy results without a hash
+skip automatic creation.
 
 - `npc_usages` supplies archive names for both `appeared` and `mentioned_only`.
 - `director_usages` adds names from matching NPC material IDs in the selected
@@ -2568,8 +2560,8 @@ the local diagnostic endpoint. A timed-out operation ends with code `timeout` an
 operation ("生成剧情…"/"确认回合…") plus the 120-second boundary; it never
 offers the model-settings action and never confuses archive reads, model
 calls, or local connection errors. Completion progress labels describe the
-next phase once a step finishes (e.g. after `scene_facts_done` the UI shows
-the world-state update phase, after `scene_summarized` the parallel tail
+next phase once a step finishes (e.g. after `state_update_done` the UI shows
+the summary-generation phase, after `scene_summarized` the parallel tail
 phase). The confirmation second wave runs three nodes concurrently, so the UI
 tracks their completions and always names what is still pending instead of
 leaving a stale sibling label on screen. After
@@ -2743,55 +2735,23 @@ stacks are avoided before module migration is complete. This is the Gateway
 default (`max_retries=1`), not a global hard limit; the generation H1–H7 call
 paths do not override it, so they run at most two model calls per task.
 
-### Scene Facts (Module A)
-
-- `SceneFactSet` carries `degraded` and `degraded_reasons`; normal extraction
-  is `degraded=false`, any salvage/fallback result is `degraded=true` with the
-  affected component reasons recorded.
-- Scene Facts uses a loose top-level container plus component validation:
-  - `facts` and `npc_mentions` are validated separately;
-  - missing/extra top-level fields, empty `scene_focus`, or more than 12
-    `facts` / `npc_mentions` are correctable and enter the one feedback retry;
-  - invalid evidence references are reported as correctable, not silently
-    removed.
-- After the single feedback retry is exhausted:
-  - if only `npc_mentions` failed, keep valid `facts` and drop `npc_mentions`;
-  - if `facts` failed, keep only `npc_mentions` with valid paragraph evidence
-    and strip all fact references;
-  - if no usable component remains, return an empty degraded `SceneFactSet`.
-- Salvage uses components from one validation attempt only; it never merges
-  components across attempts.
-- Provider failures, unparseable output, and final validation failure degrade
-  through the same rules. Other exceptions are integrity failures.
-- Input invariants: non-empty `scene_text` requires `scene_paragraphs`, and
-  `scene_paragraphs` document IDs must be unique.
-- Downstream conditional inputs:
-  - StateUpdater always receives `paragraph_texts` and its operations and
-    frame may cite `evidence_paragraph_ids` instead of `evidence_fact_ids`;
-  - ActionPreview receives `scene_text` only when `SceneFactSet.facts` is
-    empty;
-  - the StateUpdater prompt treats confirmed paragraph prose as the primary
-    source and Scene Facts as auxiliary reference; other consumers treat
-    Scene Facts and fallback paragraph/scene text as equal authoritative
-    sources when facts are empty.
-
 ### StateUpdater (Module B)
 
-- StateUpdater always receives the full ID-tagged `paragraph_texts` of the
-  confirmed turn as primary observation material; `scene_facts_json` stays as
-  auxiliary compressed reference and never gates the paragraph input.
+- StateUpdater receives the full ID-tagged `paragraph_texts` of the confirmed
+  turn as its sole observation material; no extracted fact projection is
+  consulted.
 - The prompt schema (`StateResolutionOutput`) exposes visible status, inventory,
   money, and fixed asset additions and removals. The Gateway receives
   `StateResolutionOutputLoose` (`decision` + raw `frame` + `operations`).
   The frame is parsed into `FinalSceneFrame`
   (`final_location`, `day_offset >= 0`, `final_phase`,
-  `active_present_npcs`, `departed_npcs`, evidence IDs); operations are parsed
+  `active_present_npcs`, `departed_npcs`, paragraph evidence IDs); operations are parsed
   per item into `StateOperation`. Location, participant, and clock operations
   emitted by the model are dropped with `state_update_operation_compiled_by_frame`
   because the engine compiles them from the frame. Retired temporary asset
   operations are dropped with `state_update_operation_retired`. Both warnings
   allow valid operations in the same response to proceed without a retry.
-- Evidence tolerance is strip-first and never retried: unknown fact/paragraph
+- Evidence tolerance is strip-first and never retried: unknown paragraph
   IDs are removed with a warning, and a frame or operation left without valid
   evidence is ignored (`frame_ignored_no_evidence` /
   `state_update_operation_dropped`). Structural/schema problems (missing type,

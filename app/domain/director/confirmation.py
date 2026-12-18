@@ -63,7 +63,7 @@ from app.domain.npc_profile.selection import (
     merge_profile_selections,
     resolve_actor_profiles,
     select_profiles_by_active_events,
-    select_profiles_by_fact_texts,
+    select_profiles_by_texts,
 )
 from app.domain.scene_summary.schemas import SceneSummary
 from app.domain.world_setting.creator import WorldSettingCreator
@@ -108,20 +108,20 @@ class DirectorConfirmationExecutor:
         core_memory: CoreMemory,
         current_state: CurrentState,
         user_input: str,
-        scene_facts: dict,
         recent_summaries: list[SceneSummary],
         selection_summaries: list[SceneSummary],
         turn_index: int,
         trace_id: str,
-        scene_text: str = "",
+        scene_text: str,
         director_log_entry: dict | None = None,
     ):
+        if not scene_text.strip():
+            raise ValueError("Director confirmation requires confirmed scene text")
         self._gateway = gateway
         self._stores = stores
         self._core_memory = core_memory
         self._current_state = current_state
         self._user_input = user_input
-        self._scene_facts = scene_facts
         self._recent_summaries = recent_summaries
         self._selection_summaries = selection_summaries
         self._turn_index = turn_index
@@ -313,7 +313,7 @@ class DirectorConfirmationExecutor:
         if "update_situation" in args.tasks:
             candidates = self._unbound_scene_actors(event) if "resolve" not in args.tasks else []
             update = DirectorEventFactUpdater(self._gateway).update(
-                event=event, scene_text=self._scene_text, scene_facts=self._scene_facts,
+                event=event, scene_text=self._scene_text,
                 user_input=self._user_input, current_state=self._current_state,
                 core_memory=self._core_memory, fact_changes=args.fact_changes,
                 actor_candidates=candidates, trace_id=self._trace_id,
@@ -410,7 +410,7 @@ class DirectorConfirmationExecutor:
         by_id = {profile.npc_id: profile for profile in profiles}
         args = DirectorEventPlanner(self._gateway).plan(
             core_memory=self._core_memory, current_state=self._current_state,
-            scene_facts=self._scene_facts, recent_summaries=self._selection_summaries,
+            scene_text=self._scene_text, recent_summaries=self._selection_summaries,
             npcs=_npc_references(profiles),
             settings=[
                 {
@@ -500,18 +500,9 @@ class DirectorConfirmationExecutor:
         available_settings,
         recent_director_log,
     ) -> DirectorObservation:
-        scene_fact_texts = (
-            [str(self._scene_facts.get("scene_focus") or "")]
-            + [
-                str(fact.get("fact") or "")
-                for fact in self._scene_facts.get("facts", [])
-            ]
-            if isinstance(self._scene_facts, dict)
-            else []
-        )
         npc_detail_profiles = merge_profile_selections(
-            select_profiles_by_fact_texts(
-                texts=scene_fact_texts,
+            select_profiles_by_texts(
+                texts=[self._scene_text],
                 npc_store=self._npc_profile_store,
             ),
             select_profiles_by_active_events(
@@ -526,7 +517,7 @@ class DirectorConfirmationExecutor:
             player_input=self._user_input,
             core_memory=self._core_memory.model_dump(mode="json"),
             current_state=self._current_state.model_dump(mode="json"),
-            scene_facts=self._scene_facts,
+            scene_text=self._scene_text,
             recent_director_log=recent_director_log,
             recent_summaries=[
                 summary.model_dump(mode="json")

@@ -26,7 +26,6 @@ def _executor(stores, gateway, *, participants=()):
     return DirectorConfirmationExecutor(
         gateway=gateway, stores=stores, core_memory=CoreMemory(items=[]),
         current_state=state, user_input="烧毁渡船。",
-        scene_facts={"scene_focus": "接应渡船被烧毁。", "facts": [{"fact": "玩家烧毁了渡船。"}]},
         recent_summaries=[], selection_summaries=[], turn_index=3,
         trace_id="event-maintenance", scene_text="玩家烧毁了接应用的渡船。",
     )

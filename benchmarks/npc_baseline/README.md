@@ -1,14 +1,16 @@
 # NPC Pipeline Baseline Micro-benchmark
 
-The v4 runner follows the Composer usage roster. Synthetic fixtures now explicitly
+The v5 runner follows the Composer usage roster. Synthetic fixtures explicitly
 provide `npc_usages`; their old identity annotations were converted into fixture
-inputs, not inferred by the runtime. Scene Facts supplies evidence for these known
-people. Surfaces are merged into aliases without fixed/temporary classification.
+inputs, not inferred by the runtime. The batch prompt receives the appeared
+roster plus the complete ordered scene paragraphs once, and no longer consumes
+Scene Facts. Surfaces are merged into aliases without fixed/temporary
+classification.
 
 The 25-case replay is runnable with the existing recordings. Its replay adapter
 flattens the historical nested scene-summary wire shape without changing raw
 recordings. Existing gold, recorded outputs and the v3 accepted baseline remain
-historical; v4 has no accepted baseline yet. The old weighted score below does not
+historical; v5 has no accepted baseline yet. The old weighted score below does not
 measure the new identity contract. Review gold expectations before accepting a new
 baseline; this change did not run a new formal NPC benchmark.
 
@@ -92,9 +94,9 @@ case that must be re-recorded with `--record --only <case_id>`.
 
 `gold` expectations are scored directly, with no judge LLM:
 
-- `mention_recall`: identity-bearing primary/alias surfaces that must/should
-  appear in Scene Facts' `npc_mentions` (deterministic resolver input). Generic
-  pronouns are excluded from this contract.
+- `mention_recall`: receipt surfaces from `npc_usages` that must/should be
+  present for the deterministic resolver. Generic pronouns are excluded from
+  this contract.
 - `forbidden_mentions`: names that must never be emitted (orgs, places, player).
 - `exact_expectations`: existing targets that must keep their `npc_id` for a
   canonical/permanent-alias surface (deterministic resolver output).
@@ -120,9 +122,9 @@ case that must be re-recorded with `--record --only <case_id>`.
 
 `must` expectations weigh 3, `should` weigh 1. A `forbidden` or `invariant`
 violation fails the run. Per-case `prompt_metrics` record the single
-`npc_batch_update` prompt's `resolved_npcs`, `evidence_paragraphs`, and
-`content_chars` so roster/evidence-driven token growth can be measured (see
-`large_roster`). `prompt_content_chars` and `token_usage_total` feed the
+`npc_batch_update` prompt's `resolved_npcs`, `evidence_paragraphs` (the complete
+paragraph list provided once), and `content_chars` so token growth can be
+measured (see `large_roster`). `prompt_content_chars` and `token_usage_total` feed the
 aggregate; token figures are `null` until a real `--record` run.
 
 ## Determinism

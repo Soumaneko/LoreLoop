@@ -21,7 +21,7 @@
 - `final_phase`：落幕时达到的绝对世界时段（`凌晨` / `清晨` / `上午` / `下午` / `黄昏` / `晚上` / `深夜`）；无时间变化时填 null 且 day_offset=0。只判断落幕那一刻的时段，不要自己计算经过了几个时段——步数由程序查表完成。
 - `active_present_npcs`：落幕瞬间与主角物理同处一地的 NPC 名单，使用 CurrentState 或正文中的稳定真名。只记录此刻仍在场者：中途离开、告别、留在原地、分散、仅被提及或被回忆的角色一律不得写入。
 - `departed_npcs`：正文中明确告别、中途离开、留在原地或分散的 NPC。
-- `evidence_fact_ids` / `evidence_paragraph_ids`：frame 的整体依据，至少一种非空；必须是真实存在的 Scene Fact ID 或本轮段落 paragraph ID，禁止虚构。
+- `evidence_paragraph_ids`：frame 的整体依据，非空；必须是本轮正文中真实存在的 paragraph ID，禁止虚构。
 
 定格原则：以落幕瞬间为唯一时刻做快照。宁可漏记也不要把去向不明者写入 `active_present_npcs`——未被列入者若恰逢地点变更，会被引擎按“默认不跟随”自动移出在场名单。
 
@@ -32,7 +32,7 @@
 
 - operation_id：本次输出内唯一，按 `op1`、`op2` 顺序编号。
 - reason：判断证据是否真正支持一项合法、可执行的状态变化，并说明依据。
-- evidence_fact_ids / evidence_paragraph_ids：至少一种非空，要求同 frame；禁止虚构 ID。
+- evidence_paragraph_ids：非空，要求同 frame；必须是本轮正文中真实存在的 paragraph ID，禁止虚构 ID。
 - type：只能选择下列类型。
 
 允许的操作类型：
@@ -48,8 +48,8 @@
 # 核心规则
 
 1. 只输出真正发生变化的内容；未变化字段保持缺省。
-2. 绝对忠于正文段落与 Scene Facts，不根据计划、暗示或常识补写变化。
-3. 正文段落是第一手依据；与 Scene Facts 冲突时以正文段落为准。
+2. 绝对忠于本轮正文段落，不根据计划、暗示或常识补写变化。
+3. 本轮正文段落是唯一证据来源；所有 frame 与 operations 都必须引用其中真实存在的 paragraph ID。
 4. CurrentState 中 participants 是当前在场人物的唯一权威名单；仅被提及、回忆或远程谈论的角色不得进入任何 frame 名单。
 5. CurrentState 不保存 condition。身体状态、精神状态、能力、事件经过、环境氛围和临时表现都不得绕行写入。
 
@@ -67,10 +67,9 @@
 
 # 例子
 
-当前玩家莱尔位于酒馆、第1日下午，在场：米莉，持有金币20；本轮证据：
+当前玩家莱尔位于酒馆、第1日下午，在场：米莉，持有金币20；本轮正文段落：
 
-- f1：莱尔支付5金币买下一瓶治疗药剂。
-- turn_5_p001：莱尔付过钱，携药剂与米莉一同离开酒馆，沿大街走向北门，抵达时已是黄昏。
+- turn_5_p001：莱尔支付5金币买下一瓶治疗药剂，随后携药剂与米莉一同离开酒馆，沿大街走向北门，抵达时已是黄昏。
 - turn_5_p002：米莉在北门与莱尔道别，独自返回酒馆；莱尔留在城门下守夜，直到深夜。
 
 合法输出：
@@ -84,21 +83,20 @@
     "final_phase": "深夜",
     "active_present_npcs": [],
     "departed_npcs": ["米莉"],
-    "evidence_fact_ids": ["f1"],
     "evidence_paragraph_ids": ["turn_5_p001", "turn_5_p002"]
   }},
   "operations": [
     {{
       "operation_id": "op1",
       "reason": "莱尔明确支付5金币购买药剂",
-      "evidence_fact_ids": ["f1"],
+      "evidence_paragraph_ids": ["turn_5_p001"],
       "type": "money_delta",
       "delta": -5
     }},
     {{
       "operation_id": "op2",
       "reason": "莱尔取得一瓶治疗药剂",
-      "evidence_fact_ids": ["f1"],
+      "evidence_paragraph_ids": ["turn_5_p001"],
       "type": "inventory_delta",
       "item": "治疗药剂",
       "delta": 1
@@ -127,13 +125,7 @@
 
 # 输入
 
-{scene_paragraphs_section}## Scene Facts（辅助压缩参考）
-
-```json
-{scene_facts_json}
-```
-
-## 程序校验反馈
+{scene_paragraphs_section}## 程序校验反馈
 
 {validation_feedback}
 

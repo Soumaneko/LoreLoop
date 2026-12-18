@@ -81,7 +81,6 @@ def test_created_setting_mention_in_same_confirmation_is_counted(tmp_path):
             core_memory=CoreMemory(items=[]),
             current_state=make_current_state(),
             user_input="询问昨夜发生的事。",
-            scene_facts={"scene_focus": "主角走访社区。", "facts": []},
             recent_summaries=[],
             selection_summaries=[],
             turn_index=2,
@@ -170,7 +169,7 @@ def test_planner_binds_existing_profiles_and_creates_new_actor(tmp_path):
         core_memory=CoreMemory(items=[]),
         current_state=make_current_state(),
         user_input="询问昨夜发生的事。",
-        scene_facts={"scene_focus": "主角走访社区。", "facts": []},
+        scene_text="主角走访社区。",
         recent_summaries=[],
         selection_summaries=[],
         turn_index=3,
@@ -234,7 +233,7 @@ def test_create_event_rejects_unavailable_actor_before_setting_creation(tmp_path
     executor = DirectorConfirmationExecutor(
         gateway=gateway, stores=stores, core_memory=CoreMemory(items=[]),
         current_state=make_current_state(), user_input="调查渡口。",
-        scene_facts={"scene_focus": "主角调查渡口。", "facts": []},
+        scene_text="主角调查渡口。",
         recent_summaries=[], selection_summaries=[], turn_index=3, trace_id="confirmation-director",
     )
     decision, executions = executor.run()
@@ -277,7 +276,7 @@ def test_wave_a_skips_only_requests_depending_on_a_failed_setting(tmp_path, monk
     executor = DirectorConfirmationExecutor(
         gateway=gateway, stores=stores, core_memory=CoreMemory(items=[]),
         current_state=make_current_state(), user_input="走向渡口。",
-        scene_facts={"scene_focus": "主角走向渡口。", "facts": []},
+        scene_text="主角走向渡口。",
         recent_summaries=[], selection_summaries=[], turn_index=3, trace_id="confirmation-director",
     )
     decision, executions = executor.run()
@@ -356,7 +355,7 @@ def test_skill_guidance_is_forwarded_into_create_npc_prompt(tmp_path):
         core_memory=CoreMemory(items=[]),
         current_state=make_current_state(),
         user_input="询问昨夜发生的事。",
-        scene_facts={"scene_focus": "主角走访社区。", "facts": []},
+        scene_text="主角走访社区。",
         recent_summaries=[],
         selection_summaries=[],
         turn_index=3,

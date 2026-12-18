@@ -63,7 +63,6 @@ from app.domain.npc_profile.identity_resolver import (
 )
 from app.domain.npc_profile.schemas import KnownAbility, NPCProfile
 from app.domain.npc_profile.store import NPCProfileStore
-from app.domain.scene_facts.schemas import SceneFactSet
 from app.domain.scene_writer.schemas import NPCUsage
 from app.domain.views import project_current_state
 from app.runtime.sqlite import connect_sqlite
@@ -73,7 +72,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_FIXTURES = ROOT / "benchmarks" / "npc_baseline" / "fixtures_batch.json"
 DEFAULT_RECORDINGS = ROOT / "benchmarks" / "npc_baseline" / "recordings" / "batch.json"
 DEFAULT_BASELINE = ROOT / "benchmarks" / "npc_baseline" / "baseline_batch.json"
-BENCHMARK_VERSION = 4
+BENCHMARK_VERSION = 5
 
 
 def _open_npc_store():
@@ -407,9 +406,6 @@ class BenchmarkCase(BaseModel):
     turn_index: int = Field(default=0, ge=0)
     user_input: str = ""
     scene_text: str = Field(min_length=1)
-    #: The confirmed Scene Facts payload exactly as the pipeline consumes it:
-    #: valid ``SceneFactSet`` JSON.
-    scene_facts: str = Field(min_length=1)
     player_name: str = Field(min_length=1)
     scene_location: str = Field(min_length=1)
     participants: list[str] = Field(default_factory=list)
@@ -425,11 +421,6 @@ class BenchmarkCase(BaseModel):
     def validate_roster_source(self):
         if self.roster and self.roster_template is not None:
             raise ValueError("case cannot set both roster and roster_template")
-        return self
-
-    @model_validator(mode="after")
-    def validate_scene_facts_schema(self):
-        SceneFactSet.model_validate_json(self.scene_facts)
         return self
 
     def effective_roster(self) -> list[RosterProfileFixture]:
@@ -604,14 +595,10 @@ def _prompt_metrics(case: BenchmarkCase, calls: list[dict]) -> dict:
     }
     if batch_input is not None:
         raw = batch_input.get("npc_batch_json", "")
-        entries = _json_list(batch_input, "npc_batch_json")
+        npcs, paragraphs = _batch_sections(batch_input)
         batch_metrics = {
-            "resolved_npcs": len(entries),
-            "evidence_paragraphs": sum(
-                len(entry.get("evidence") or [])
-                for entry in entries
-                if isinstance(entry, dict)
-            ),
+            "resolved_npcs": len(npcs),
+            "evidence_paragraphs": len(paragraphs),
             "content_chars": len(raw),
         }
 
@@ -621,15 +608,22 @@ def _prompt_metrics(case: BenchmarkCase, calls: list[dict]) -> dict:
     }
 
 
-def _json_list(input_data: dict, key: str) -> list:
-    raw = input_data.get(key)
+def _batch_sections(input_data: dict) -> tuple[list, list]:
+    raw = input_data.get("npc_batch_json")
     if not raw:
-        return []
+        return [], []
     try:
-        value = json.loads(raw)
+        payload = json.loads(raw)
     except (json.JSONDecodeError, TypeError):
-        return []
-    return value if isinstance(value, list) else []
+        return [], []
+    if not isinstance(payload, dict):
+        return [], []
+    npcs = payload.get("npcs")
+    paragraphs = payload.get("paragraphs")
+    return (
+        npcs if isinstance(npcs, list) else [],
+        paragraphs if isinstance(paragraphs, list) else [],
+    )
 
 
 class StubGateway:
@@ -685,7 +679,6 @@ def _run_offline_batch(
         )
         if document.source_type == "scene_paragraph"
     }
-    scene_facts = SceneFactSet.model_validate_json(case.scene_facts)
     responses = (
         [recorded.npc_batch_update]
         if recorded.npc_batch_update is not None
@@ -698,7 +691,6 @@ def _run_offline_batch(
         result = apply_npc_batch_update(
             npc_store=store,
             gateway=gateway,  # type: ignore[arg-type]
-            scene_facts=scene_facts,
             npc_usages=case.npc_usages,
             evidence_documents=evidence_documents,
             current_state=_current_state(case),
@@ -714,11 +706,8 @@ def _run_offline_batch(
 
     extract_mentions = [
         surface
-        for mention in scene_facts.npc_mentions
-        for surface in [
-            mention.primary_surface,
-            *mention.surfaces,
-        ]
+        for usage in case.npc_usages
+        for surface in usage.surfaces
     ]
     exact_mentions = [
         [item.npc_id, surface]
@@ -741,7 +730,7 @@ def _run_offline_batch(
     batch_entries = []
     for call in gateway.calls:
         if call["task"] == "npc_batch_update":
-            batch_entries = _json_list(call["input_data"], "npc_batch_json")
+            batch_entries, _ = _batch_sections(call["input_data"])
     scene_summaries: dict[str, dict[str, Any]] = {}
     for change in result.accepted_changes:
         if getattr(change, "field", None) != "last_scene_summary":
@@ -752,8 +741,9 @@ def _run_offline_batch(
             "evidence_ids": list(getattr(change, "evidence_ids", ()) or ()),
         }
     mention_presences = [
-        [mention.primary_surface, getattr(mention, "presence", None)]
-        for mention in scene_facts.npc_mentions
+        [surface, usage.presence]
+        for usage in case.npc_usages
+        for surface in usage.surfaces
     ]
     return {
         "call_count": len(gateway.calls),
@@ -1220,7 +1210,6 @@ def _run_live_pipeline(
     apply_npc_batch_update(
         npc_store=store,
         gateway=gateway,
-        scene_facts=SceneFactSet.model_validate_json(case.scene_facts),
         npc_usages=case.npc_usages,
         evidence_documents=evidence_documents,
         current_state=_current_state(case),
@@ -1317,14 +1306,12 @@ def _expected_batch_input(case: BenchmarkCase) -> dict[str, str] | None:
         )
         if document.source_type == "scene_paragraph"
     }
-    scene_facts = SceneFactSet.model_validate_json(case.scene_facts)
     with _open_npc_store() as store:
         for profile in case.effective_roster():
             store.upsert(profile.to_profile())
         profiles = store.list_all()
     resolution = resolve_npc_identities(
         profiles=profiles,
-        npc_mentions=scene_facts.npc_mentions,
         npc_usages=case.npc_usages,
         player_name=case.player_name,
     )
@@ -1336,8 +1323,8 @@ def _expected_batch_input(case: BenchmarkCase) -> dict[str, str] | None:
     return build_npc_batch_input(
         resolved=appeared,
         profiles=profiles,
-        scene_facts=scene_facts,
         evidence_documents=evidence_documents,
+        player_name=case.player_name,
     )
 
 

@@ -3,7 +3,7 @@
 确定性身份解析（``identity_resolver``）已把「称呼→档案」归并完成，本契约只描述
 单次 ``npc_batch_update`` 调用的输入/输出形状：
 
-- 输入：每个已解析 NPC 的当前公开字段 + 本章相关 facts + 相关正文 evidence
+- 输入：玩家角色名 + 本轮可更新 NPC 名册（含当前公开字段）+ 一次完整编号正文段落
   （由 ``build_npc_batch_input`` 投影）；
 - 输出：宽松 wire ``NPCBatchUpdate.updates: list[Any]``，逐字段容错解析
   （``parse_batch_updates``）；prompt 展示用 typed ``NPCBatchUpdateDisplay``；

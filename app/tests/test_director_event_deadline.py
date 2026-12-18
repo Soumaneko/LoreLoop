@@ -114,6 +114,7 @@ def test_active_event_deadline_resolves(
         "director_agent_decide_confirmation", "director_event_expire", "director_setting_replenish",
     ]
     assert json.loads(calls[1]["input_data"]["scene_summaries_json"])[-1]["content"] == turn_summary.content
+    assert calls[1]["input_data"]["scene_text"] == "玩家在码头行动。"
     expiry_schema = json.loads(calls[1]["input_data"]["output_schema_json"])
     result_fields = expiry_schema["$defs"]["DirectorEventExpiryResult"]["properties"]
     assert set(result_fields) == {"event_id", "reason", "player_still_involved", "final_world_impact"}

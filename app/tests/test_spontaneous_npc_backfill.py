@@ -12,7 +12,6 @@ from app.domain.npc_profile import workflows as npc_workflows
 from app.domain.npc_profile.director_promotion import npc_profile_from_spontaneous_material
 from app.domain.npc_profile.store import NPCProfileStore
 from app.domain.npc_profile.workflows import auto_backfill_spontaneous_npc_profiles
-from app.domain.scene_facts.schemas import SceneFact, SceneFactSet, SceneNpcMention
 from app.domain.scene_writer.schemas import NPCUsage
 
 
@@ -34,17 +33,20 @@ class _MockGateway:
             on_start(1)
         if task == "npc_batch_update":
             import json as _json
-            chars = _json.loads(input_data.get("npc_batch_json") or "[]")
+            payload = _json.loads(input_data.get("npc_batch_json") or "{}")
+            npcs = payload.get("npcs") if isinstance(payload, dict) else []
+            paragraphs = payload.get("paragraphs") if isinstance(payload, dict) else []
+            ev_ids = [
+                paragraph["document_id"]
+                for paragraph in (paragraphs or [])
+                if isinstance(paragraph, dict) and "document_id" in paragraph
+            ][:1] or ["turn_1_p001"]
             updates = []
-            for char in chars:
-                ev_ids = []
-                for ev in char.get("evidence") or []:
-                    if isinstance(ev, dict) and "document_id" in ev:
-                        ev_ids.append(ev["document_id"])
-                if not ev_ids:
-                    ev_ids = ["turn_1_p001"]
+            for npc in npcs or []:
+                if not isinstance(npc, dict) or "npc_id" not in npc:
+                    continue
                 updates.append({
-                    "npc_id": char["npc_id"],
+                    "npc_id": npc["npc_id"],
                     "scene_summary": "在百草堂为萧欢抓药并告知坊市近况，持续二十字以上有效摘要。",
                     "evidence_ids": ev_ids,
                 })
@@ -92,7 +94,6 @@ def test_confirmed_npc_turn_runs_business_steps_and_merges_ids(monkeypatch):
     result = npc_workflows.apply_confirmed_npc_turn(
         npc_store=object(),
         gateway=object(),
-        scene_facts=SceneFactSet(scene_focus="本轮场景。"),
         npc_usages=[],
         current_state=object(),
         user_input="前进。",
@@ -274,7 +275,6 @@ def test_auto_backfill_spontaneous_npc_profiles_workflow():
 def test_preparation_backfills_before_npc_profile_update(monkeypatch, receipt):
     from types import SimpleNamespace
     from app.domain.current_state.schemas import CurrentState, PlayerState, SceneState
-    from app.domain.scene_facts import SceneFactSet
     from app.domain.world_setting.store import WorldSettingStore
     from app.graph import confirmation_nodes
 
@@ -322,17 +322,6 @@ def test_preparation_backfills_before_npc_profile_update(monkeypatch, receipt):
         "trace_id": "trace-1",
         "cache": {"key": "正文"},
         "write_db": True,
-        "scene_facts": SceneFactSet(
-            scene_focus="萧欢抓药",
-            facts=[SceneFact(fact_id="f1", fact="孙百草在百草堂柜台后抓药。")],
-            npc_mentions=[
-                SceneNpcMention(
-                    primary_surface="孙百草",
-                    presence="appeared",
-                    evidence_fact_ids=["f1"],
-                )
-            ],
-        ),
         "updated_state": CurrentState(
             scene=SceneState(
                 scene_id="scene_001",
