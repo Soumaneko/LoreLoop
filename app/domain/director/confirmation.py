@@ -93,6 +93,32 @@ def _npc_references(profiles):
     ]
 
 
+def _confirmation_draft_card(npc, setting_names_by_id: dict[str, str]) -> dict:
+    return {
+        "npc_id": npc.draft_id,
+        "source": "director_npc",
+        "name": npc.name,
+        "role": npc.role,
+        "faction": npc.faction,
+        "source_setting_names": [
+            setting_names_by_id[setting_id]
+            for setting_id in npc.source_setting_ids if setting_id in setting_names_by_id
+        ],
+        "core_motivation": npc.core_motivation,
+        "hidden_secret": npc.hidden_secret,
+    }
+
+
+def _confirmation_npc_detail_card(profile: NPCProfile) -> dict:
+    return {
+        "npc_id": profile.npc_id,
+        "source": "npc_profile",
+        "name": profile.name,
+        "core_motivation": profile.core_motivation,
+        "hidden_secret": profile.hidden_secret,
+    }
+
+
 class DirectorConfirmationExecutor:
     """Executes one confirmation Director turn end to end.
 
@@ -511,6 +537,9 @@ class DirectorConfirmationExecutor:
             ),
             limit=8,
         )
+        setting_names_by_id = {
+            setting.setting_id: setting.name for setting in available_settings
+        }
         return DirectorObservation(
             phase="confirmation",
             turn_index=self._turn_index,
@@ -527,20 +556,12 @@ class DirectorConfirmationExecutor:
                 "events": [event.semantic_view() for event in active_events],
                 "npcs": _npc_references(self._npc_profile_store.list_all()),
                 "drafts": [
-                    {
-                        "npc_id": npc.draft_id,
-                        "source": "director_npc",
-                        **npc.private_view().model_dump(mode="json"),
-                    }
+                    _confirmation_draft_card(npc, setting_names_by_id)
                     for npc in self._director_npc_store.list_all()
                     if npc.status == "prepared"
                 ],
                 "npc_details": [
-                    {
-                        "npc_id": profile.npc_id,
-                        "source": "npc_profile",
-                        **profile.director_view().model_dump(mode="json"),
-                    }
+                    _confirmation_npc_detail_card(profile)
                     for profile in npc_detail_profiles
                 ],
                 "settings": [setting.reference_view() for setting in available_settings],

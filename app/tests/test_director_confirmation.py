@@ -349,9 +349,17 @@ def test_confirmation_observation_two_tier_npcs(tmp_path):
         if item.get("source") == "director_npc"
     }
     assert "director_npc_conf_prepared_2tier" in drafts_by_id
-    assert drafts_by_id[
-        "director_npc_conf_prepared_2tier"
-    ]["hidden_secret"]
+    draft = drafts_by_id["director_npc_conf_prepared_2tier"]
+    assert draft["hidden_secret"]
+    assert {
+        "npc_id", "source", "name", "role", "faction",
+        "source_setting_names", "core_motivation", "hidden_secret",
+    } <= set(draft)
+    for omitted in (
+        "known_abilities", "appearance", "social_style", "conflict_style",
+        "draft_id",
+    ):
+        assert omitted not in draft
 
     detail_ids = {
         item["npc_id"] for item in resources["npc_details"]
@@ -362,4 +370,14 @@ def test_confirmation_observation_two_tier_npcs(tmp_path):
     details_by_id = {
         item["npc_id"]: item for item in resources["npc_details"]
     }
-    assert details_by_id[fact_hit_id]["hidden_secret"] == "暗中资助商会。"
+    detail = details_by_id[fact_hit_id]
+    assert detail["hidden_secret"] == "暗中资助商会。"
+    assert {
+        "npc_id", "source", "name", "core_motivation", "hidden_secret",
+    } <= set(detail)
+    for omitted in (
+        "known_abilities", "appearance", "social_style", "conflict_style",
+        "last_scene_summary",
+    ):
+        assert omitted not in detail
+    assert "context_facts" not in observation

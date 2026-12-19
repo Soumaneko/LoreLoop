@@ -1510,10 +1510,11 @@ event role. `subject` is the Event's core causal identity; the actor list is the
 concrete cast. Independent NPC assets use `create_npc` alone.
 
 The confirmation observation exposes compact identity rows for all profiles,
-but full Director detail for at most eight profiles selected from the accepted
-prose and active Event actors. It separately carries prepared drafts,
-active Events, and compact Setting references. This keeps resource matching
-possible without importing every full NPC profile.
+and lightweight detail cards (identity, motivation, and secret) for at most
+eight profiles selected from the accepted prose and active Event actors. It
+separately carries lightweight prepared-draft selection cards, active Events,
+and compact Setting references. This keeps resource matching possible without
+importing every full NPC profile or draft.
 
 The confirmation decision prompt requires `create_npc` to use
 structured guidance with `name`, `purpose`, and `description`. The maintenance skill uses free text. When structured guidance is supplied, the common

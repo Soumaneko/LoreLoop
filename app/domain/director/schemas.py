@@ -37,7 +37,10 @@ class DirectorObservation(BaseModel):
     core_memory: dict[str, Any]
     current_state: dict[str, Any]
     scene_text: str = Field(default="", exclude_if=lambda v: not v)
-    context_facts: RetrievedContext | list[str] = Field(default_factory=list)
+    context_facts: RetrievedContext | list[str] = Field(
+        default_factory=list,
+        exclude_if=lambda v: not v,
+    )
     recent_summaries: list[dict[str, Any]] = Field(default_factory=list)
     resources: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
     recent_director_log: list[dict[str, Any]] = Field(default_factory=list)
