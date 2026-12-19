@@ -4,6 +4,7 @@ const TASK_LABELS = {
   roll_modifier: "判定修正",
   director_agent_decide_generation: "导演决策（生成）",
   director_agent_decide_confirmation: "导演决策（确认）",
+  director_npc_plan: "导演角色筹备",
   director_npc_create: "导演角色创建",
   narrative_compose: "正文生成",
   narrative_recompose: "正文重构",

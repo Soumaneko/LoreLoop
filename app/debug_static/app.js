@@ -1127,6 +1127,7 @@ function stepTasks(scope, stepName) {
       "director_event_plan",
       "director_event_design",
       "director_event_compose",
+      "director_npc_plan",
       "director_npc_create",
       "director_setting_create",
     ],

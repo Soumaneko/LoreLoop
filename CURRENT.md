@@ -501,8 +501,8 @@ prepare and validate pending scene
    └─ NPC extraction/Profile update and transient-alias pruning
    join -> exact-name World Setting appearance count
 -> Director subsystem
-   Event activation -> Event creation or Director Agent confirmation
-   -> active then staged expiry -> Setting replenishment
+   Event activation -> Event creation or maintenance
+   -> active then staged expiry -> NPC planning when eligible -> Setting replenishment
 -> domain writes and saved confirmation in one transaction
 -> pending cleanup and undo publication
 -> background summary condensation
@@ -510,9 +510,7 @@ prepare and validate pending scene
 
 The Director subsystem runs for every real confirmation (`write_db=true`); a
 dry-run (`write_db=false`) skips it. After activation, the director graph chooses
-the creation or regular path described in section 13. The Agent observes the
-accepted prose, updated CurrentState, compact resource catalogs, selected
-detailed NPCs, and the current turn's newly detected NPCs.
+the creation or maintenance path described in section 13.
 
 Finalization persists CurrentState, the turn summary, short-term scene data,
 Confirmed History documents, Continuity operations, NPC field-change logs and
@@ -1345,19 +1343,15 @@ The common layer consists of:
 - `DirectorDecisionBatch`: at most six ordered skill requests;
 - `DirectorSkillService`: registration, argument/resource validation, and
   execution;
-- `DirectorAgent`: phase-specific generation or confirmation decision call;
+- `DirectorAgent`: generation decision call;
 - `DirectorStageResult`: read-only materials admitted to composition.
 
-Generation and confirmation use separate Chinese decision prompts and trace task
-names. Confirmation requires request-level `guidance`. Generation omits it
-from the schema and discards it if supplied. Both allow empty batches.
-Mutating skills cannot be registered for generation.
-Each phase inserts Markdown rules from registered skills into its own prompt.
+Generation omits request guidance from the schema and discards it if supplied.
+An empty batch is valid. Mutating skills cannot be registered for generation.
+The prompt includes Markdown rules from registered generation skills.
 The display schema enumerates only currently registered skills,
 and validation feedback lists them when rejecting an unavailable skill. The
 recent director log records original skill names from both phases.
-Free-text guidance is capped at 500 characters when parsing a decision, with a
-diagnostic on truncation. Derived new-actor inputs use the same cap.
 Generation stage reasoning accepts the decision salvage limit of
 750 characters.
 
@@ -1449,12 +1443,10 @@ Materials are permissions and constraints, not mandatory plot beats. Generation
 does not change Event stages, promote NPC drafts, persist
 disclosure upgrades, or alter Setting state.
 
-## 13. Director Agent Confirmation Skills
+## 13. Event maintenance and independent NPC planning
 
-Confirmation exposes `create_npc(setting_requirements[1])` to the confirmation
-Agent. Event maintenance is scheduled directly by the program for each
-unresolved Event (`staged` or `active`) before the confirmation Agent runs,
-without a `fact_changes` relay from the confirmation Agent.
+Confirmation schedules maintenance directly for each unresolved Event
+(`staged` or `active`). Only the generation Director selects skills.
 
 For `staged` Events, maintenance invokes `director_event_update_staged` and
 returns only `reason` and boolean `resolve`. For `active` Events, maintenance
@@ -1494,8 +1486,7 @@ When the slot is free after cooldown, confirmation first activates the
 next unused prepared template. It saves the staged Event together with
 `used_turn` and `used_event_id` without calling a model. If no template
 remains and the eligible Setting window has hidden facts, confirmation
-calls `director_event_plan` directly. Both paths skip the confirmation Agent
-and standalone NPC creation. A recoverable creation failure leaves the slot
+calls `director_event_plan` directly. Both paths skip standalone NPC creation. A recoverable creation failure leaves the slot
 open for the next confirmation. Successful execution records supply the
 Event and cast to the recent Director log even with an empty decision.
 
@@ -1511,44 +1502,30 @@ Designer as mandatory inputs. The Designer must return exactly one
 duplicate, or invented actor keys. The backend, not the Designer, assembles the
 final actor references. New NPC creation additionally receives its validated
 event role. `subject` is the Event's core causal identity; the actor list is the
-concrete cast. Independent NPC assets use `create_npc` alone.
+concrete cast.
 
-The confirmation observation exposes compact identity rows for all profiles,
-and lightweight detail cards (identity, motivation, and secret) for at most
-eight profiles selected from the accepted prose and active Event actors. It
-separately carries lightweight prepared-draft selection cards, active Events,
-and compact Setting references. This keeps resource matching possible without
-importing every full NPC profile or draft.
+After normal maintenance, active expiry and staged expiry, confirmation
+checks for at least one Event resolved this turn and no unresolved Events.
+When both conditions hold, it schedules one `director_npc_plan` before
+Setting replenishment. The Planner receives CoreMemory, updated state, recent
+summaries, newly resolved and earlier Events, compact NPC and prepared draft
+cards, and the entire Setting reference catalog. It must return one
+`npc_brief` and one existing `setting_id`, including Settings whose hidden facts
+are exhausted. Only an empty catalog permits a null ID. Invalid selections
+are rejected. Independent NPC planning never creates Settings or consumes
+hidden facts.
 
-The confirmation decision prompt requires `create_npc` to use
-structured guidance with `name`, `purpose`, and `description`. The maintenance skill uses free text. When structured guidance is supplied, the common
-skill layer validates the full object, but specialist handlers receive only
-`name: purpose`; `description` is intentionally discarded as a honeypot for
-unbounded model elaboration.
-
-Every independent `create_npc` request carries a
-`setting_requirements` array of exactly 1 entry. Each entry declares a `kind`
-(`faction | location | item | lore`), a `setting_description` describing the
-Setting itself (not the NPC or event), and either an existing `matched_setting_id`
-(resolved against the turn-start Settings snapshot) or `matched_setting_id` left
-`null` when no adequate Setting exists yet.
+The NPC Creator gets the brief and public material from the selected Setting,
+or no Setting when the catalog is empty. The prepared draft keeps the brief
+as `director_notes`. The generation Director sees the notes as tentative
+casting guidance. Confirmed history and final profiles take precedence.
+Recoverable planning or creation failures leave the Event settlement intact.
+Draft writes and retry markers share the confirmation transaction.
 
 Dynamic Event creation selects one existing Setting and one unused hidden fact.
 `contextual` builds on the protagonist's current direction. `emergent` uses
 the fact as the immediate cause of a new situation. Event creation never
 requests a missing Setting. NPC CreativeBrief sampling is unchanged.
-
-On ordinary turns confirmation executes Director requests in two waves. Wave A resolves the one
-Setting requirement attached to each dependent request. A valid turn-start
-`matched_setting_id` is reused; `null`, an unknown ID, or a kind mismatch causes
-Setting creation. Missing requirements with the same `(kind,
-setting_description)` share one Setting Creator call; distinct groups are created
-independently with at most three workers. Each call receives the same compact
-turn-start Setting catalog. The executor checks generated names in request order
-using the store's normalized name key. A conflicting name or a recoverable
-creation failure drops only requests dependent on that result.
-
-Wave B executes the remaining requests with at most three workers.
 
 For dynamically planned Events, the Designer receives up to six required actors.
 The first-stage Designer (`director_event_design`) returns `actor_roles` for
@@ -1562,12 +1539,9 @@ The final Event Composer (`director_event_compose`) then receives the design and
 all completed actor profiles and creates the final Event. It can develop the
 initial design using those profiles. Actor references are assembled by the
 backend. A failure during final composition discards the Event request and its
-staged actors. A new Setting persists only if a successful request uses it.
+staged actors.
 The additional actor requests remain creation metadata, not a persisted Event field.
-Request ordering is preserved in
-the execution result. Handlers read through the confirmation's operation-level
-stores and shared SQLite connection. Each handler returns its own pending
-mutations, and the executor gathers successful changes in request order. A
+Event and independent NPC mutations use the shared confirmation stores. A
 savepoint protects their writes inside the confirmation transaction. A recoverable
 plan rejection rolls back the Director batch and leaves the other confirmation
 work eligible to commit. Cancellation, storage errors and integrity failures
@@ -1627,9 +1601,9 @@ Setting including facts, request-level Director guidance, the current turn, and
 a programmatically drawn `CreativeBrief`. The brief varies world connection,
 life phase, desire pattern, and baseline temperament. Guidance owns the intended
 identity/function; random dimensions may enrich internal characterization but
-cannot override confirmed facts or guidance. In the Director confirmation
-workflow, creating an independent draft or a new Event actor always requires one
-resolved Setting.
+cannot override confirmed facts or guidance. A new Event actor requires a resolved
+Setting. An independent draft can be created without one only when the
+catalog is empty.
 
 Generation observes and may stage only `prepared` drafts. Confirmation preparation
 combines two receipts from the selected Composer result. Both require a source
@@ -2886,8 +2860,7 @@ paths do not override it, so they run at most two model calls per task.
 
 ### Director (Module G)
 
-- `DirectorAgent` uses the same per-request salvage strategy for generation and
-  confirmation: loose Gateway container, strict prompt schema, `output_validator`
+- `DirectorAgent` uses per-request salvage for generation: loose Gateway container, strict prompt schema, `output_validator`
   reuses `DirectorSkillService` for validation, and conflicts keep earlier
   requests in original order.
 - First attempt with invalid/conflicting requests triggers feedback retry;
@@ -2896,12 +2869,9 @@ paths do not override it, so they run at most two model calls per task.
   `director_decision_fallback`.
 - Missing/invalid or over-500-character `reasoning` uses a fixed fallback and
   does not discard valid requests.
-- `DirectorConfirmationExecutor` returns immediately for empty decisions
-  (no skill execution and no Director mutation batch).
-- Decision LLM, Setting/NPC creation LLM, Event fact-update LLM, and pre-write preprocessing failures
-  discard the mutation plan and return empty executions with
-  `director_execution_fallback`. Mutation-plan validation, canonical DB write,
-  outer transaction commit/rollback, and runtime recovery failures propagate.
+- Event maintenance failures skip the affected Event. Recoverable independent
+  NPC planning or creation failures emit `director_npc_plan_failed` and do
+  not roll back earlier Event changes. Storage and integrity failures propagate.
 - `director_event_expiry_node` calls the expiry reviewer only for
   due Events. Parse/validation failures skip that batch and emit
   `director_event_review_fallback`; deterministic activation and staged

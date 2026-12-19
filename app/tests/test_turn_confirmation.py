@@ -294,7 +294,7 @@ def test_director_partial_write_respects_confirmation_transaction(campaign_runti
         DirectorStageMaterial(kind="event", resource_id=event.event_id, guidance="呈现北门暗号。",
                               payload={"event_id": event.event_id}),
     ])
-    gateway = ScriptedDirectorGateway(decision={"reasoning": "记录玩家介入。", "requests": []})
+    gateway = ScriptedDirectorGateway()
     monkeypatch.setattr(type(runtime.services), "gateway", lambda *args, **kwargs: gateway)
     replay_waves = confirmation_graph.stream_confirmation_graph
 
@@ -354,7 +354,6 @@ def test_confirmation_failure_rolls_back_fact_and_domain_writes_then_retries(cam
         uow.director_event.save(event)
 
     gateway = ScriptedDirectorGateway(
-        decision={"reasoning": "本轮无需新增人物。", "requests": []},
         event_update_output={
             "reason": "正文确认医生已抵达北门，原先尚未抵达的事实失效。",
             "resolve": False,
@@ -405,6 +404,7 @@ def test_confirmation_failure_rolls_back_fact_and_domain_writes_then_retries(cam
             for node in (confirmation_graph.director_agent_confirm_node,
                          confirmation_graph.director_event_expiry_node,
                          confirmation_graph.director_staged_expiry_node,
+                         confirmation_graph.director_npc_plan_node,
                          confirmation_graph.setting_replenishment_node):
                 yield from confirmation_graph.merge_confirmation_node_update(state, node(state))
             assert state["runtime_services"].stores.director_event.get_by_id(event.event_id).stage == "active"
@@ -446,7 +446,7 @@ def test_confirmation_failure_rolls_back_fact_and_domain_writes_then_retries(cam
         assert facts[0].fact_id == initial_fact.fact_id and not facts[0].active
         assert facts[1].fact == "医生已随玩家抵达北门。" and facts[1].active
     assert gateway.tasks == ["npc_profile_backfill", "director_event_update",
-                             "director_agent_decide_confirmation", "director_setting_replenish"] * 2
+                             "director_setting_replenish"] * 2
 
 
 def test_opening_from_independent_identical_setup_cannot_be_confirmed(campaign_runtime, tmp_path):

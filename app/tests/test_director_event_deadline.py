@@ -6,6 +6,7 @@ from app.runtime.paths import CampaignPaths
 from app.runtime.uow import CampaignUnitOfWork
 from app.tests.factories.director import (
     ScriptedDirectorGateway,
+    make_npc_output,
     make_review_node_state,
     replenishment_output,
     seed_deadline_event,
@@ -23,8 +24,10 @@ def test_staged_event_deadline_resolves_without_contact_review(
 
     stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
     event_id = seed_deadline_event(stores)
+    npc_brief = "一名熟悉码头潮路的船工，能带主角认识沿岸船队。"
     gateway = ScriptedDirectorGateway(
-        decision={"reasoning": "检查已有事件。", "requests": []},
+        npc_plan={"setting_id": None, "npc_brief": npc_brief},
+        npc_output=make_npc_output(),
     )
     if case == "director_failure":
         def fail_decision(**kwargs):
@@ -56,8 +59,15 @@ def test_staged_event_deadline_resolves_without_contact_review(
         )
     assert gateway.tasks == (
         [] if case in {"dry_run", "director_failure"}
-        else ["director_event_update_staged", "director_agent_decide_confirmation", "director_setting_replenish"]
+        else ["director_event_update_staged"]
+        + (["director_npc_plan", "director_npc_create"] if case == "staged_due" else [])
+        + ["director_setting_replenish"]
     )
+    if case == "staged_due":
+        [draft] = stores.director_npc.list_prepared()
+        assert not draft.source_setting_ids
+    if case == "director_failure":
+        assert not stores.director_npc.list_prepared()
     saved = stores.director_event.get_by_id(event_id)
     state["pipeline_input"].turn_index += 1
     confirmation_nodes.director_staged_expiry_node(state)
@@ -87,14 +97,16 @@ def test_active_event_deadline_resolves(
     stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
     event_id = seed_deadline_event(stores, stage="active")
     from app.core.llm import MockLLM
+    npc_brief = "一名熟悉码头暗流的船工，能让主角认识沿岸船队。"
     mock = MockLLM()
     mock.set_responses([
         json.dumps({"reason": "本轮无额外维护。", "resolve": False,
                     "fact_updates": [], "invalidate_fact_ids": []}, ensure_ascii=False),
-        json.dumps({"reasoning": "本轮无额外维护。", "requests": []}, ensure_ascii=False),
         json.dumps({"reviews": [{"event_id": event_id, "reason": reason,
             "player_still_involved": player_still_involved,
             "final_world_impact": final_world_impact}]}, ensure_ascii=False),
+        json.dumps({"setting_id": None, "npc_brief": npc_brief}, ensure_ascii=False),
+        json.dumps(make_npc_output(), ensure_ascii=False),
         json.dumps(replenishment_output(), ensure_ascii=False),
     ])
     gateway = mock.build_gateway()
@@ -113,17 +125,18 @@ def test_active_event_deadline_resolves(
     result = build_confirmation_director_graph().invoke(state)
     assert not result.get("node_errors")
     assert [call["task"] for call in calls] == [
-        "director_event_update", "director_agent_decide_confirmation",
-        "director_event_expire", "director_setting_replenish",
+        "director_event_update", "director_event_expire",
+        "director_npc_plan", "director_npc_create", "director_setting_replenish",
     ]
-    assert json.loads(calls[2]["input_data"]["scene_summaries_json"])[-1]["content"] == turn_summary.content
-    assert calls[2]["input_data"]["scene_text"] == "玩家在码头行动。"
-    expiry_schema = json.loads(calls[2]["input_data"]["output_schema_json"])
+    assert json.loads(calls[1]["input_data"]["scene_summaries_json"])[-1]["content"] == turn_summary.content
+    assert calls[1]["input_data"]["scene_text"] == "玩家在码头行动。"
+    expiry_schema = json.loads(calls[1]["input_data"]["output_schema_json"])
     result_fields = expiry_schema["$defs"]["DirectorEventExpiryResult"]["properties"]
     assert set(result_fields) == {"event_id", "reason", "player_still_involved", "final_world_impact"}
-    assert [
-        skill["name"] for skill in json.loads(calls[1]["input_data"]["available_skills_json"])
-    ] == ["create_npc"]
+    planned = json.loads(calls[2]["input_data"]["resolved_event_json"])
+    assert [event["title"] for event in planned] == ["无灯船"]
+    [draft] = stores.director_npc.list_prepared()
+    assert draft.director_notes == npc_brief
 
     with stores.director_event as store:
         resolved = store.get_by_id(event_id)

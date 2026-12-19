@@ -100,7 +100,6 @@ def run_executor(stores, gateway, *, turn_index=2, world_clock=None):
         current_state=current_state,
         user_input="去旧盐仓附近看看。",
         scene_text="主角靠近旧盐仓。",
-        recent_summaries=[],
         selection_summaries=[],
         turn_index=turn_index,
         trace_id="confirmation-director",
@@ -201,7 +200,7 @@ def test_prepared_events_follow_author_order_before_planning(tmp_path):
         "source_setting_fact_ids": [],
     })
     stores.prepared_event.save(second)
-    gateway = ScriptedDirectorGateway(decision={"reasoning": "无需干预。", "requests": []})
+    gateway = ScriptedDirectorGateway()
     for turn, template in [(1, first), (4, second)]:
         if turn == 1:
             graph_gateway = ScriptedDirectorGateway()
@@ -229,9 +228,9 @@ def test_prepared_events_follow_author_order_before_planning(tmp_path):
         if turn == 1:
             stores.director_event.resolve_event(event.event_id, turn_index=2,
                                                resolved_reason="结束", final_world_impact=None)
-            cooldown = ScriptedDirectorGateway(decision=gateway.decision)
+            cooldown = ScriptedDirectorGateway()
             run_executor(stores, cooldown, turn_index=3)
-            assert cooldown.tasks == ["director_agent_decide_confirmation"]
+            assert not cooldown.tasks
             assert [t.template_id for t in stores.prepared_event.list_available()] == ["aaa"]
     assert not stores.prepared_event.list_available()
 

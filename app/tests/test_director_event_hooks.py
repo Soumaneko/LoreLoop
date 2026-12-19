@@ -152,7 +152,7 @@ def test_only_accepted_trigger_activates_before_maintenance(tmp_path, receipt):
     stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
     event = _staged_event()
     stores.director_event.save(event)
-    gateway = ScriptedDirectorGateway(decision={"reasoning": "观察局势。", "requests": []})
+    gateway = ScriptedDirectorGateway()
     state = make_review_node_state(stores, gateway)
     prose = "顾晚棠从船上跳下。"
     state["pipeline_input"].scene_result = SceneWriterResult(
@@ -174,11 +174,7 @@ def test_only_accepted_trigger_activates_before_maintenance(tmp_path, receipt):
     assert gateway.tasks[0] == (
         "director_event_update" if expected == "active" else "director_event_update_staged"
     )
-    assert json.loads(gateway.input_data[0]["event_json"])["stage"] == expected
-    observed, = json.loads(
-        gateway.input_data[gateway.tasks.index("director_agent_decide_confirmation")][
-            "director_observation_json"
-        ]
-    )["resources"]["events"]
+    assert "director_agent_decide_confirmation" not in gateway.tasks
+    observed = json.loads(gateway.input_data[0]["event_json"])
     assert observed["stage"] == expected
     assert stores.director_event.get_by_id(event.event_id).stage == expected

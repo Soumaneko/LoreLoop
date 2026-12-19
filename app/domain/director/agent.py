@@ -10,21 +10,13 @@ from app.core.llm import LLMGateway
 from app.core.llm.schema import display_schema_json
 
 from .schemas import (
-    DIRECTOR_GUIDANCE_SOFT_LIMIT,
     DIRECTOR_REASONING_ACCEPT_LIMIT,
     DIRECTOR_REASONING_HARD_LIMIT,
     DIRECTOR_REASONING_SOFT_LIMIT,
-    GUIDANCE_NAME_ACCEPT_LIMIT,
-    GUIDANCE_NAME_HARD_LIMIT,
-    GUIDANCE_PURPOSE_ACCEPT_LIMIT,
-    GUIDANCE_PURPOSE_HARD_LIMIT,
-    GUIDANCE_PURPOSE_SOFT_LIMIT,
     DirectorDecisionBatch,
     DirectorDecisionBatchLoose,
     DirectorGuidance,
-    DirectorGuidanceWire,
     DirectorObservation,
-    DirectorPhase,
     DirectorSkillRequest,
     DirectorSkillRequestWire,
 )
@@ -56,8 +48,7 @@ class _AttemptRecord:
 class DirectorAgent:
     """Chooses a bounded batch from the skills available in the current phase.
 
-    The same per-request salvage strategy applies to generation and confirmation
-    phases. After the single feedback retry, valid requests are preserved;
+    After the single feedback retry, valid requests are preserved;
     invalid/conflicting requests are dropped. If nothing usable remains, an
     empty decision batch is returned with a fallback warning.
     """
@@ -77,31 +68,6 @@ class DirectorAgent:
         *,
         trace_id: str | None = None,
     ) -> DirectorDecisionBatch:
-        return self._decide(
-            observation,
-            task="director_agent_decide_generation",
-            trace_id=trace_id,
-        )
-
-    def decide_confirmation(
-        self,
-        observation: DirectorObservation,
-        *,
-        trace_id: str | None = None,
-    ) -> DirectorDecisionBatch:
-        return self._decide(
-            observation,
-            task="director_agent_decide_confirmation",
-            trace_id=trace_id,
-        )
-
-    def _decide(
-        self,
-        observation: DirectorObservation,
-        *,
-        task: str,
-        trace_id: str | None = None,
-    ) -> DirectorDecisionBatch:
         self.last_warnings = []
         available_skills = self._skills.specs_for_phase(observation.phase)
         if not available_skills:
@@ -114,20 +80,12 @@ class DirectorAgent:
             DirectorDecisionBatch,
             max_lengths={
                 "reasoning": DIRECTOR_REASONING_HARD_LIMIT,
-                ("requests", "guidance", "name"): GUIDANCE_NAME_HARD_LIMIT,
-                ("requests", "guidance", "purpose"): GUIDANCE_PURPOSE_HARD_LIMIT,
             },
         ))
         request_schema = output_schema["$defs"][DirectorSkillRequest.__name__]
         request_fields = request_schema["properties"]
-        if observation.phase == "generation":
-            del request_fields["guidance"]
-            del output_schema["$defs"][DirectorGuidance.__name__]
-        else:
-            request_schema["required"].append("guidance")
-            guidance_schema = request_fields["guidance"]
-            guidance_schema.pop("default")
-            guidance_schema["anyOf"].remove({"type": "null"})
+        del request_fields["guidance"]
+        del output_schema["$defs"][DirectorGuidance.__name__]
         request_fields["skill"]["enum"] = skill_names
 
         prompt_rules = dict.fromkeys(
@@ -189,7 +147,7 @@ class DirectorAgent:
             for index, raw in enumerate(output.requests):
                 try:
                     request, request_warnings, request_errors = (
-                        _parse_request_wire(raw, attempt=current_attempt, phase=observation.phase)
+                        _parse_request_wire(raw, attempt=current_attempt)
                     )
                 except ValidationError as exc:
                     retry_errors.append(f"request[{index}]: {exc}")
@@ -264,7 +222,7 @@ class DirectorAgent:
             result = cast(
                 DirectorDecisionBatchLoose,
                 self._llm.run(
-                    task=task,
+                    task="director_agent_decide_generation",
                     input_data={
                         **prompt_rules,
                         "director_phase": observation.phase,
@@ -310,7 +268,6 @@ class DirectorAgent:
 def _parse_request_wire(
     raw: Any,
     *,
-    phase: DirectorPhase,
     attempt: int,
 ) -> tuple[DirectorSkillRequest | None, list[DirectorWarning], list[str]]:
     """Parse one request through the tolerant wire model with H/A/S rules.
@@ -327,79 +284,11 @@ def _parse_request_wire(
         for key in ("request_id", "skill"):
             if isinstance(raw.get(key), str):
                 raw[key] = raw[key].strip()
-        if phase == "generation":
-            raw.pop("guidance", None)
-        guidance = raw.get("guidance")
-        if isinstance(guidance, str):
-            raw["guidance"] = guidance.strip()
-        elif isinstance(guidance, DirectorGuidance):
-            raw["guidance"] = guidance.model_dump()
+        raw.pop("guidance", None)
     try:
         wire = DirectorSkillRequestWire.model_validate(raw)
     except ValidationError as exc:
         return None, warnings, [str(exc)]
-
-    # identifier / reference fields stay strict: no buffer, no truncation.
-    guidance = wire.guidance
-    if guidance is None:
-        domain_guidance = None
-    elif isinstance(guidance, DirectorGuidanceWire):
-        name = guidance.name.strip()
-        purpose = guidance.purpose.strip()
-        description = guidance.description
-        if attempt == 1:
-            if len(name) > GUIDANCE_NAME_ACCEPT_LIMIT:
-                errors.append(
-                    f"guidance.name length {len(name)} exceeds accept limit "
-                    f"{GUIDANCE_NAME_ACCEPT_LIMIT}; return to the prompt "
-                    f"target {GUIDANCE_NAME_HARD_LIMIT}"
-                )
-            if len(purpose) > GUIDANCE_PURPOSE_ACCEPT_LIMIT:
-                errors.append(
-                    f"guidance.purpose length {len(purpose)} exceeds accept "
-                    f"limit {GUIDANCE_PURPOSE_ACCEPT_LIMIT}; return to the "
-                    f"prompt target {GUIDANCE_PURPOSE_HARD_LIMIT}"
-                )
-            if errors:
-                return None, warnings, errors
-        else:
-            if len(name) > GUIDANCE_NAME_ACCEPT_LIMIT:
-                # strict_name: never truncated; the whole request item is
-                # dropped after retries are exhausted.
-                return None, warnings, [
-                    f"guidance.name length {len(name)} still exceeds accept "
-                    f"limit {GUIDANCE_NAME_ACCEPT_LIMIT} after retries"
-                ]
-            if len(purpose) > GUIDANCE_PURPOSE_SOFT_LIMIT:
-                warnings.append(DirectorWarning(
-                    code="director_guidance_truncated",
-                    message=(
-                        "guidance.purpose exceeded the salvage limit "
-                        f"{GUIDANCE_PURPOSE_SOFT_LIMIT} and was truncated."
-                    ),
-                ))
-                purpose = purpose[:GUIDANCE_PURPOSE_SOFT_LIMIT]
-        # description 是后端最终丢弃的 honeypot：超长不拖垮合法请求，
-        # 转换时直接按领域上限截去（值不会被转发）。
-        domain_guidance = DirectorGuidance(
-            name=name,
-            purpose=purpose,
-            description=description[:GUIDANCE_PURPOSE_SOFT_LIMIT],
-        )
-    else:
-        # 自由文本 guidance 是 soft_text：超出接收上限后截断并告警，
-        # 避免执行期落库/构图时因长度契约再次崩溃。
-        free_guidance = guidance.strip()
-        if len(free_guidance) > DIRECTOR_GUIDANCE_SOFT_LIMIT:
-            warnings.append(DirectorWarning(
-                code="director_guidance_truncated",
-                message=(
-                    "guidance exceeded the salvage limit "
-                    f"{DIRECTOR_GUIDANCE_SOFT_LIMIT} and was truncated."
-                ),
-            ))
-            free_guidance = free_guidance[:DIRECTOR_GUIDANCE_SOFT_LIMIT]
-        domain_guidance = free_guidance
 
     arguments = _normalize_spontaneous_arguments(
         wire.skill,
@@ -414,7 +303,6 @@ def _parse_request_wire(
         request_id=wire.request_id,
         skill=wire.skill,
         arguments=arguments,
-        guidance=domain_guidance,
     ), warnings, []
 
 

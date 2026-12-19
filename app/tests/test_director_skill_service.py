@@ -171,16 +171,14 @@ def test_director_agent_uses_registered_skill_and_validates_selection():
     assert result.requests[0].arguments == {"event_id": "event_1"}
 
 
-@pytest.mark.parametrize("phase,available,rejected,historical,shown_rule,hidden_rule", [
-    ("generation", ["introduce_npc", "reveal_npc_secret"], "trigger_event",
+@pytest.mark.parametrize("available,rejected,historical,shown_rule,hidden_rule", [
+    (["introduce_npc", "reveal_npc_secret"], "trigger_event",
      "create_event", "## 人物引入 introduce_npc", "## 事件切入 trigger_event"),
-    ("generation", ["trigger_event"], "create_event",
+    (["trigger_event"], "create_event",
      "maintain_event", "## 事件切入 trigger_event", "## 人物引入 introduce_npc"),
-    ("confirmation", ["create_npc"], "create_event",
-     "trigger_event", "绝不用于正文已出场角色", "## 人物引入 introduce_npc"),
 ])
 def test_decision_prompt_and_retry_use_current_skill_registry(
-    monkeypatch, phase, available, rejected, historical, shown_rule, hidden_rule,
+    monkeypatch, available, rejected, historical, shown_rule, hidden_rule,
 ):
     from app.domain.director.skill_specs import register_skill
 
@@ -204,26 +202,17 @@ def test_decision_prompt_and_retry_use_current_skill_registry(
     monkeypatch.setattr(mock.provider, "generate", capture)
     history = [{"skill": historical, "reasoning": f"曾调用 {historical}，角色听见市集传闻。"}]
     observation = make_director_observation().model_copy(update={
-        "phase": phase,
         "recent_director_log": history,
     })
     agent = DirectorAgent(mock.build_gateway(), service)
-    decide = agent.decide_generation if phase == "generation" else agent.decide_confirmation
-    assert decide(observation).requests == []
-
+    assert agent.decide_generation(observation).requests == []
     first, retry = prompts
     documents = [
         json.loads(document.split("```", 1)[0]) for document in first.split("```json\n")[1:]
     ]
-    if phase == "generation":
-        recorded_history, _, registered, schema = documents
-    else:
-        schema, registered, recorded_history, _ = documents
+    recorded_history, _, registered, schema = documents
     request = schema["$defs"][DirectorSkillRequest.__name__]
-    if phase == "generation":
-        assert "guidance" not in request["properties"]
-    else:
-        assert "guidance" in request["required"]
+    assert "guidance" not in request["properties"]
     field = request["properties"]["skill"]
     assert field["enum"] == [spec["name"] for spec in registered] == available
     assert recorded_history == history
@@ -235,7 +224,6 @@ def test_decision_prompt_and_retry_use_current_skill_registry(
 
 def test_batch_validation_surfaces_real_arguments_error():
     from app.domain.director.agent import _batch_valid
-    from app.domain.director.skill_specs import CreateNPCArguments
 
     service = DirectorSkillService()
     service.register(
@@ -243,14 +231,14 @@ def test_batch_validation_surfaces_real_arguments_error():
         description="创建人物。",
         phases={"confirmation"},
         mutates=True,
-        arguments_model=CreateNPCArguments,
+        arguments_model=SkillCreateNPCArguments,
         handler=lambda arguments, guidance=None: {},
     )
     request = DirectorSkillRequest(
         request_id="event_1",
         skill="create_npc",
         arguments={
-            "setting_requirements": [],
+            "name": "",
         },
         guidance="建立独立环境事件。",
     )
@@ -259,7 +247,7 @@ def test_batch_validation_surfaces_real_arguments_error():
 
     assert valid is False
     assert message is not None
-    assert "setting_requirements" in message
+    assert "name" in message
 
     valid, message = _batch_valid(service, [request, request], "confirmation")
     assert not valid

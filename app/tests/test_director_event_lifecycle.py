@@ -88,7 +88,6 @@ def test_planner_creates_event_with_new_actors(tmp_path, with_additional):
         current_state=make_current_state(),
         user_input="询问昨夜发生的事。",
         scene_text="主角走访社区。",
-        recent_summaries=[],
         selection_summaries=[],
         turn_index=3,
         trace_id="confirmation-director",
@@ -240,7 +239,6 @@ def test_failed_event_creation_preserves_fact_and_discards_actors(
         current_state=make_current_state(),
         user_input="询问昨夜发生的事。",
         scene_text="主角走访社区。",
-        recent_summaries=[],
         selection_summaries=[],
         turn_index=3,
         trace_id="confirmation-director",
@@ -264,7 +262,6 @@ def test_failed_event_creation_preserves_fact_and_discards_actors(
 
 def _observe(stores, turn, key="unknown", fact="unknown"):
     gateway = ScriptedDirectorGateway(
-        decision={"reasoning": "检查事件", "requests": []},
         event_plan=dict(event_mode="contextual", setting_id=key,
                         selected_hidden_fact_id=hidden_fact_id(fact), direction="封锁渡口。",
                         actors=[dict(npc_id=None, brief="船工")]),
@@ -272,7 +269,7 @@ def _observe(stores, turn, key="unknown", fact="unknown"):
     executor = DirectorConfirmationExecutor(
         gateway=gateway, stores=stores, core_memory=CoreMemory(items=[]),
         current_state=make_current_state(), user_input="在旅店休整。", scene_text="主角回房歇下。",
-        recent_summaries=[], selection_summaries=[], turn_index=turn, trace_id="window",
+        selection_summaries=[], turn_index=turn, trace_id="window",
     )
     decision, executions = executor.run()
     assert not decision.requests and not executions.executions
@@ -281,12 +278,7 @@ def _observe(stores, turn, key="unknown", fact="unknown"):
         assert executor.last_warnings
         assert "available_skills_json" not in data
         return json.loads(data["settings_json"]), json.loads(data["recent_resolved_events_json"])
-    assert gateway.tasks[-1] == "director_agent_decide_confirmation"
-    data = gateway.input_data[-1]
-    resources = json.loads(data["director_observation_json"])["resources"]
-    assert "recent_resolved_events" not in resources
-    assert all("unused_hidden_facts" not in row for row in resources["settings"])
-    return [], {skill["name"] for skill in json.loads(data["available_skills_json"])}
+    return None, gateway.tasks
 
 
 def test_window_filters_inventory_before_ranking_and_rejects_unseen_choices(tmp_path):
@@ -319,12 +311,12 @@ def test_cooldown_and_fact_inventory_follow_resolved_history(tmp_path):
         event = make_event(turn_index=turn, source_setting_ids=[setting.setting_id],
                            source_setting_fact_ids=[facts[0]["fact_id"]])
         stores.director_event.save(event)
-        assert _observe(stores, turn + 1)[1] == {"create_npc"}
+        assert _observe(stores, turn + 1)[1] == ["director_event_update_staged"]
         stores.director_event.resolve_event(event.event_id, turn_index=turn + 2,
                                             resolved_reason="结束", final_world_impact=None)
         for offset in (2, 3):
-            assert _observe(stores, turn + offset)[1] == {"create_npc"}
-    assert _observe(stores, 15)[1] == {"create_npc"}
+            assert _observe(stores, turn + offset)[1] == []
+    assert _observe(stores, 15)[1] == []
 
 
 def test_design_actor_creation_keeps_existing_actors_and_shares_full_profiles(monkeypatch):

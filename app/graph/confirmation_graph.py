@@ -25,6 +25,7 @@ from .confirmation_nodes import (
     director_agent_confirm_node,
     director_event_expiry_node,
     director_event_activation_node,
+    director_npc_plan_node,
     director_staged_expiry_node,
     npc_profile_update_node,
     scene_summarize_node,
@@ -150,6 +151,10 @@ def build_confirmation_director_graph():
         ),
     )
     graph.add_node(
+        "director_npc_plan",
+        capture_confirmation_node_errors("director_npc_plan", director_npc_plan_node),
+    )
+    graph.add_node(
         "setting_replenishment",
         capture_confirmation_node_errors("setting_replenishment", setting_replenishment_node),
     )
@@ -157,7 +162,8 @@ def build_confirmation_director_graph():
     graph.add_edge("director_event_activation", "director_agent_confirm")
     graph.add_edge("director_agent_confirm", "director_event_expiry")
     graph.add_edge("director_event_expiry", "director_staged_expiry")
-    graph.add_edge("director_staged_expiry", "setting_replenishment")
+    graph.add_edge("director_staged_expiry", "director_npc_plan")
+    graph.add_edge("director_npc_plan", "setting_replenishment")
     graph.add_edge("setting_replenishment", END)
     return graph.compile()
 

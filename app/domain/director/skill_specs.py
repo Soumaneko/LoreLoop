@@ -32,7 +32,6 @@ from app.domain.npc_profile.schemas import (
     NPC_PERSONALITY_TRAIT_MAX_LENGTH,
     NPCDisclosureLevel,
 )
-from app.domain.world_setting.schemas import SettingKind
 
 
 # ---------------------------------------------------------------------------
@@ -141,27 +140,6 @@ class RevealNPCSecretArguments(BaseModel):
     npc_id: str = Field(min_length=1)
 
 
-class SettingRequirement(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-
-    kind: SettingKind
-    setting_description: str = Field(
-        min_length=1,
-        max_length=500,
-        description="描述 setting 本身，而不是 npc 和 事件"
-    )
-    matched_setting_id: str | None = None
-
-
-class CreateNPCArguments(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    setting_requirements: list[SettingRequirement] = Field(
-        min_length=1,
-        max_length=1,
-    )
-
-
 # ---------------------------------------------------------------------------
 # 技能语义规则
 # ---------------------------------------------------------------------------
@@ -182,18 +160,6 @@ class DirectorSkillSpec:
 
 
 _GENERATION: frozenset[DirectorPhase] = frozenset({"generation"})
-_CONFIRMATION: frozenset[DirectorPhase] = frozenset({"confirmation"})
-
-
-_CREATION_SETTING_RULES = {
-    "creation_setting_reference": "\n    - `create_npc` 通过 `setting_requirements` 声明创作所依托的 Setting。",
-    "creation_setting_rules": """\n\n创作目标与 Setting 需求声明：
-    当你调用 `create_npc` 时，在 `arguments.setting_requirements` 中声明该创作所依托的 1 个 Setting：
-    - 每一项都填写 `kind` （类型包括 location/faction/item/lore）与该 Setting 本身的 `setting_description`（描述这个 Setting 是什么、为何它是这个人的土壤，而非描述 NPC 或事件；必须符合 `kind`）。
-    - 如果这一项能直接命中 `resources.settings` 中已有的某个 Setting，将其 `matched_setting_id` 原样填入；**此时必须填真实的 ID，绝对禁止错填、乱填或编造不存在的 ID**。
-    - 如果设定库中暂时没有合适的 Setting，将这一项的 `matched_setting_id` 留空（`null`）。把留空视为完全正常、正当的创作操作。
-    - `create_npc` 使用结构化 guidance（含 name、purpose、description 三字段），其中 `name` 填角色姓名、`purpose` 填剧情目的、`description` 只填一行以内的简短背景设想。""",
-}
 
 
 _DIRECTOR_SKILL_SPECS: tuple[DirectorSkillSpec, ...] = (
@@ -245,23 +211,6 @@ _DIRECTOR_SKILL_SPECS: tuple[DirectorSkillSpec, ...] = (
 调用本技能会把该人物的 `hidden_secret` 完整且永久开放给前台 DM（本回合及后续回合都会持续带出），它不是用来“稍微暗示一点破绽”的开关。
 
 只有当你判断本轮玩家的具体举动（追问、拆穿、交易、抓现行等）或局势变化，让 DM 确实可能需要动用这份秘密来演这一幕时，才放行对应的 `hidden_secret`；日常试探、旁听或仅需留悬念时不要调用。放行后由 DM 结合现场与检定决定如何处理。""",
-        },
-    ),
-    DirectorSkillSpec(
-        name="create_npc",
-        description=(
-            "基于未来可能的剧情需求，在幕后招募一名新的导演 NPC 草案。"
-            "在 arguments.setting_requirements 中声明该人物真实生活依托的 1 个 Setting："
-            "命中已有 Setting 时填其 matched_setting_id，否则该项留空。"
-            "在 guidance 中，name 填写你要为该角色设定的专有姓名；purpose 填写其系统功能或剧情目的（50字以内）；"
-            "description 填写背景，性格和设想。"
-        ),
-        phases=_CONFIRMATION,
-        mutates=True,
-        arguments_model=CreateNPCArguments,
-        prompt_rules={
-            **_CREATION_SETTING_RULES,
-            "create_npc_rules": "\n    - `create_npc` 专用于在幕后凭空招募全新的备用棋子存入 `resources.drafts`，绝不用于正文已出场角色（正文角色已在生成端由 `introduce_npc` 权威引入并由系统自动入库）。",
         },
     ),
 )

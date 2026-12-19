@@ -1,47 +1,29 @@
-"""Confirmation-stage Director skill execution（领域层）。
+"""Confirmation-stage Director event creation and maintenance（领域层）。
 
-LangGraph 节点只调用 :class:`DirectorConfirmationExecutor`。本模块拥有技能 handler 及其参数
-validator、两波执行（Wave A 生成 Setting / Wave B 执行常规技能）以及延迟提交。
-持久化细节由 :mod:`app.runtime.director_mutation` 负责。
-
-并发与连接：Phase 2 起整个确认共享同一份操作级 Store（单一 SQLite 连接），
-handler 只读、写入全部延迟到 :func:`apply_director_mutations`，因此 Wave B 的
-并发 handler 只并发执行只读查询。
+LangGraph 节点只调用 :class:`DirectorConfirmationExecutor`。事件维护由程序按事件阶段直接调度，
+结果直接提交；持久化细节由 :mod:`app.runtime.director_mutation` 负责。
 """
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
-from contextvars import copy_context
 from typing import Any
-
-from pydantic import ValidationError
 
 from app.core.cancellation import raise_if_cancelled
 from app.core.text import normalize_compact_key
 from app.domain.context_facts.schemas import ContextNPC, ContextSearchPlan
 from app.domain.context_facts.setting_retriever import SettingRetriever
 from app.domain.core_memory.schemas import CoreMemory
-from app.domain.creative_brief import draw_creative_brief
 from app.domain.current_state.schemas import CurrentState
 from app.domain.director import (
-    DirectorAgent,
     DirectorDecisionBatch,
-    DirectorObservation,
     DirectorResourceRef,
     DirectorSkillExecution,
     DirectorSkillExecutionBatch,
-    DirectorSkillService,
 )
 from app.domain.director.skills import (
     DIRECTOR_MODEL_FAILURES,
     DirectorRequestRejected,
-    DirectorSkillMutation,
     DirectorWarning,
-)
-from app.domain.director.skill_specs import (
-    CreateNPCArguments,
-    register_skill,
 )
 from app.domain.director_event.schemas import DirectorActorRef, DirectorEvent, utc_now
 from app.domain.director_event.selector import (
@@ -55,26 +37,16 @@ from app.domain.director_event.design import DirectorEventDesigner
 from app.domain.director_event.design_actors import DirectorEventActorCreator
 from app.domain.director_event.composition import DirectorEventComposer
 from app.domain.director_event.updater import DirectorEventFactUpdater
-from app.domain.director_npc.creator import DirectorNPCCreator
-from app.domain.director_npc.schemas import NPCCreationContext
 from app.domain.npc_profile.schemas import NPCProfile
-from app.domain.npc_profile.selection import (
-    merge_profile_selections,
-    resolve_actor_profiles,
-    select_profiles_by_active_events,
-    select_profiles_by_texts,
-)
+from app.domain.npc_profile.selection import resolve_actor_profiles
 from app.domain.scene_summary.schemas import SceneSummary
-from app.domain.world_setting.creator import WorldSettingCreator
-from app.domain.world_setting.schemas import WorldSetting, setting_matches_text
+from app.domain.world_setting.schemas import WorldSetting
 from app.runtime.director_mutation import (
     DirectorPendingActorBinding,
     DirectorPendingMutationPlan,
     DirectorPlanRejected,
     apply_director_mutations,
 )
-
-DIRECTOR_WAVE_MAX_WORKERS = 3
 
 
 def _npc_references(profiles):
@@ -86,38 +58,8 @@ def _npc_references(profiles):
     ]
 
 
-def _confirmation_draft_card(npc, setting_names_by_id: dict[str, str]) -> dict:
-    return {
-        "npc_id": npc.draft_id,
-        "source": "director_npc",
-        "name": npc.name,
-        "role": npc.role,
-        "faction": npc.faction,
-        "source_setting_names": [
-            setting_names_by_id[setting_id]
-            for setting_id in npc.source_setting_ids if setting_id in setting_names_by_id
-        ],
-        "core_motivation": npc.core_motivation,
-        "hidden_secret": npc.hidden_secret,
-    }
-
-
-def _confirmation_npc_detail_card(profile: NPCProfile) -> dict:
-    return {
-        "npc_id": profile.npc_id,
-        "source": "npc_profile",
-        "name": profile.name,
-        "core_motivation": profile.core_motivation,
-        "hidden_secret": profile.hidden_secret,
-    }
-
-
 class DirectorConfirmationExecutor:
-    """Executes one confirmation Director turn end to end.
-
-    Handlers return request-local changes. Successful changes are committed
-    together after execution.
-    """
+    """Executes one confirmation turn's event creation and maintenance."""
 
     def __init__(
         self,
@@ -127,12 +69,10 @@ class DirectorConfirmationExecutor:
         core_memory: CoreMemory,
         current_state: CurrentState,
         user_input: str,
-        recent_summaries: list[SceneSummary],
         selection_summaries: list[SceneSummary],
         turn_index: int,
         trace_id: str,
         scene_text: str,
-        director_log_entry: dict | None = None,
     ):
         if not scene_text.strip():
             raise ValueError("Director confirmation requires confirmed scene text")
@@ -141,18 +81,12 @@ class DirectorConfirmationExecutor:
         self._core_memory = core_memory
         self._current_state = current_state
         self._user_input = user_input
-        self._recent_summaries = recent_summaries
         self._selection_summaries = selection_summaries
         self._turn_index = turn_index
         self._trace_id = trace_id
         self._scene_text = scene_text
-        self._director_log_entry = director_log_entry
 
-        self._service = DirectorSkillService()
         self.last_warnings: list[DirectorWarning] = []
-        # Phase 2 shares one connection per confirmation: handlers read through
-        # the operation-level stores that also carry the commit. All handler
-        # reads are plain SELECTs and may run concurrently.
         self._event_store: Any = stores.director_event
         self._director_npc_store: Any = stores.director_npc
         self._npc_profile_store: Any = stores.npc_profile
@@ -195,79 +129,24 @@ class DirectorConfirmationExecutor:
                         plan = self._create_event(window, recent_resolved_events(all_events), profiles)
                         return self._commit_event(plan)
 
-            maintenance_executions, maintenance_updates, maintenance_bindings, post_events = (
+            maintenance_executions, maintenance_updates, maintenance_bindings = (
                 self._run_event_maintenance(active_events)
             )
-            # Hook point for future independent NPC Planner when an event resolved
-            # this turn and no unresolved events remain (see Issue 11).
-
-            log_store = self._stores.director_log
-            recent_director_log = log_store.recent()
-            if self._director_log_entry:
-                recent_director_log = [
-                    self._director_log_entry,
-                    *recent_director_log,
-                ][:6]
-
-            self._register_skills()
-            observation = self._build_observation(
-                active_events=post_events,
-                available_settings=available_settings,
-                recent_director_log=recent_director_log,
+            if maintenance_updates or maintenance_bindings:
+                apply_director_mutations(
+                    DirectorPendingMutationPlan(
+                        event_updates=maintenance_updates,
+                        actor_bindings=maintenance_bindings,
+                    ),
+                    self._stores,
+                )
+            decision = DirectorDecisionBatch(
+                reasoning="事件维护已完成。",
+                requests=[],
             )
-            agent = DirectorAgent(self._gateway, self._service)
-            decision = agent.decide_confirmation(
-                observation,
-                trace_id=self._trace_id,
+            executions = DirectorSkillExecutionBatch(
+                executions=maintenance_executions,
             )
-            self.last_warnings.extend(agent.last_warnings)
-            self._service.validate_batch(decision, phase="confirmation")
-
-            decision, created_settings = self._run_setting_creation_wave(
-                decision,
-                available_settings=available_settings,
-            )
-            for setting in created_settings:
-                self._settings_by_id[setting.setting_id] = setting
-
-            executions = self._service.execute_batch(
-                decision,
-                phase="confirmation",
-                max_workers=DIRECTOR_WAVE_MAX_WORKERS,
-            )
-            self.last_warnings.extend(self._service.last_warnings)
-            succeeded = {execution.request_id for execution in executions.executions}
-            decision = decision.model_copy(update={
-                "requests": [request for request in decision.requests if request.request_id in succeeded],
-            })
-            used_setting_ids = {
-                requirement["matched_setting_id"]
-                for request in decision.requests
-                if request.skill == "create_npc"
-                for requirement in request.arguments["setting_requirements"]
-            }
-            changes = self._service.last_mutations
-            plan = DirectorPendingMutationPlan(
-                settings=[setting for setting in created_settings if setting.setting_id in used_setting_ids],
-                npc_drafts=[draft for change in changes for draft in change.npc_drafts],
-                event_updates=[
-                    *maintenance_updates,
-                    *(update for change in changes for update in change.event_updates),
-                ],
-                actor_bindings=[
-                    *maintenance_bindings,
-                    *(binding for change in changes for binding in change.actor_bindings),
-                ],
-            )
-            # The appearance node has already run for this scene.
-            folded_text = self._scene_text.casefold()
-            for setting in plan.settings:
-                if setting_matches_text(setting, folded_text):
-                    setting.hit_count = 1
-            all_executions = [*maintenance_executions, *executions.executions]
-            if all_executions:
-                apply_director_mutations(plan, self._stores)
-            executions = DirectorSkillExecutionBatch(executions=all_executions)
         except (*DIRECTOR_MODEL_FAILURES, DirectorRequestRejected, DirectorPlanRejected) as exc:
             self.last_warnings.append(DirectorWarning(
                 code="director_execution_fallback",
@@ -326,9 +205,6 @@ class DirectorConfirmationExecutor:
         ), reverse=True)
         return {m.setting_id: inventory[m.setting_id] for m in matches[:EVENT_SETTING_WINDOW_SIZE]}
 
-    def _register_skills(self) -> None:
-        register_skill(self._service, "create_npc", handler=self._create_npc)
-
     def _run_event_maintenance(
         self,
         active_events: list[DirectorEvent],
@@ -336,12 +212,10 @@ class DirectorConfirmationExecutor:
         list[DirectorSkillExecution],
         list[DirectorEvent],
         list[DirectorPendingActorBinding],
-        list[DirectorEvent],
     ]:
         executions: list[DirectorSkillExecution] = []
         event_updates: list[DirectorEvent] = []
         actor_bindings: list[DirectorPendingActorBinding] = []
-        post_events: list[DirectorEvent] = []
         updater = DirectorEventFactUpdater(self._gateway)
 
         for event in active_events:
@@ -366,11 +240,9 @@ class DirectorConfirmationExecutor:
                     code="director_request_execution_failed",
                     message=f"event maintenance failed for {event.event_id}: {exc}",
                 ))
-                post_events.append(event)
                 continue
 
             if not update.has_changes():
-                post_events.append(event)
                 continue
 
             stage_before = event.stage
@@ -424,10 +296,8 @@ class DirectorConfirmationExecutor:
                     "bound_actor_names": [profile.name for profile in selected_actors],
                 },
             ))
-            if updated.stage != "resolved":
-                post_events.append(updated)
 
-        return executions, event_updates, actor_bindings, post_events
+        return executions, event_updates, actor_bindings
 
     def _unbound_scene_actors(self, event: DirectorEvent) -> list[NPCProfile]:
         profiles = self._npc_profile_store.list_all()
@@ -451,44 +321,6 @@ class DirectorConfirmationExecutor:
                 if normalize_compact_key(profile.name) != protagonist:
                     candidates[profile.npc_id] = profile
         return list(candidates.values())
-
-    def _dispatch_setting_requirements(self, requirements) -> list:
-        """Resolve the requirement from available + Wave-A in-memory Settings."""
-        resolved: list = []
-        for requirement in requirements:
-            if requirement.matched_setting_id is not None:
-                setting = self._settings_by_id.get(
-                    requirement.matched_setting_id
-                )
-                if setting is not None and setting.kind == requirement.kind:
-                    resolved.append(setting)
-                    continue
-            raise DirectorRequestRejected(
-                "confirmation skill reached Wave B without a valid Setting"
-            )
-        return resolved
-
-    def _create_npc(self, args: CreateNPCArguments, guidance: str | None = None):
-        settings = self._dispatch_setting_requirements(args.setting_requirements)
-        setting_ids = [setting.setting_id for setting in settings]
-        draft = DirectorNPCCreator(self._gateway).create(
-            core_memory=self._core_memory,
-            existing_npcs=self._npc_profile_store.list_all(),
-            reserved_npcs=self._reserved_npc_names(),
-            creation_context=NPCCreationContext(
-                setting_ids=setting_ids,
-            ),
-            settings=settings,
-            creative_brief=draw_creative_brief(),
-            protagonist_name=self._current_state.player.name,
-            turn_index=self._turn_index,
-            trace_id=self._trace_id,
-            guidance=guidance,
-        )
-        return DirectorSkillMutation(
-            output={"npc_id": draft.draft_id, "name": draft.name},
-            plan=DirectorPendingMutationPlan(npc_drafts=[draft]),
-        )
 
     def _create_event(
         self, window, recent_events, profiles: list[NPCProfile],
@@ -578,175 +410,3 @@ class DirectorConfirmationExecutor:
             if npc.status != "retired"
             for name in (npc.name, *npc.aliases)
         ]
-
-    def _build_observation(
-        self,
-        *,
-        active_events,
-        available_settings,
-        recent_director_log,
-    ) -> DirectorObservation:
-        npc_detail_profiles = merge_profile_selections(
-            select_profiles_by_texts(
-                texts=[self._scene_text],
-                npc_store=self._npc_profile_store,
-            ),
-            select_profiles_by_active_events(
-                events=active_events,
-                npc_store=self._npc_profile_store,
-            ),
-            limit=8,
-        )
-        setting_names_by_id = {
-            setting.setting_id: setting.name for setting in available_settings
-        }
-        return DirectorObservation(
-            phase="confirmation",
-            turn_index=self._turn_index,
-            player_input=self._user_input,
-            core_memory=self._core_memory.model_dump(mode="json"),
-            current_state=self._current_state.model_dump(mode="json"),
-            scene_text=self._scene_text,
-            recent_director_log=recent_director_log,
-            recent_summaries=[
-                summary.model_dump(mode="json")
-                for summary in self._recent_summaries
-            ],
-            resources={
-                "events": [event.semantic_view() for event in active_events],
-                "npcs": _npc_references(self._npc_profile_store.list_all()),
-                "drafts": [
-                    _confirmation_draft_card(npc, setting_names_by_id)
-                    for npc in self._director_npc_store.list_all()
-                    if npc.status == "prepared"
-                ],
-                "npc_details": [
-                    _confirmation_npc_detail_card(profile)
-                    for profile in npc_detail_profiles
-                ],
-                "settings": [setting.reference_view() for setting in available_settings],
-            },
-        )
-
-    def _run_setting_creation_wave(
-        self,
-        decision,
-        *,
-        available_settings,
-    ):
-        """Create one missing Setting per unique requirement in memory.
-
-        Requests that declare the identical missing requirement (same ``kind``
-        and ``setting_description``) share a single generated Setting instead of
-        producing duplicate assets. Nothing is persisted here; the caller
-        commits the generated Settings only after the whole confirmation batch
-        succeeds.
-        """
-        settings_by_id = {
-            setting.setting_id: setting for setting in available_settings
-        }
-        parsed_arguments: dict[str, object] = {}
-        missing_groups: dict[tuple[str, str], list[tuple[object, object]]] = {}
-
-        for request in decision.requests:
-            if request.skill != "create_npc":
-                continue
-            arguments = CreateNPCArguments.model_validate(request.arguments)
-            parsed_arguments[request.request_id] = arguments
-            requirement = arguments.setting_requirements[0]
-            matched = settings_by_id.get(requirement.matched_setting_id)
-            if matched is None or matched.kind != requirement.kind:
-                key = (requirement.kind, requirement.setting_description)
-                missing_groups.setdefault(key, []).append((request, requirement))
-
-        created_by_request: dict[str, object] = {}
-        created_settings: list[WorldSetting] = []
-        skipped_request_ids: set[str] = set()
-        names = {normalize_compact_key(setting.name) for setting in available_settings}
-        if missing_groups:
-            with ThreadPoolExecutor(
-                max_workers=min(
-                    DIRECTOR_WAVE_MAX_WORKERS, len(missing_groups)
-                ),
-                thread_name_prefix="director-setting",
-            ) as executor:
-                futures = {
-                    executor.submit(
-                        copy_context().run,
-                        _create_missing_setting,
-                        group[0][1],
-                        gateway=self._gateway,
-                        core_memory=self._core_memory,
-                        available_settings=available_settings,
-                        turn_index=self._turn_index,
-                        trace_id=self._trace_id,
-                    ): key
-                    for key, group in missing_groups.items()
-                }
-                for future, key in futures.items():
-                    group = missing_groups[key]
-                    try:
-                        setting = future.result()
-                        name_key = normalize_compact_key(setting.name)
-                        if name_key in names:
-                            raise DirectorRequestRejected("generated Setting name is already in use")
-                    except (*DIRECTOR_MODEL_FAILURES, DirectorRequestRejected) as exc:
-                        for request, _ in group:
-                            skipped_request_ids.add(request.request_id)
-                            self.last_warnings.append(DirectorWarning(
-                                code="director_setting_creation_failed",
-                                message=f"{request.skill} ({request.request_id}): {exc}",
-                            ))
-                        continue
-                    names.add(name_key)
-                    created_settings.append(setting)
-                    for request, _requirement in group:
-                        created_by_request[request.request_id] = setting
-
-        patched_requests = []
-        for request in decision.requests:
-            if request.request_id in skipped_request_ids:
-                continue
-            created = created_by_request.get(request.request_id)
-            if created is None:
-                patched_requests.append(request)
-                continue
-            arguments = parsed_arguments[request.request_id]
-            requirement = arguments.setting_requirements[0].model_copy(
-                update={"matched_setting_id": created.setting_id}
-            )
-            patched_arguments = arguments.model_copy(
-                update={"setting_requirements": [requirement]}
-            )
-            patched_requests.append(
-                request.model_copy(
-                    update={"arguments": patched_arguments.model_dump(mode="json")}
-                )
-            )
-        return (
-            decision.model_copy(update={"requests": patched_requests}),
-            created_settings,
-        )
-
-
-def _create_missing_setting(
-    requirement,
-    *,
-    gateway,
-    core_memory: CoreMemory,
-    available_settings: list,
-    turn_index: int,
-    trace_id: str,
-):
-    raise_if_cancelled()
-    try:
-        return WorldSettingCreator(gateway).create(
-            kind=requirement.kind,
-            guidance=requirement.setting_description,
-            core_memory=core_memory,
-            existing_settings=available_settings,
-            turn_index=turn_index,
-            trace_id=trace_id,
-        )
-    except ValidationError as exc:
-        raise DirectorRequestRejected("generated Setting failed domain validation") from exc

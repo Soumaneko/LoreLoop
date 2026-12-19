@@ -431,7 +431,7 @@ def test_replenishment_checks_remaining_settings_after_consumption(
             turn_index=3, source_setting_ids=[settings[0].setting_id],
             source_setting_fact_ids=[hidden_fact_id("甲")],
         ))
-        gateway = ScriptedDirectorGateway(decision={"reasoning": "无需干预。", "requests": []})
+        gateway = ScriptedDirectorGateway()
         state = make_review_node_state(stores, gateway)
         rules = CampaignRules.from_settings({"setting_replenishment": strategy})
         state.update(pending=SimpleNamespace(rules=rules), effective_scene_text="听说了雁群岛。")
@@ -439,7 +439,7 @@ def test_replenishment_checks_remaining_settings_after_consumption(
         state["pipeline_input"].scene_result = SceneWriterResult(scene_text=state["effective_scene_text"])
         list(stream_confirmation_graph(build_confirmation_director_graph(), state))
         confirmation_nodes.setting_replenishment_node(state)
-        assert gateway.tasks == ["director_event_update_staged", "director_agent_decide_confirmation"] + (
+        assert gateway.tasks == ["director_event_update_staged"] + (
             ["director_setting_replenish"] if expected else []
         )
         assert len(stores.world_setting.list_all()) == count + int(expected)
@@ -476,7 +476,7 @@ def test_empty_pool_recovers_next_turn_and_failed_refill_keeps_new_event(tmp_pat
             assert not result.get("node_errors")
             return result
 
-        confirm(1, [{"reasoning": "无需干预。", "requests": []}, replenishment_output()], "on_exhaustion")
+        confirm(1, [replenishment_output()], "on_exhaustion")
         setting, = stores.world_setting.list_all()
         assert setting.kind == "location" and not stores.director_event.list_all()
         profile = NPCProfile(name="船家", role="船工")

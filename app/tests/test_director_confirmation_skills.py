@@ -26,86 +26,6 @@ def _event_source(setting):
                 selected_hidden_fact_id=hidden_fact_id(setting.hidden_facts[0]))
 
 
-def test_created_setting_mention_in_same_confirmation_is_counted(tmp_path):
-
-    def run_with(scene_text, data_dir):
-        stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(data_dir))
-        gateway = ScriptedDirectorGateway(
-            decision={
-                "reasoning": "创建一名以本地航运为生的人物。",
-                "requests": [{
-                    "request_id": "npc_1",
-                    "skill": "create_npc",
-                    "arguments": {
-                        "setting_requirements": [{
-                            "kind": "faction",
-                            "setting_description": "掌控北境商路的商会联盟，对边境贸易影响深远。",
-                            "matched_setting_id": None,
-                        }],
-                    },
-                    "guidance": "创建一名北陆商盟的成员。",
-                }],
-            },
-            setting_output={
-                "name": "北陆商盟",
-                "summary": "掌控北境商路的商会联盟。",
-                "public_facts": ["统一收取过路费。", "成员多为商人。", "每月举行集市。"],
-                "hidden_facts": ["商会暗中资助边境私军。", "北方货栈濒临倒塌。"],
-            },
-            npc_output={
-                "creation_reason": "主角走访北境商路。",
-                "identity": {
-                    "core_motivation": "保住商队往来北境的路权。",
-                    "hidden_secret": "北陆商盟暗中资助边境私军。",
-                    "role": "北境商队执事",
-                    "faction": None,
-                },
-                "behavior": {
-                    "conflict_style": "先谈利益，谈不拢就断其商路。",
-                    "social_style": "圆滑而强势。",
-                    "personality_trait": "谈事先报价，把每笔往来都摆到台面上",
-                },
-                "shell": {
-                    "known_abilities": [
-                        {"name": "商事谈判", "description": "压价与斡旋贸易条件"},
-                        {"name": "押运调度", "description": "安排商队路线与护卫"},
-                    ],
-                    "appearance": "常穿厚重皮袍。",
-                    "name": "柴行简",
-                },
-            },
-        )
-        DirectorConfirmationExecutor(
-            gateway=gateway,
-            stores=stores,
-            core_memory=CoreMemory(items=[]),
-            current_state=make_current_state(),
-            user_input="询问昨夜发生的事。",
-            recent_summaries=[],
-            selection_summaries=[],
-            turn_index=2,
-            trace_id="confirmation-director",
-            scene_text=scene_text,
-        ).run()
-        with stores.world_setting as store:
-            return store.list_all()
-
-    [counted] = run_with(
-        "柴行简提到北陆商盟的规矩。",
-        tmp_path / "matched",
-    )
-    assert counted.name == "北陆商盟"
-    assert counted.created_turn == 2
-    assert counted.hit_count == 1
-
-    [unmatched] = run_with(
-        "正文没有提到任何新设定。",
-        tmp_path / "unmatched",
-    )
-    assert unmatched.name == "北陆商盟"
-    assert unmatched.hit_count == 0
-
-
 @pytest.mark.parametrize("invalid", [
     {"event_mode": "other"}, {"setting_id": " "}, {"selected_hidden_fact_id": " "},
     {"direction": " "}, {"actors": []}, {"actors": [{"npc_id": None, "brief": " "}]},
@@ -170,7 +90,6 @@ def test_planner_binds_existing_profiles_and_creates_new_actor(tmp_path):
         current_state=make_current_state(),
         user_input="询问昨夜发生的事。",
         scene_text="主角走访社区。",
-        recent_summaries=[],
         selection_summaries=[],
         turn_index=3,
         trace_id="confirmation-director",
@@ -234,7 +153,7 @@ def test_create_event_rejects_unavailable_actor_before_setting_creation(tmp_path
         gateway=gateway, stores=stores, core_memory=CoreMemory(items=[]),
         current_state=make_current_state(), user_input="调查渡口。",
         scene_text="主角调查渡口。",
-        recent_summaries=[], selection_summaries=[], turn_index=3, trace_id="confirmation-director",
+        selection_summaries=[], turn_index=3, trace_id="confirmation-director",
     )
     decision, executions = executor.run()
     assert decision.requests == [] and executions.executions == []
@@ -242,128 +161,3 @@ def test_create_event_rejects_unavailable_actor_before_setting_creation(tmp_path
     assert any("unknown active NPC" in warning.message for warning in executor.last_warnings)
     assert len(stores.world_setting.list_all()) == 1
     assert stores.director_event.list_all() == []
-
-
-@pytest.mark.parametrize("wave_a_failure", ["duplicate", "provider"])
-def test_wave_a_skips_only_requests_depending_on_a_failed_setting(tmp_path, monkeypatch, wave_a_failure):
-    from app.core.llm.errors import LLMTimeoutError
-    from app.domain.director import confirmation
-    from app.domain.world_setting.schemas import WorldSetting
-    from app.tests.factories.director import make_director_npc
-
-    stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
-    gateway = ScriptedDirectorGateway(decision={"reasoning": "准备两个独立的角色。", "requests": [
-        {
-            "request_id": kind, "skill": "create_npc",
-            "arguments": {"setting_requirements": [{"kind": kind, "setting_description": label}]},
-            "guidance": label,
-        } for kind, label in [("location", "渡口"), ("faction", "船帮")]
-    ]})
-
-    def create_setting(requirement, **_):
-        if wave_a_failure == "provider" and requirement.kind == "faction":
-            raise LLMTimeoutError("injected Setting timeout")
-        return WorldSetting(
-            kind=requirement.kind, name="白 沙渡" if requirement.kind == "faction" else "白沙渡",
-            summary="江边的渡运据点。", public_facts=["渡船过午停运。"], created_turn=3,
-        )
-
-    def create_npc(_, settings, **kwargs):
-        return make_director_npc().model_copy(update={"source_setting_ids": [settings[0].setting_id]})
-
-    monkeypatch.setattr(confirmation, "_create_missing_setting", create_setting)
-    monkeypatch.setattr(confirmation.DirectorNPCCreator, "create", create_npc)
-    executor = DirectorConfirmationExecutor(
-        gateway=gateway, stores=stores, core_memory=CoreMemory(items=[]),
-        current_state=make_current_state(), user_input="走向渡口。",
-        scene_text="主角走向渡口。",
-        recent_summaries=[], selection_summaries=[], turn_index=3, trace_id="confirmation-director",
-    )
-    decision, executions = executor.run()
-    assert [request.request_id for request in decision.requests] == ["location"]
-    assert [execution.request_id for execution in executions.executions] == ["location"]
-    [setting] = stores.world_setting.list_all()
-    [draft] = stores.director_npc.list_all()
-    assert setting.name == "白沙渡"
-    assert draft.source_setting_ids == [setting.setting_id]
-    assert executor.last_warnings[-1].code == "director_setting_creation_failed"
-    assert "(faction)" in executor.last_warnings[-1].message
-
-
-def test_skill_guidance_is_forwarded_into_create_npc_prompt(tmp_path):
-    from app.domain.director.schemas import DirectorGuidance
-    from app.domain.world_setting import WorldSetting
-
-    stores = CampaignUnitOfWork(CampaignPaths.from_data_dir(tmp_path))
-    setting = WorldSetting(
-        kind="location",
-        name="醉花楼",
-        summary="城中最大的歌舞酒楼，也是大额生意往来的地点。",
-        public_facts=["二楼雅间常谈大宗买卖。"],
-        hidden_facts=[],
-        created_turn=1,
-    )
-    with stores.world_setting as store:
-        store.save(setting)
-
-    gateway = ScriptedDirectorGateway(
-        decision={
-            "reasoning": "创作备用 NPC 草稿。",
-            "requests": [
-                {
-                    "request_id": "create_1",
-                    "skill": "create_npc",
-                    "arguments": {
-                        "setting_requirements": [{
-                            "kind": "location",
-                            "setting_description": "她长期在醉花楼二楼雅间谈生意。",
-                            "matched_setting_id": setting.setting_id,
-                        }],
-                    },
-                    "guidance": DirectorGuidance(
-                        name="苏锦屏",
-                        purpose="作为未来商业线索的交涉人。",
-                        description="出身行商世家，隐瞒真实货主身份。",
-                    ),
-                }
-            ],
-        },
-        npc_output={
-            "creation_reason": "创作备用商业交涉人。",
-            "identity": {
-                "core_motivation": "暗中积累资产摆脱家族控制",
-                "hidden_secret": "私藏有一批走私灵石",
-                "role": "行商谈判代表",
-                "faction": "行商会",
-            },
-            "behavior": {
-                "conflict_style": "以利诱之，谋定后动",
-                "social_style": "八面玲珑",
-                "personality_trait": "外圆内方",
-            },
-            "shell": {
-                "name": "苏锦屏",
-                "appearance": "锦缎罗裙，神情精明。",
-                "known_abilities": [{"name": "识货", "description": "能辨识珍品"}],
-            },
-        },
-    )
-
-    decision, executions = DirectorConfirmationExecutor(
-        gateway=gateway,
-        stores=stores,
-        core_memory=CoreMemory(items=[]),
-        current_state=make_current_state(),
-        user_input="询问昨夜发生的事。",
-        scene_text="主角走访社区。",
-        recent_summaries=[],
-        selection_summaries=[],
-        turn_index=3,
-        trace_id="confirmation-director",
-    ).run()
-
-    assert decision.requests[0].skill == "create_npc"
-    assert executions.executions[0].guidance == "苏锦屏: 作为未来商业线索的交涉人。"
-    npc_input = gateway.input_data[-1]
-    assert "苏锦屏" in npc_input["director_guidance"]
-    assert "作为未来商业线索的交涉人" in npc_input["director_guidance"]

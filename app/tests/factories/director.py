@@ -57,6 +57,31 @@ def make_director_npc() -> DirectorNPCDraft:
     )
 
 
+def make_npc_output():
+    return {
+        "creation_reason": "港镇日常需要熟悉潮路的船工。",
+        "identity": {
+            "core_motivation": "保住家族赖以生存的小船。",
+            "hidden_secret": "偶然发现旧盐仓暗渠仍有人使用。",
+            "role": "潮路船工",
+            "faction": None,
+        },
+        "behavior": {
+            "conflict_style": "先避让，退无可退时正面交涉。",
+            "social_style": "寡言但会直接指出航路风险。",
+            "personality_trait": "开口必先谈潮水与船况，从不闲聊",
+        },
+        "shell": {
+            "known_abilities": [
+                {"name": "辨潮", "description": "凭云色与浪头判断潮汐"},
+                {"name": "操舟", "description": "熟练驾驶小船穿过险滩"},
+            ],
+            "appearance": "皮肤被海风晒得黝黑。",
+            "name": "周汐",
+        },
+    }
+
+
 def make_event_composition(
     title: str = "无灯船",
     *,
@@ -179,6 +204,7 @@ class ScriptedDirectorGateway:
         self,
         *,
         decision: dict | None = None,
+        npc_plan: dict | None = None,
         event_plan: dict | None = None,
         npc_output: dict | Callable[[dict], dict] | None = None,
         backfill_output: dict | None = None,
@@ -187,6 +213,7 @@ class ScriptedDirectorGateway:
         event_update_output: dict | None = None,
         setting_output: dict | None = None,
     ):
+        self.npc_plan = npc_plan
         self.event_plan = event_plan
         self.decision = decision
         self.npc_output = npc_output
@@ -203,10 +230,9 @@ class ScriptedDirectorGateway:
         task = kwargs["task"]
         self.tasks.append(task)
         self.input_data.append(kwargs.get("input_data") or {})
-        if task in {
-            "director_agent_decide_generation",
-            "director_agent_decide_confirmation",
-        }:
+        if task == "director_npc_plan" and self.npc_plan is not None:
+            payload = self.npc_plan
+        elif task == "director_agent_decide_generation":
             payload = dict(self.decision)
             payload.setdefault("requests", [])
         elif task == "director_event_plan" and self.event_plan is not None:

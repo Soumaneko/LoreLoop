@@ -221,6 +221,7 @@ class DirectorGenerationExecutor:
 def _draft_selection_card(npc, setting_names_by_id: dict[str, str]) -> dict:
     return {
         "npc_id": npc.draft_id,
+        **({"director_notes": npc.director_notes} if npc.director_notes else {}),
         "source": "director_npc",
         "name": npc.name,
         "role": npc.role,

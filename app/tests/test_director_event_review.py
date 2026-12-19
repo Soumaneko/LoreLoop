@@ -26,13 +26,9 @@ def _executor(stores, gateway, *, participants=()):
     return DirectorConfirmationExecutor(
         gateway=gateway, stores=stores, core_memory=CoreMemory(items=[]),
         current_state=state, user_input="烧毁渡船。",
-        recent_summaries=[], selection_summaries=[], turn_index=3,
+        selection_summaries=[], turn_index=3,
         trace_id="event-maintenance", scene_text="玩家烧毁了接应用的渡船。",
     )
-
-
-def _noop_decision():
-    return {"reasoning": "本轮无需新增人物。", "requests": []}
 
 
 @pytest.mark.parametrize("stage_before,update_payload,stage_after,expect_updated", [
@@ -125,7 +121,6 @@ def test_confirmation_maintains_event_facts_and_stage(
             "invalidate_fact_ids": [],
         }, ensure_ascii=False))
     responses.append(json.dumps(payload, ensure_ascii=False))
-    responses.append(json.dumps(_noop_decision(), ensure_ascii=False))
     mock.set_responses(responses)
 
     gateway = mock.build_gateway()
@@ -143,7 +138,7 @@ def test_confirmation_maintains_event_facts_and_stage(
     expected_task = (
         "director_event_update_staged" if stage_before == "staged" else "director_event_update"
     )
-    assert [c["task"] for c in calls] == [expected_task, "director_agent_decide_confirmation"]
+    assert [c["task"] for c in calls] == [expected_task]
 
     maintenance_call = calls[0]
     supplied = maintenance_call["input_data"]
@@ -218,14 +213,12 @@ def test_confirmation_binds_only_unbound_scene_actors_during_maintenance(tmp_pat
         # Even if model emits add_actor_npc_ids when resolving, it must be ignored without retry
         responses = [
             {**base_update, "add_actor_npc_ids": [npc.npc_id]},
-            _noop_decision(),
         ]
     else:
         responses = [
             {**base_update, "fact_updates": [{"replace_fact_ids": [], "fact": "错误尝试。"}],
              "add_actor_npc_ids": [absent.npc_id]},
             {**base_update, "add_actor_npc_ids": [npc.npc_id, npc.npc_id]},
-            _noop_decision(),
         ]
     mock.set_responses([json.dumps(payload, ensure_ascii=False) for payload in responses])
     gateway = mock.build_gateway()
@@ -253,8 +246,8 @@ def test_confirmation_binds_only_unbound_scene_actors_during_maintenance(tmp_pat
     result, executions = _executor(
         stores, gateway, participants=(promoted.name, "莉娅娜", inactive.name),
     ).run()
-    # resolve=True takes 1 maintenance call + 1 confirmation decision call (no actor retry)
-    assert update_attempts == (2 if resolve else 3)
+    # resolve=True takes 1 maintenance call (no actor retry); resolve=False retries once.
+    assert update_attempts == (1 if resolve else 2)
 
     saved = stores.director_event.get_by_id(event.event_id)
     assert saved is not None
@@ -286,7 +279,7 @@ def test_failed_maintenance_preserves_the_event(tmp_path):
             kwargs["on_attempt_start"](1)
             return super().run(**kwargs)
 
-    executor = _executor(stores, Gateway(decision=_noop_decision()))
+    executor = _executor(stores, Gateway())
     result, executions = executor.run()
     assert not result.requests and not executions.executions
     assert stores.director_event.get_by_id(event.event_id) == event
@@ -314,7 +307,7 @@ def test_fact_maintenance_applies_fifo_without_capacity_retry_and_preserves_pinn
     stores.director_event.save(event)
 
     mock = MockLLM()
-    mock.set_responses([json.dumps(payload, ensure_ascii=False) for payload in (
+    mock.set_responses([json.dumps(
         {
             "reason": "补充最新进展并更新通行约定，超限时由程序按 FIFO 淘汰最早的非长期记录。",
             "resolve": False,
@@ -324,7 +317,7 @@ def test_fact_maintenance_applies_fifo_without_capacity_retry_and_preserves_pinn
             ],
             "invalidate_fact_ids": [],
         },
-        _noop_decision(),
+        ensure_ascii=False,
     )])
     generate_calls = 0
     orig_generate = mock.provider.generate
@@ -337,8 +330,8 @@ def test_fact_maintenance_applies_fifo_without_capacity_retry_and_preserves_pinn
     monkeypatch.setattr(mock.provider, "generate", count_generate)
 
     _, executions = _executor(stores, mock.build_gateway()).run()
-    # Exactly 1 maintenance call (no capacity retry) + 1 confirmation decision call
-    assert generate_calls == 2
+    # Exactly 1 maintenance call (no capacity retry); confirmation no longer calls the agent.
+    assert generate_calls == 1
     assert len(executions.executions) == 1
     saved = stores.director_event.get_by_id(event.event_id)
     assert saved is not None
@@ -367,7 +360,7 @@ def test_no_fixed_review_before_deadline(tmp_path, stage):
     stores.director_event.save(event)
     event = stores.director_event.get_by_id(event.event_id)
     assert event is not None
-    gateway = ScriptedDirectorGateway(decision={"reasoning": "无变化。", "requests": []})
+    gateway = ScriptedDirectorGateway()
     result = confirmation_nodes.director_event_expiry_node(make_review_node_state(stores, gateway))
     assert result["director_event_reviews"] == []
     assert gateway.tasks == []

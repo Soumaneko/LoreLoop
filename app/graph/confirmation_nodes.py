@@ -12,6 +12,8 @@ from app.domain.action_preview.agent import ActionPreviewAgent
 from app.domain.confirmed_history import build_turn_documents
 from app.domain.continuity import ContinuityProjector
 from app.domain.current_state import StateChangeSet, StateUpdater
+from app.domain.director_npc.planner import NPCPlanner
+from app.domain.director.schemas import DirectorSkillExecution, DirectorSkillExecutionBatch
 from app.domain.director.skills import DIRECTOR_MODEL_FAILURES
 from app.domain.director_event.reviewer import (
     DirectorEventExpiryReviewer,
@@ -302,14 +304,10 @@ def director_agent_confirm_node(state: ConfirmationState) -> ConfirmationState:
             core_memory=state["core_memory"],
             current_state=state["updated_state"],
             user_input=pipeline_input.user_input,
-            recent_summaries=state.get("recent_summaries", []),
             selection_summaries=state.get("selection_summaries", []),
             turn_index=pipeline_input.turn_index,
             trace_id=state["trace_id"],
             scene_text=state["effective_scene_text"],
-            director_log_entry=getattr(
-                state.get("pending"), "director_log_entry", None
-            ),
         )
         return executor.run()
 
@@ -540,6 +538,54 @@ def director_event_expiry_node(state: ConfirmationState) -> ConfirmationState:
                 "director_event_reviews": reviews,
             },
         }],
+    }
+
+
+def director_npc_plan_node(state: ConfirmationState) -> ConfirmationState:
+    if not state.get("write_db", True) or state.get("node_errors"):
+        return {}
+    cache = ConfirmationCache(state["cache"])
+    if cache.produced("planned_npc_id"):
+        return {}
+    stores = state["runtime_services"].stores
+    turn = state["pipeline_input"].turn_index
+    events = stores.director_event.list_all()
+    if any(e.stage != "resolved" for e in events) or not any(e.resolved_turn == turn for e in events):
+        return {}
+
+    def warn(code, message):
+        _diagnostics(state).warning(
+            source="director", code=code, message=message, trace_id=state["trace_id"],
+            task="director_npc_plan", turn_index=turn,
+        )
+
+    try:
+        raise_if_cancelled()
+        draft, warnings = NPCPlanner(_gateway_for(state)).prepare(
+            core_memory=state["core_memory"], current_state=state["updated_state"],
+            summaries=state.get("selection_summaries", []), events=events,
+            settings=stores.world_setting.list_all(), profiles=stores.npc_profile.list_all(),
+            drafts=stores.director_npc.list_prepared(), turn_index=turn, trace_id=state["trace_id"],
+        )
+        raise_if_cancelled()
+        apply_director_mutations(DirectorPendingMutationPlan(npc_drafts=[draft]), stores)
+    except (*DIRECTOR_MODEL_FAILURES, DirectorPlanRejected) as exc:
+        warn("director_npc_plan_failed", str(exc))
+        cache.set_result("planned_npc_id", None)
+        return {"events": [{"step": "director_npc_plan_failed", "data": {}}]}
+    for warning in warnings:
+        warn(warning.code, warning.message)
+    cache.set_result("planned_npc_id", draft.draft_id)
+    output = {"npc_id": draft.draft_id, "name": draft.name}
+    previous = state.get("director_executions") or DirectorSkillExecutionBatch()
+    batch = DirectorSkillExecutionBatch(executions=[
+        *previous.executions,
+        DirectorSkillExecution(request_id="npc_plan", skill="create_npc", output=output),
+    ])
+    cache.set_result("director_executions", batch)
+    return {
+        "director_executions": batch,
+        "events": [{"step": "director_npc_planned", "data": output}],
     }
 
 
