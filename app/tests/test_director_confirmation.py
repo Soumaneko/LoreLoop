@@ -47,7 +47,9 @@ def test_confirmation_agent_observation_prepends_current_turn_gen_entry(
     ).run()
 
     observation = json.loads(
-        gateway.input_data[0]["director_observation_json"]
+        gateway.input_data[gateway.tasks.index("director_agent_decide_confirmation")][
+            "director_observation_json"
+        ]
     )
     log_payload = json.loads(
         gateway.input_data[0]["recent_director_log_json"]
@@ -193,7 +195,9 @@ def test_confirmation_agent_passes_existing_setting_to_npc_creator(tmp_path):
     assert setting.hidden_facts[0] in npc_input["settings_json"]
     assert unrelated.name not in npc_input["settings_json"]
     observation = json.loads(
-        gateway.input_data[0]["director_observation_json"]
+        gateway.input_data[gateway.tasks.index("director_agent_decide_confirmation")][
+            "director_observation_json"
+        ]
     )
     observed_settings = observation["resources"]["settings"]
     assert {
@@ -240,7 +244,9 @@ def test_confirmation_agent_observes_only_prepared_director_npcs(tmp_path):
     ).run()
 
     observation = json.loads(
-        gateway.input_data[0]["director_observation_json"]
+        gateway.input_data[gateway.tasks.index("director_agent_decide_confirmation")][
+            "director_observation_json"
+        ]
     )
     observed_drafts = [
         item
@@ -325,7 +331,9 @@ def test_confirmation_observation_two_tier_npcs(tmp_path):
     ).run()
 
     observation = json.loads(
-        gateway.input_data[0]["director_observation_json"]
+        gateway.input_data[gateway.tasks.index("director_agent_decide_confirmation")][
+            "director_observation_json"
+        ]
     )
     assert observation["scene_text"] == "顾晚棠在客栈露面。顾晚棠向主角提及商路失窃。"
     resources = observation["resources"]

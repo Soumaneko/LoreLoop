@@ -56,7 +56,7 @@ def test_staged_event_deadline_resolves_without_contact_review(
         )
     assert gateway.tasks == (
         [] if case in {"dry_run", "director_failure"}
-        else ["director_agent_decide_confirmation", "director_setting_replenish"]
+        else ["director_event_update_staged", "director_agent_decide_confirmation", "director_setting_replenish"]
     )
     saved = stores.director_event.get_by_id(event_id)
     state["pipeline_input"].turn_index += 1
@@ -89,6 +89,8 @@ def test_active_event_deadline_resolves(
     from app.core.llm import MockLLM
     mock = MockLLM()
     mock.set_responses([
+        json.dumps({"reason": "本轮无额外维护。", "resolve": False,
+                    "fact_updates": [], "invalidate_fact_ids": []}, ensure_ascii=False),
         json.dumps({"reasoning": "本轮无额外维护。", "requests": []}, ensure_ascii=False),
         json.dumps({"reviews": [{"event_id": event_id, "reason": reason,
             "player_still_involved": player_still_involved,
@@ -111,18 +113,17 @@ def test_active_event_deadline_resolves(
     result = build_confirmation_director_graph().invoke(state)
     assert not result.get("node_errors")
     assert [call["task"] for call in calls] == [
-        "director_agent_decide_confirmation", "director_event_expire", "director_setting_replenish",
+        "director_event_update", "director_agent_decide_confirmation",
+        "director_event_expire", "director_setting_replenish",
     ]
-    assert json.loads(calls[1]["input_data"]["scene_summaries_json"])[-1]["content"] == turn_summary.content
-    assert calls[1]["input_data"]["scene_text"] == "玩家在码头行动。"
-    expiry_schema = json.loads(calls[1]["input_data"]["output_schema_json"])
+    assert json.loads(calls[2]["input_data"]["scene_summaries_json"])[-1]["content"] == turn_summary.content
+    assert calls[2]["input_data"]["scene_text"] == "玩家在码头行动。"
+    expiry_schema = json.loads(calls[2]["input_data"]["output_schema_json"])
     result_fields = expiry_schema["$defs"]["DirectorEventExpiryResult"]["properties"]
     assert set(result_fields) == {"event_id", "reason", "player_still_involved", "final_world_impact"}
-    [maintenance] = [skill for skill in json.loads(calls[0]["input_data"]["available_skills_json"])
-                     if skill["name"] == "maintain_event"]
-    assert maintenance["input_schema"]["properties"]["tasks"]["items"]["enum"] == [
-        "update_situation", "resolve",
-    ]
+    assert [
+        skill["name"] for skill in json.loads(calls[1]["input_data"]["available_skills_json"])
+    ] == ["create_npc"]
 
     with stores.director_event as store:
         resolved = store.get_by_id(event_id)

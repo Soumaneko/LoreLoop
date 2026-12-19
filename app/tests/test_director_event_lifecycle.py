@@ -123,7 +123,7 @@ def test_planner_creates_event_with_new_actors(tmp_path, with_additional):
         assert bound.conflict_core == gateway.event_selection_output["conflict_core"]
         assert bound.source_setting_fact_ids == [hidden_fact_id(setting.hidden_facts[0])]
         assert [fact.fact for fact in bound.current_situation] == gateway.event_selection_output["pre_entry_facts"]
-        assert all(fact.fact_id.startswith("event_fact_") for fact in bound.current_situation)
+        assert all(fact.fact_id.startswith("event_fact_") and fact.pinned for fact in bound.current_situation)
         store.save(bound)
         assert store.get_by_id(bound.event_id).current_situation == bound.current_situation
         assert bound.semantic_view()["current_situation"][0]["fact_id"] == bound.current_situation[0].fact_id
@@ -276,12 +276,13 @@ def _observe(stores, turn, key="unknown", fact="unknown"):
     )
     decision, executions = executor.run()
     assert not decision.requests and not executions.executions
-    data, = gateway.input_data
     if gateway.tasks == ["director_event_plan"]:
+        data, = gateway.input_data
         assert executor.last_warnings
         assert "available_skills_json" not in data
         return json.loads(data["settings_json"]), json.loads(data["recent_resolved_events_json"])
-    assert gateway.tasks == ["director_agent_decide_confirmation"]
+    assert gateway.tasks[-1] == "director_agent_decide_confirmation"
+    data = gateway.input_data[-1]
     resources = json.loads(data["director_observation_json"])["resources"]
     assert "recent_resolved_events" not in resources
     assert all("unused_hidden_facts" not in row for row in resources["settings"])
@@ -318,7 +319,7 @@ def test_cooldown_and_fact_inventory_follow_resolved_history(tmp_path):
         event = make_event(turn_index=turn, source_setting_ids=[setting.setting_id],
                            source_setting_fact_ids=[facts[0]["fact_id"]])
         stores.director_event.save(event)
-        assert _observe(stores, turn + 1)[1] == {"maintain_event", "create_npc"}
+        assert _observe(stores, turn + 1)[1] == {"create_npc"}
         stores.director_event.resolve_event(event.event_id, turn_index=turn + 2,
                                             resolved_reason="结束", final_world_impact=None)
         for offset in (2, 3):

@@ -41,7 +41,6 @@ from app.domain.director.skills import (
 )
 from app.domain.director.skill_specs import (
     CreateNPCArguments,
-    maintain_event_arguments,
     register_skill,
 )
 from app.domain.director_event.schemas import DirectorActorRef, DirectorEvent, utc_now
@@ -76,12 +75,6 @@ from app.runtime.director_mutation import (
 )
 
 DIRECTOR_WAVE_MAX_WORKERS = 3
-
-
-def _require_unique_maintenance_events(arguments) -> None:
-    ids = [getattr(args, "root", args).event_id for args in arguments]
-    if len(ids) != len(set(ids)):
-        raise DirectorRequestRejected("each Event may have only one maintenance request per batch")
 
 
 def _npc_references(profiles):
@@ -202,6 +195,12 @@ class DirectorConfirmationExecutor:
                         plan = self._create_event(window, recent_resolved_events(all_events), profiles)
                         return self._commit_event(plan)
 
+            maintenance_executions, maintenance_updates, maintenance_bindings, post_events = (
+                self._run_event_maintenance(active_events)
+            )
+            # Hook point for future independent NPC Planner when an event resolved
+            # this turn and no unresolved events remain (see Issue 11).
+
             log_store = self._stores.director_log
             recent_director_log = log_store.recent()
             if self._director_log_entry:
@@ -210,9 +209,9 @@ class DirectorConfirmationExecutor:
                     *recent_director_log,
                 ][:6]
 
-            self._register_skills(active_events=active_events)
+            self._register_skills()
             observation = self._build_observation(
-                active_events=active_events,
+                active_events=post_events,
                 available_settings=available_settings,
                 recent_director_log=recent_director_log,
             )
@@ -251,16 +250,24 @@ class DirectorConfirmationExecutor:
             plan = DirectorPendingMutationPlan(
                 settings=[setting for setting in created_settings if setting.setting_id in used_setting_ids],
                 npc_drafts=[draft for change in changes for draft in change.npc_drafts],
-                event_updates=[update for change in changes for update in change.event_updates],
-                actor_bindings=[binding for change in changes for binding in change.actor_bindings],
+                event_updates=[
+                    *maintenance_updates,
+                    *(update for change in changes for update in change.event_updates),
+                ],
+                actor_bindings=[
+                    *maintenance_bindings,
+                    *(binding for change in changes for binding in change.actor_bindings),
+                ],
             )
             # The appearance node has already run for this scene.
             folded_text = self._scene_text.casefold()
             for setting in plan.settings:
                 if setting_matches_text(setting, folded_text):
                     setting.hit_count = 1
-            if executions.executions:
+            all_executions = [*maintenance_executions, *executions.executions]
+            if all_executions:
                 apply_director_mutations(plan, self._stores)
+            executions = DirectorSkillExecutionBatch(executions=all_executions)
         except (*DIRECTOR_MODEL_FAILURES, DirectorRequestRejected, DirectorPlanRejected) as exc:
             self.last_warnings.append(DirectorWarning(
                 code="director_execution_fallback",
@@ -319,55 +326,108 @@ class DirectorConfirmationExecutor:
         ), reverse=True)
         return {m.setting_id: inventory[m.setting_id] for m in matches[:EVENT_SETTING_WINDOW_SIZE]}
 
-    def _register_skills(self, *, active_events) -> None:
+    def _register_skills(self) -> None:
         register_skill(self._service, "create_npc", handler=self._create_npc)
-        if active_events:
-            register_skill(
-                self._service, "maintain_event", handler=self._maintain_event,
-                arguments_model=maintain_event_arguments(active_events),
-                batch_validator=_require_unique_maintenance_events,
-            )
 
-    def _maintain_event(self, args, guidance: str | None = None):
-        args = getattr(args, "root", args)
-        event = self._event_store.get_by_id(args.event_id)
-        if event is None or not event.is_active():
-            raise DirectorRequestRejected("maintenance references an unknown active Event")
-        stage_before = event.stage
-        changes = {"updated_turn": self._turn_index, "updated_at": utc_now()}
-        selected_actors = []
-        if "update_situation" in args.tasks:
-            candidates = self._unbound_scene_actors(event) if "resolve" not in args.tasks else []
-            update = DirectorEventFactUpdater(self._gateway).update(
-                event=event, scene_text=self._scene_text,
-                user_input=self._user_input, current_state=self._current_state,
-                core_memory=self._core_memory, fact_changes=args.fact_changes,
-                actor_candidates=candidates, trace_id=self._trace_id,
+    def _run_event_maintenance(
+        self,
+        active_events: list[DirectorEvent],
+    ) -> tuple[
+        list[DirectorSkillExecution],
+        list[DirectorEvent],
+        list[DirectorPendingActorBinding],
+        list[DirectorEvent],
+    ]:
+        executions: list[DirectorSkillExecution] = []
+        event_updates: list[DirectorEvent] = []
+        actor_bindings: list[DirectorPendingActorBinding] = []
+        post_events: list[DirectorEvent] = []
+        updater = DirectorEventFactUpdater(self._gateway)
+
+        for event in active_events:
+            raise_if_cancelled()
+            candidates = (
+                self._unbound_scene_actors(event)
+                if event.stage == "active"
+                else []
             )
-            changes["current_situation"] = update.apply(event)
-            selected_ids = set(update.add_actor_npc_ids)
-            selected_actors = [profile for profile in candidates if profile.npc_id in selected_ids]
-        if "resolve" in args.tasks:
-            changes.update(stage="resolved", resolved_reason=guidance,
-                           resolved_turn=self._turn_index, final_world_impact=None)
-        updated = event.model_copy(update=changes)
-        return DirectorSkillMutation(
-            output={"event_id": event.event_id, "tasks": args.tasks,
-                    "stage_before": stage_before, "stage_after": updated.stage,
-                    "bound_actor_names": [profile.name for profile in selected_actors]},
-            plan=DirectorPendingMutationPlan(
-                event_updates=[updated],
-                actor_bindings=[
-                    DirectorPendingActorBinding(
-                        event_id=event.event_id,
-                        actor_name=profile.name,
-                        actor_ref=DirectorResourceRef(kind="npc", resource_id=profile.npc_id),
-                        turn_index=self._turn_index,
-                    )
-                    for profile in selected_actors
-                ],
-            ),
-        )
+            try:
+                update = updater.update(
+                    event=event,
+                    scene_text=self._scene_text,
+                    user_input=self._user_input,
+                    current_state=self._current_state,
+                    core_memory=self._core_memory,
+                    actor_candidates=candidates,
+                    trace_id=self._trace_id,
+                )
+            except (*DIRECTOR_MODEL_FAILURES, DirectorRequestRejected) as exc:
+                self.last_warnings.append(DirectorWarning(
+                    code="director_request_execution_failed",
+                    message=f"event maintenance failed for {event.event_id}: {exc}",
+                ))
+                post_events.append(event)
+                continue
+
+            if not update.has_changes():
+                post_events.append(event)
+                continue
+
+            stage_before = event.stage
+            changes: dict[str, Any] = {
+                "updated_turn": self._turn_index,
+                "updated_at": utc_now(),
+            }
+            tasks: list[str] = []
+            selected_actors: list[NPCProfile] = []
+
+            if event.stage == "active":
+                if update.has_fact_changes():
+                    changes["current_situation"] = update.apply(event)
+                    tasks.append("update_situation")
+                if not update.resolve and update.add_actor_npc_ids:
+                    selected_ids = set(update.add_actor_npc_ids)
+                    selected_actors = [
+                        profile
+                        for profile in candidates
+                        if profile.npc_id in selected_ids
+                    ]
+
+            if update.resolve:
+                changes.update(
+                    stage="resolved",
+                    resolved_reason=update.reason,
+                    resolved_turn=self._turn_index,
+                    final_world_impact=None,
+                )
+                tasks.append("resolve")
+
+            updated = event.model_copy(update=changes)
+            event_updates.append(updated)
+            actor_bindings.extend(
+                DirectorPendingActorBinding(
+                    event_id=event.event_id,
+                    actor_name=profile.name,
+                    actor_ref=DirectorResourceRef(kind="npc", resource_id=profile.npc_id),
+                    turn_index=self._turn_index,
+                )
+                for profile in selected_actors
+            )
+            executions.append(DirectorSkillExecution(
+                request_id=f"maintain_{event.event_id}",
+                skill="maintain_event",
+                output={
+                    "event_id": event.event_id,
+                    "tasks": tasks,
+                    "stage_before": stage_before,
+                    "stage_after": updated.stage,
+                    "bound_actor_names": [profile.name for profile in selected_actors],
+                },
+            ))
+            if updated.stage != "resolved":
+                post_events.append(updated)
+
+        return executions, event_updates, actor_bindings, post_events
 
     def _unbound_scene_actors(self, event: DirectorEvent) -> list[NPCProfile]:
         profiles = self._npc_profile_store.list_all()

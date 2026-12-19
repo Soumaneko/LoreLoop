@@ -36,9 +36,13 @@ class DirectorEventComposition(BaseModel):
         self, *, turn_index: int, current_clock: WorldClock,
         actors: list[DirectorActorRef], source_setting_ids: list[str],
         source_setting_fact_ids: list[str],
-        pinned_fact_indices: Sequence[int] = (),
+        pinned_fact_indices: Sequence[int] | None = None,
     ) -> DirectorEvent:
-        pinned = set(pinned_fact_indices)
+        pinned = (
+            set(range(len(self.pre_entry_facts)))
+            if pinned_fact_indices is None
+            else set(pinned_fact_indices)
+        )
         facts = [
             DirectorEventFact(fact=fact, pinned=index in pinned)
             for index, fact in enumerate(self.pre_entry_facts)

@@ -439,7 +439,7 @@ def test_replenishment_checks_remaining_settings_after_consumption(
         state["pipeline_input"].scene_result = SceneWriterResult(scene_text=state["effective_scene_text"])
         list(stream_confirmation_graph(build_confirmation_director_graph(), state))
         confirmation_nodes.setting_replenishment_node(state)
-        assert gateway.tasks == ["director_agent_decide_confirmation"] + (
+        assert gateway.tasks == ["director_event_update_staged", "director_agent_decide_confirmation"] + (
             ["director_setting_replenish"] if expected else []
         )
         assert len(stores.world_setting.list_all()) == count + int(expected)

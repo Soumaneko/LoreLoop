@@ -221,8 +221,26 @@ class ScriptedDirectorGateway:
             else:
                 payload = {key: value for key, value in self.event_selection_output.items()
                            if key in kwargs["output_schema"].model_fields}
-        elif task == "director_event_update" and self.event_update_output is not None:
-            payload = self.event_update_output
+        elif task in {"director_event_update", "director_event_update_staged"}:
+            if self.event_update_output is not None:
+                raw = (
+                    self.event_update_output(kwargs.get("input_data") or {})
+                    if callable(self.event_update_output)
+                    else self.event_update_output
+                )
+            else:
+                raw = {
+                    "reason": "本轮局势照旧，事件维持原状。",
+                    "resolve": False,
+                    "fact_updates": [],
+                    "invalidate_fact_ids": [],
+                    "add_actor_npc_ids": [],
+                }
+            payload = {
+                key: value
+                for key, value in raw.items()
+                if key in kwargs["output_schema"].model_fields
+            }
         elif task == "director_event_expire" and (
             self.event_review_output is not None
         ):

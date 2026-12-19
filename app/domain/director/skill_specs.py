@@ -16,14 +16,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Literal, Union
+from typing import Literal
 
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    RootModel,
-    create_model,
     model_validator,
 )
 
@@ -164,40 +162,6 @@ class CreateNPCArguments(BaseModel):
     )
 
 
-class MaintainEventArguments(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    event_id: str = Field(min_length=1)
-    tasks: list[Literal["update_situation", "resolve"]] = Field(min_length=1, max_length=2)
-    fact_changes: str = Field(description=(
-        "本轮已确认剧情中，后续处理该事件必须依据的重要事实变化。"
-        "说明发生了什么变化；没有重要事实变化时填空字符串。"
-    ))
-
-    @model_validator(mode="after")
-    def _unique_tasks(self):
-        if len(self.tasks) != len(set(self.tasks)):
-            raise ValueError("maintenance tasks must be unique")
-        return self
-
-
-def maintain_event_arguments(events) -> type[BaseModel]:
-    variants = [
-        create_model(
-            f"MaintainEvent{index}", __base__=MaintainEventArguments,
-            event_id=(Literal[event.event_id], Field(description="要维护的事件 ID")),
-            tasks=(list[Literal["resolve"]] if event.stage == "staged"
-                   else list[Literal["update_situation", "resolve"]],
-                   Field(min_length=1, max_length=1 if event.stage == "staged" else 2)),
-        )
-        for index, event in enumerate(events) if event.is_active()
-    ]
-    if not variants:
-        raise ValueError("event maintenance requires an active event")
-    return variants[0] if len(variants) == 1 else RootModel[Union[tuple(variants)]]
-
-
-
 # ---------------------------------------------------------------------------
 # 技能语义规则
 # ---------------------------------------------------------------------------
@@ -298,24 +262,6 @@ _DIRECTOR_SKILL_SPECS: tuple[DirectorSkillSpec, ...] = (
         prompt_rules={
             **_CREATION_SETTING_RULES,
             "create_npc_rules": "\n    - `create_npc` 专用于在幕后凭空招募全新的备用棋子存入 `resources.drafts`，绝不用于正文已出场角色（正文角色已在生成端由 `introduce_npc` 权威引入并由系统自动入库）。",
-        },
-    ),
-    DirectorSkillSpec(
-        name="maintain_event",
-        description=(
-            "本轮出现后续处理事件必须依据的重要事实、已有事实不再成立、"
-            "主角已脱离冲突或核心冲突已经收束时，调用本技能。"
-            "event_id 选择事件，tasks 选择处理事项，fact_changes 描述重要事实变化；"
-            "guidance 说明选择这些操作的原因。"
-            "update_situation 更新事件的重要已发生事实；resolve 结束事件。"
-        ),
-        phases=_CONFIRMATION,
-        mutates=True,
-        arguments_model=MaintainEventArguments,
-        prompt_rules={
-            "maintain_event_rules": """\n\n事件维护的事实依据与收束边界：
-    维护已有事件时，区分已经发生的事实与对事件走向的判断。fact_changes 描述正文确认的重要事实变化，guidance 说明操作选择的原因。以事件为单位说明，省去场景中的零碎动作和日常互动。创作背景与未来安排的权限用于创建任务，维护任务依据已确认剧情，保留事实实际成立的范围。
-    对照 `stakes_and_resolution.resolution_criteria` 判断收束。局部冲突结束、主角主动或被迫脱离冲突、或尚未切入的事件已彻底失去接触机会时，选择 `resolve`。仅 active 事件可以更新当前事实。""",
         },
     ),
 )

@@ -171,6 +171,14 @@ def test_only_accepted_trigger_activates_before_maintenance(tmp_path, receipt):
     result = build_confirmation_director_graph().invoke(state)
     assert not result.get("node_errors")
     expected = "active" if receipt == "accepted" else "staged"
-    observed, = json.loads(gateway.input_data[0]["director_observation_json"])["resources"]["events"]
+    assert gateway.tasks[0] == (
+        "director_event_update" if expected == "active" else "director_event_update_staged"
+    )
+    assert json.loads(gateway.input_data[0]["event_json"])["stage"] == expected
+    observed, = json.loads(
+        gateway.input_data[gateway.tasks.index("director_agent_decide_confirmation")][
+            "director_observation_json"
+        ]
+    )["resources"]["events"]
     assert observed["stage"] == expected
     assert stores.director_event.get_by_id(event.event_id).stage == expected

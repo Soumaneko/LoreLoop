@@ -177,8 +177,6 @@ def test_director_agent_uses_registered_skill_and_validates_selection():
     ("generation", ["trigger_event"], "create_event",
      "maintain_event", "## 事件切入 trigger_event", "## 人物引入 introduce_npc"),
     ("confirmation", ["create_npc"], "create_event",
-     "trigger_event", "绝不用于正文已出场角色", "主动造物与局势推进"),
-    ("confirmation", ["create_npc", "maintain_event"], "create_event",
      "trigger_event", "绝不用于正文已出场角色", "## 人物引入 introduce_npc"),
 ])
 def test_decision_prompt_and_retry_use_current_skill_registry(

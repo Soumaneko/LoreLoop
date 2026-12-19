@@ -354,15 +354,16 @@ def test_confirmation_failure_rolls_back_fact_and_domain_writes_then_retries(cam
         uow.director_event.save(event)
 
     gateway = ScriptedDirectorGateway(
-        decision={"reasoning": "记录医生抵达。", "requests": [{
-            "request_id": "maintain", "skill": "maintain_event",
-            "arguments": {"event_id": event.event_id, "tasks": ["update_situation"],
-                          "fact_changes": "医生已随玩家抵达北门。"},
-            "guidance": "医生已随玩家抵达北门，记录此事实。",
-        }]},
-        event_update_output={"reason": "正文确认医生已抵达北门，原先尚未抵达的事实失效。",
-                             "add_facts": ["医生已随玩家抵达北门。"],
-                             "invalidate_fact_ids": [initial_fact.fact_id]},
+        decision={"reasoning": "本轮无需新增人物。", "requests": []},
+        event_update_output={
+            "reason": "正文确认医生已抵达北门，原先尚未抵达的事实失效。",
+            "resolve": False,
+            "fact_updates": [{
+                "replace_fact_ids": [initial_fact.fact_id],
+                "fact": "医生已随玩家抵达北门。",
+            }],
+            "invalidate_fact_ids": [],
+        },
         backfill_output={"core_motivation": "照料邻里", "hidden_secret": "藏有药方",
                          "conflict_style": "协商", "social_style": "和善"},
     )
@@ -444,8 +445,8 @@ def test_confirmation_failure_rolls_back_fact_and_domain_writes_then_retries(cam
         facts = saved_event.current_situation
         assert facts[0].fact_id == initial_fact.fact_id and not facts[0].active
         assert facts[1].fact == "医生已随玩家抵达北门。" and facts[1].active
-    assert gateway.tasks == ["npc_profile_backfill", "director_agent_decide_confirmation",
-                             "director_event_update", "director_setting_replenish"] * 2
+    assert gateway.tasks == ["npc_profile_backfill", "director_event_update",
+                             "director_agent_decide_confirmation", "director_setting_replenish"] * 2
 
 
 def test_opening_from_independent_identical_setup_cannot_be_confirmed(campaign_runtime, tmp_path):

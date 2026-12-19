@@ -22,6 +22,7 @@ const TASK_LABELS = {
   action_preview: "行动建议",
   director_event_expire: "导演事件到期结算",
   director_event_update: "事件事实记录",
+  director_event_update_staged: "候场事件核查",
   director_event_plan: "事件规划",
   director_event_design: "事件构想",
   director_event_compose: "事件创作",

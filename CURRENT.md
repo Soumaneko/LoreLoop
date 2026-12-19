@@ -1451,40 +1451,44 @@ disclosure upgrades, or alter Setting state.
 
 ## 13. Director Agent Confirmation Skills
 
-Confirmation exposes these mutating skills when applicable:
+Confirmation exposes `create_npc(setting_requirements[1])` to the confirmation
+Agent. Event maintenance is scheduled directly by the program for each
+unresolved Event (`staged` or `active`) before the confirmation Agent runs,
+without a `fact_changes` relay from the confirmation Agent.
 
-- `create_npc(setting_requirements[1])`
-- `maintain_event(event_id, tasks, fact_changes)`
+For `staged` Events, maintenance invokes `director_event_update_staged` and
+returns only `reason` and boolean `resolve`. For `active` Events, maintenance
+invokes `director_event_update` with the accepted prose, maintenance Event view
+(`event_id`, `title`, `subject`, `conflict_core`, `active_obstacles`,
+`current_situation`, `actors`, `stage`, `location`, `resolution_criteria`),
+player input, CoreMemory, updated CurrentState, and—only when unbound present
+scene NPCs exist—the actor candidate section and `add_actor_npc_ids` output
+field. Cast lookup resolves Director draft references to promoted profile
+identities.
 
-`maintain_event` binds tasks to each Event ID. Staged Events allow
-`resolve`. Active Events allow `update_situation` and `resolve`. Expiry is
-not a selectable task. One request combines tasks for one Event; a batch cannot
-maintain the same Event twice. After selecting tasks, the Director describes
-important confirmed fact changes in `fact_changes` (empty when none);
-free-text `guidance` explains the operation choices.
-Only `update_situation` invokes an additional model (`director_event_update`). It
-receives the accepted prose, current Event, player input, CoreMemory,
-and updated CurrentState, plus `fact_changes` and the active NPC profiles still
-present at scene end that are absent from the Event's cast. Cast lookup resolves
-Director draft references to promoted profile identities. The updater returns
-`reason`, `add_facts`, `invalidate_fact_ids`, and optional
-`add_actor_npc_ids` for candidates materially involved in the confirmed Event
-progress. A maintenance request that resolves the Event receives no candidates.
-The leading reason explains the evidence for additions and each invalidation;
-it remains in the model output trace, not in the Event fact list.
-Invalidation references must belong to this Event's active facts. Each update
-can add at most three facts of at most 80 characters each. Before FIFO runs,
-validation checks the deduplicated projected count against the ten-fact limit
-or requires a net decrease for an already over-limit Event. The oldest active
-unpinned entries are then deactivated until the Event fits. Old text and IDs
-remain stored, and new facts receive program IDs. The updater sees the conflict
-and obstacles as context. The Director resolves an Event when its local
-conflict ends or the protagonist leaves it behind.
-Normal resolution stores its reason and turn without automatic final impact. All changes join the
-existing deferred mutation plan and confirmation transaction. The recent Director
-log summarizes successful maintenance with the Event title, tasks, and newly
-bound actors. Confirmation uses the decision-entry snapshot. Resolution at T5
-keeps creation closed at T6. T7 confirmation can create an Event for T8.
+Active maintenance returns `reason`, boolean `resolve`, `fact_updates` (each
+item has `replace_fact_ids` and `fact`, up to 3 items of at most 80 characters
+each), `invalidate_fact_ids`, and—when candidates are supplied—`add_actor_npc_ids`.
+Empty `replace_fact_ids` adds a new fact; non-empty `replace_fact_ids`
+deactivates the referenced active facts and inserts the replacement fact.
+Every referenced `fact_id` must belong to this Event's active facts and may be
+referenced at most once per turn. Model-created Events pin all initial
+`pre_entry_facts` (up to 4); authored presets keep their own pin selection and
+legacy saves are not backfilled. Replacing any pinned fact inherits
+`pinned=True` on the replacement fact; newly added facts default to unpinned.
+Validation does not reject projected counts above ten; after applying valid
+updates, `limit_active_event_facts` deactivates the oldest active unpinned
+entries by FIFO while preserving historical records and IDs.
+
+When `resolve` is true, `reason` is stored as `resolved_reason` with
+`resolved_turn` and `final_world_impact=None`, same-turn fact updates still
+apply, and any `add_actor_npc_ids` are ignored without triggering a retry.
+When an Event has no fact changes, no actor bindings, and `resolve` is false,
+it is left untouched without refreshing `updated_turn`. All maintenance changes
+join the existing deferred mutation plan and confirmation transaction, and the
+recent Director log summarizes successful maintenance with the Event title,
+tasks, and newly bound actors. Resolution at T5 keeps Event creation closed at
+T6; T7 confirmation can create an Event for T8.
 
 When the slot is free after cooldown, confirmation first activates the
 next unused prepared template. It saves the staged Event together with

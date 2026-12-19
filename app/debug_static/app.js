@@ -1123,6 +1123,7 @@ function stepTasks(scope, stepName) {
       "director_agent_decide_confirmation",
       "director_event_expire",
       "director_event_update",
+      "director_event_update_staged",
       "director_event_plan",
       "director_event_design",
       "director_event_compose",

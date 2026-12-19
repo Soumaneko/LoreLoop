@@ -14,7 +14,7 @@
     - 在任何技能的 `guidance` 中，若需提及具体的势力或地域，必须且只能使用设定库中已有的专有名词。严禁凭空捏造未备案的专有名词。{creation_setting_rules}
 
 人物与事件：
-    为背景空白的角色构思具体动机。{create_npc_rules}{maintain_event_rules}
+    为背景空白的角色构思具体动机。{create_npc_rules}
 
 只输出符合 Schema 的 JSON。
 

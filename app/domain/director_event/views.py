@@ -11,6 +11,16 @@ def updater_event_view(event: DirectorEvent) -> dict:
     )}
 
 
+def maintenance_event_view(event: DirectorEvent) -> dict:
+    view = updater_event_view(event)
+    view.update(
+        stage=event.stage,
+        location=event.location,
+        resolution_criteria=event.stakes_and_resolution.resolution_criteria,
+    )
+    return view
+
+
 def generation_event_view(event: DirectorEvent) -> dict:
     view = updater_event_view(event)
     view.update(stage=event.stage, deadline_clock=event.deadline_clock.model_dump(mode="json"))
