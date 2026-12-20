@@ -30,7 +30,11 @@ from app.runtime.core_memory import (
     load_core_memory_items as _load_core_memory_items,
     save_core_memory_items as _save_core_memory_items,
 )
-from app.runtime.player_state import load_player_history, load_player_state
+from app.runtime.player_state import (
+    choose_event_reward as _choose_event_reward,
+    load_player_history,
+    load_player_state,
+)
 from app.runtime.settings import (
     current_rules,
     save_canon_validation,
@@ -276,6 +280,14 @@ def save_pending_scene_edit(
     return get_campaign_runtime().save_pending_scene_edit(turn_id, scene_text)
 
 
+def choose_event_reward(
+    offer_id: str,
+    option_id: str | None = None,
+) -> dict:
+    """Deterministically apply the player's Event aftermath reward choice."""
+    return _choose_event_reward(offer_id=offer_id, option_id=option_id)
+
+
 def load_player_records(view: str = "general") -> dict:
     """Return the player-visible archive projection for the records drawer."""
     return _load_player_records(view=view)
@@ -452,6 +464,7 @@ def discard_pending_turn(turn_id: str) -> dict:
 __all__ = [
     "acknowledge_operation",
     "cancel_operation",
+    "choose_event_reward",
     "create_save",
     "copy_save",
     "compile_user_opening_preset_stream",

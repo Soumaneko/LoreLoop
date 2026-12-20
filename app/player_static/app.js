@@ -20,6 +20,7 @@ import { createCodexProfile } from "./codex_profile.js";
 import { createReadingView } from "./reading_view.js";
 import { createPendingScene } from "./pending_scene.js";
 import { createTurnActions } from "./turn_actions.js";
+import { createEventRewards } from "./event_rewards.js";
 import { createCampaignSettings } from "./campaign_settings.js";
 
 const els = {
@@ -123,6 +124,12 @@ const pendingScene = createPendingScene({
   setOperationMode,
   loadAll,
   autoSizeInput: (...args) => turns.autoSizeInput(...args),
+});
+
+const rewards = createEventRewards({
+  setPlayerWriteBusy, renderControls, showConfirmModal, showToast,
+  refreshResources: records.renderCampaignSummary,
+  isReading: () => appNavigation.isReading(),
 });
 
 const turns = createTurnActions({
@@ -249,6 +256,7 @@ function clearError() {
 
 function playerActionContext() {
   return {
+    reward: !activePending() && state.playerState?.event_reward_offers?.[0],
     mode: state.mode, pending: activePending(), variant: selectedVariant(),
     editing: pendingScene.isEditing(),
     busy: stateRefreshBusy || saveManagerBusy || modelSettings.isBusy() || coreMemoryEditor.isBusy() || records.isSaving() || playerWriteBusy
@@ -273,6 +281,8 @@ function renderControls({ updateNavigation = true } = {}) {
   els.statusPill.querySelector("span").textContent = modeLabels[state.mode] || "等待行动";
 
   turns.renderComposerControls(context, busy);
+  rewards.sync(context);
+  if (context.reward && state.mode === "idle") els.statusPill.querySelector("span").textContent = "事件已完成";
   const controls = state.playerState?.history_controls || {};
   const pendingIds = (activePending()?.variants || []).map((variant) => variant.turn_id);
   const canRedoPending = pendingIds.some((turnId) => (controls.redo_pending_turn_ids || []).includes(turnId));

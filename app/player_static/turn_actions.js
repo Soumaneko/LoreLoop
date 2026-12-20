@@ -559,7 +559,8 @@ export function createTurnActions({
   async function generateTurn() {
     const userInput = els.playerInput.value.trim();
     const pending = activePending();
-    if (!canSubmitPlayerInput(playerActionContext(), userInput)) return;
+    const context = playerActionContext();
+    if (context.reward || !canSubmitPlayerInput(context, userInput)) return;
     if (pending) {
       els.playerInput.value = "";
       autoSizeInput();

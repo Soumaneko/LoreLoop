@@ -94,6 +94,24 @@ class PlayerState(BaseModel):
 class InventoryItem(BaseModel):
     name: str = Field(min_length=1)
     quantity: int = Field(default=1, ge=1)
+    description: str | None = Field(
+        default=None,
+        min_length=1,
+        exclude_if=lambda v: v is None,
+    )
+    source_event_id: str | None = Field(
+        default=None,
+        min_length=1,
+        exclude_if=lambda v: v is None,
+    )
+
+    @field_validator("description", "source_event_id", mode="before")
+    @classmethod
+    def _normalize_optional_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = str(value).strip()
+        return cleaned or None
 
 
 class ResourcesState(BaseModel):

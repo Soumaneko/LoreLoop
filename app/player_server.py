@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, quote, urlparse
 from app.api import (
     acknowledge_operation,
     cancel_operation,
+    choose_event_reward,
     copy_save,
     create_save,
     compile_user_opening_preset_stream,
@@ -332,6 +333,11 @@ class PlayerHandler(BaseHTTPRequestHandler):
             self._handle_operation_start_stream(
                 self._start_opening_rewrite_operation,
                 player=True,
+            )
+            return
+        if path == "/api/player/event-rewards/choose":
+            self._handle_player_json(
+                lambda: self._choose_event_reward_from_request()
             )
             return
         if path == "/api/player/pending/discard":
@@ -1243,6 +1249,14 @@ class PlayerHandler(BaseHTTPRequestHandler):
             source_scene_text=source_scene_text,
             user_feedback=user_feedback,
             request_id=request_id,
+        )
+
+    def _choose_event_reward_from_request(self):
+        payload = _read_json(self)
+        option_id = payload.get("option_id")
+        return choose_event_reward(
+            offer_id=str(payload.get("offer_id", "")),
+            option_id=None if option_id is None else str(option_id),
         )
 
     def _discard_pending_turn(self):

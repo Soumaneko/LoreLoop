@@ -41,6 +41,7 @@ _SLOT_CATEGORIES: dict[str, frozenset[str]] = {
         "director_executions",
         "director_event_reviews",
         "recorded_setting_ids",
+        "event_reward_offer_ids",
         "planned_npc_id",
         "replenished_setting_id",
     }),
@@ -93,6 +94,7 @@ class ConfirmationCacheData(TypedDict, total=False):
     confirmed_director_npc_drafts: list[DirectorNPCDraft]
     continuity_projection: ContinuityProjection
     recorded_setting_ids: list[str]
+    event_reward_offer_ids: list[str]
     planned_npc_id: str | None
     replenished_setting_id: str | None
 

@@ -165,6 +165,7 @@ export function createRecordsDrawer({
           items.forEach(item => {
             const row = node("div", "inventory-item");
             row.append(node("span", "inventory-name", item.name), node("span", "inventory-quantity", `×${item.quantity ?? 1}`));
+            if (item.description) row.appendChild(node("span", "inventory-description", item.description));
             groupList.appendChild(row);
           });
         } else {

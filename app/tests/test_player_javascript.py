@@ -1016,6 +1016,52 @@ for (const [action, kind, endpoint] of [
     _run_js(script, (STATIC_DIR / "state.js").as_uri(), (STATIC_DIR / "turn_actions.js").as_uri())
 
 
+def test_event_reward_panel_replaces_action_until_epilogue_closes():
+    script = _PLAYER_DOM + r'''
+const {state} = await import(process.argv[1]);
+const {createEventRewards} = await import(process.argv[2]);
+const option = {option_id: "lamp", kind: "item", title: "提灯", quantity: 1};
+const offer = {offer_id: "end", event_title: "矿洞调查", options: [option]};
+state.activeSave = "journey";
+state.playerState = {campaign: {}, event_reward_offers: [offer]};
+const playerActionContext = () => ({mode: "idle", reward: state.playerState.event_reward_offers[0]});
+const rewards = createEventRewards({
+  isReading: () => true, setPlayerWriteBusy: noop, refreshResources: noop,
+  renderControls: () => rewards.sync(playerActionContext()),
+});
+const calls = [];
+globalThis.fetch = async (path, options) => {
+  calls.push([path, JSON.parse(options.body)]);
+  return Response.json({ok: true, data: {
+    offer_id: "end", status: "chosen", chosen_option: option,
+    resources: {inventory: [option]}, epilogue_text: "你接过提灯。",
+  }});
+};
+rewards.sync(playerActionContext());
+assert.equal(el("actionComposer").hidden, true);
+assert.equal(el("rewardPanelTitle").textContent, "矿洞调查");
+assert.ok(!el("rewardDialog").open);
+el("openRewardBtn").onclick();
+el("rewardReview").onclick();
+assert.equal(el("rewardDialog").open, false);
+assert.equal(el("rewardPanel").hidden, false);
+el("openRewardBtn").onclick();
+assert.equal(el("rewardDialog").open, true);
+assert.deepEqual(calls, []);
+el("rewardBody").querySelector = () => ({value: "lamp"});
+el("rewardBody").onchange();
+await el("rewardAccept").onclick();
+assert.deepEqual(calls, [["/api/player/event-rewards/choose", {offer_id: "end", option_id: "lamp"}]]);
+assert.equal(el("rewardBody").firstChild.textContent, "你接过提灯。");
+assert.equal(el("actionComposer").hidden, true);
+el("rewardAccept").onclick();
+el("rewardDialog").onclose();
+assert.equal(el("rewardPanel").hidden, true);
+assert.equal(el("actionComposer").hidden, false);
+'''
+    _run_js(script, (STATIC_DIR / "state.js").as_uri(), (STATIC_DIR / "event_rewards.js").as_uri())
+
+
 def test_rejected_generation_offers_force_and_preserves_existing_draft_on_reroll():
     script = _PLAYER_DOM + r'''
 const {state, activePending, selectedVariant} = await import(process.argv[1]);

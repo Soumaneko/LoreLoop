@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.core.client_error import ClientValidationError
+from app.domain.current_state.changes import add_described_inventory_item
 from app.domain.world_setting.schemas import setting_match_terms
 from .current_state_access import load_effective_current_state
 from .serialization import model_data
@@ -11,6 +13,30 @@ from .settings import current_rules
 
 PLAYER_HISTORY_PAGE_SIZE = 5
 HISTORY_NAVIGATION_EXCERPT_LENGTH = 32
+
+
+def _project_reward_offer(offer) -> dict[str, Any]:
+    return {
+        "offer_id": offer.offer_id,
+        "event_id": offer.event_id,
+        "event_title": offer.event_title,
+        "turn_index": offer.turn_index,
+        "status": offer.status,
+        "options": [
+            {
+                "option_id": option.option_id,
+                "kind": option.kind,
+                "title": option.title,
+                "provenance": option.provenance,
+                "item_name": option.item_name,
+                "quantity": option.quantity,
+                "description": option.description,
+                "amount": option.amount,
+                "unit": option.unit,
+            }
+            for option in offer.options
+        ],
+    }
 
 
 def _project_history(turns) -> list[dict[str, Any]]:
@@ -337,6 +363,10 @@ def _load_player_state(runtime: CampaignRuntime) -> dict[str, Any]:
             player_name=player.name,
         ),
         "pending": pending,
+        "event_reward_offers": [
+            _project_reward_offer(offer)
+            for offer in stores.event_reward_offer.list_available()
+        ],
         "history_controls": {
             key: value
             for key, value in runtime.history.status().items()
@@ -349,6 +379,95 @@ def _load_player_state(runtime: CampaignRuntime) -> dict[str, Any]:
             }
         },
     }
+
+
+def choose_event_reward(
+    offer_id: str,
+    option_id: str | None = None,
+) -> dict[str, Any]:
+    runtime = get_campaign_runtime()
+    with runtime.campaign_access():
+        if runtime.has_pending_content():
+            raise ClientValidationError("当前存在待确认内容，请先处理后再选择事件尾声奖励。")
+        if runtime.has_active_operations():
+            raise ClientValidationError("当前有进行中的回合操作，请稍后再选择事件尾声奖励。")
+        stores = runtime.stores
+        clean_offer_id = (offer_id or "").strip()
+        if not clean_offer_id:
+            raise ClientValidationError("这条事件尾声奖励不存在。")
+        offer = stores.event_reward_offer.get_by_id(clean_offer_id)
+        if offer is None:
+            raise ClientValidationError("这条事件尾声奖励不存在。")
+        if offer.status != "available":
+            raise ClientValidationError("这条事件尾声奖励已经处理过了。")
+
+        if option_id is None:
+            with stores.transaction():
+                updated = offer.skip()
+                stores.event_reward_offer.save(updated)
+                current_state = stores.current_state.load()
+                result = {
+                    "offer_id": offer.offer_id,
+                    "event_id": offer.event_id,
+                    "event_title": offer.event_title,
+                    "status": "skipped",
+                    "chosen_option": None,
+                    "epilogue_text": None,
+                    "resources": (
+                        model_data(current_state.resources)
+                        if current_state is not None
+                        else None
+                    ),
+                }
+        else:
+            clean_option_id = option_id.strip()
+            selected = next(
+                (
+                    option
+                    for option in offer.options
+                    if option.option_id == clean_option_id
+                ),
+                None,
+            )
+            if selected is None:
+                raise ClientValidationError("所选奖励选项不存在。")
+            with stores.transaction():
+                updated = offer.choose(clean_option_id)
+                current_state = stores.current_state.load()
+                if current_state is None:
+                    raise RuntimeError("CurrentState is missing")
+                updated_state = current_state.model_copy(deep=True)
+                if selected.kind == "item":
+                    add_described_inventory_item(
+                        updated_state,
+                        name=selected.item_name,
+                        quantity=selected.quantity or 1,
+                        description=selected.description,
+                        source_event_id=offer.event_id,
+                    )
+                elif selected.kind == "money":
+                    updated_state.resources.money = (
+                        (updated_state.resources.money or 0)
+                        + (selected.amount or 0)
+                    )
+                    if (
+                        updated_state.resources.money_unit is None
+                        and selected.unit
+                    ):
+                        updated_state.resources.money_unit = selected.unit
+                stores.current_state.save(updated_state)
+                stores.event_reward_offer.save(updated)
+                result = {
+                    "offer_id": offer.offer_id,
+                    "event_id": offer.event_id,
+                    "event_title": offer.event_title,
+                    "status": "chosen",
+                    "chosen_option": model_data(selected),
+                    "epilogue_text": selected.epilogue_text,
+                    "resources": model_data(updated_state.resources),
+                }
+        runtime.invalidate_generation_cache()
+        return result
 
 
 def player_saves_payload(payload: dict[str, Any]) -> dict[str, Any]:

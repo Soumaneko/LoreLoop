@@ -495,51 +495,104 @@ def _apply_state_operation(
     return 0
 
 
+def add_described_inventory_item(
+    state: CurrentState,
+    *,
+    name: str,
+    quantity: int = 1,
+    description: str | None = None,
+    source_event_id: str | None = None,
+) -> InventoryItem:
+    """Add an inventory item without merging over distinct special descriptions."""
+    candidate = InventoryItem(
+        name=name.strip(),
+        quantity=quantity,
+        description=description,
+        source_event_id=source_event_id,
+    )
+    target_key = normalize_key(candidate.name)
+    for existing in state.resources.inventory:
+        if (
+            normalize_key(existing.name) == target_key
+            and existing.description == candidate.description
+            and existing.source_event_id == candidate.source_event_id
+        ):
+            existing.quantity += candidate.quantity
+            return existing
+    state.resources.inventory.append(candidate)
+    return candidate
+
+
 def _apply_inventory_delta(
     state: CurrentState,
     operation: InventoryDelta,
     warnings: list[StateChangeWarning],
 ) -> None:
-    item = next(
+    target_key = normalize_key(operation.item)
+    plain_item = next(
         (
             item
             for item in state.resources.inventory
-            if normalize_key(item.name) == normalize_key(operation.item)
+            if normalize_key(item.name) == target_key
+            and item.description is None
+            and item.source_event_id is None
         ),
         None,
     )
-    if item is None:
-        if operation.delta < 0:
-            _warn(
-                warnings,
-                operation,
-                "inventory_item_missing",
-                f"cannot remove missing inventory item; ignored: {operation.item}",
-                operation.item,
+    if operation.delta > 0:
+        if plain_item is None:
+            state.resources.inventory.append(
+                InventoryItem(name=operation.item.strip(), quantity=operation.delta)
             )
             return
-        state.resources.inventory.append(
-            InventoryItem(name=operation.item.strip(), quantity=operation.delta)
+        plain_item.quantity += operation.delta
+        return
+
+    matching = [
+        item
+        for item in state.resources.inventory
+        if normalize_key(item.name) == target_key
+    ]
+    if not matching:
+        _warn(
+            warnings,
+            operation,
+            "inventory_item_missing",
+            f"cannot remove missing inventory item; ignored: {operation.item}",
+            operation.item,
         )
         return
 
-    quantity = item.quantity + operation.delta
-    if quantity < 0:
+    needed = -operation.delta
+    total_available = sum(item.quantity for item in matching)
+    if total_available < needed:
         _warn(
             warnings,
             operation,
             "inventory_delta_exceeds",
             (
                 f"inventory delta exceeds quantity; ignored: "
-                f"{item.name} {item.quantity} + {operation.delta}"
+                f"{matching[0].name} {total_available} + {operation.delta}"
             ),
-            item.name,
+            matching[0].name,
         )
         return
-    if quantity == 0:
-        state.resources.inventory.remove(item)
-    else:
-        item.quantity = quantity
+
+    # Decrement plain items first, then described/reward items.
+    ordered = sorted(
+        matching,
+        key=lambda item: (item.description is not None or item.source_event_id is not None),
+    )
+    remaining = needed
+    for item in ordered:
+        if remaining <= 0:
+            break
+        if item.quantity <= remaining:
+            remaining -= item.quantity
+            state.resources.inventory.remove(item)
+        else:
+            item.quantity -= remaining
+            remaining = 0
 
 
 def _apply_money_delta(

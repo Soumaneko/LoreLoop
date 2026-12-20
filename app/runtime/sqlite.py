@@ -18,6 +18,7 @@ SUPPORTED_SCHEMA_VERSIONS = {
     "director_event": 11,
     "director_log": 1,
     "director_npc": 5,
+    "event_reward_offer": 1,
     "npc_profile": 9,
     "prepared_event": 1,
     "scene_summary": 1,

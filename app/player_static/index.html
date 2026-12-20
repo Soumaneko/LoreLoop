@@ -258,7 +258,18 @@
     </nav>
 
     <footer class="composer-shell">
-      <div class="composer">
+      <section id="rewardPanel" class="composer reward-panel" aria-labelledby="rewardPanelTitle" hidden>
+        <div class="reward-completed">事件已完成</div>
+        <h2 id="rewardPanelTitle" aria-live="polite"></h2>
+        <button id="openRewardBtn" class="primary-action" type="button" aria-haspopup="dialog" aria-controls="rewardDialog">
+          <svg aria-hidden="true" width="23" height="23" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round">
+            <g id="rewardChest"><path d="M3 13V9a5 5 0 0 1 5-5h12a5 5 0 0 1 5 5v4m-22 0v10h22V13H3Zm5 0V9c0-2 1-4 2-5m10 9V9c0-2-1-4-2-5M7 16v7m14-7v7"/>
+            <path fill="var(--surface)" d="m14 10 3 4-3 4-3-4Z"/>
+          </g></svg>
+          查看冒险收获
+        </button>
+      </section>
+      <div class="composer" id="actionComposer">
         <label id="composerModeBadge" class="composer-mode-badge" for="playerInput">下一步行动</label>
         <textarea id="playerInput" rows="1" maxlength="4000" placeholder="你打算怎么做？" autocomplete="off" aria-describedby="composerHelp inputHint"></textarea>
         <div class="composer-footer">
@@ -515,6 +526,25 @@
     </form>
   </dialog>
 
+  <dialog id="rewardDialog" class="modal reward-dialog" aria-labelledby="rewardTitle" aria-describedby="rewardHint">
+    <header class="reward-header">
+      <h2 id="rewardTitle" tabindex="-1" autofocus>
+        <svg aria-hidden="true" width="26" height="26" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"><use href="#rewardChest"/></svg>
+        <span id="rewardEvent"></span>
+      </h2>
+      <button id="rewardClose" type="button" aria-label="关闭尾声，回看正文" title="回看正文">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l12 12M16 4 4 16"/></svg>
+      </button>
+      <p id="rewardHint"></p>
+    </header>
+    <div id="rewardBody" class="reward-body"></div>
+    <p id="rewardError" role="alert" hidden></p>
+    <footer class="reward-footer">
+      <button id="rewardSkip" type="button">放弃奖励</button>
+      <button id="rewardReview" type="button">回看正文</button>
+      <button id="rewardAccept" class="primary-action" type="button">确认领取</button>
+    </footer>
+  </dialog>
   <dialog id="codexConfirmDialog" class="modal codex-confirm-modal">
     <div class="codex-confirm-shell">
       <h2 id="codexConfirmTitle">请确认操作</h2>

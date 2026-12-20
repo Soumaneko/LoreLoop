@@ -11,6 +11,7 @@ from app.domain.current_state.store import CurrentStateStore
 from app.domain.director.log_store import RecentDirectorLogStore
 from app.domain.director_event.store import DirectorEventStore
 from app.domain.director_event.prepared_store import PreparedEventStore
+from app.domain.director_event.reward_store import EventRewardOfferStore
 from app.domain.director_npc.store import DirectorNPCStore
 from app.domain.npc_profile.store import NPCProfileStore
 from app.domain.scene_summary.store import SceneSummaryStore
@@ -85,6 +86,10 @@ class CampaignUnitOfWork:
     @property
     def prepared_event(self) -> PreparedEventStore:
         return self._store("prepared_event", PreparedEventStore)  # type: ignore[arg-type]
+
+    @property
+    def event_reward_offer(self) -> EventRewardOfferStore:
+        return self._store("event_reward_offer", EventRewardOfferStore)  # type: ignore[arg-type]
 
     @property
     def director_npc(self) -> DirectorNPCStore:

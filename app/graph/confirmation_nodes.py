@@ -15,6 +15,7 @@ from app.domain.current_state import StateChangeSet, StateUpdater
 from app.domain.director_npc.planner import NPCPlanner
 from app.domain.director.schemas import DirectorSkillExecution, DirectorSkillExecutionBatch
 from app.domain.director.skills import DIRECTOR_MODEL_FAILURES
+from app.domain.director_event.reward_creator import EventRewardCreator
 from app.domain.director_event.reviewer import (
     DirectorEventExpiryReviewer,
 )
@@ -539,6 +540,78 @@ def director_event_expiry_node(state: ConfirmationState) -> ConfirmationState:
             },
         }],
     }
+
+
+def director_event_reward_node(state: ConfirmationState) -> ConfirmationState:
+    """Create aftermath reward offers only for Events actively resolved this turn."""
+    if not state.get("write_db", True) or state.get("node_errors"):
+        return {}
+    cache = ConfirmationCache(state["cache"])
+    if cache.produced("event_reward_offer_ids"):
+        return {}
+
+    batch = state.get("director_executions")
+    resolved_event_ids = [
+        execution.output["event_id"]
+        for execution in (batch.executions if batch else [])
+        if (
+            execution.skill == "maintain_event"
+            and isinstance(execution.output, dict)
+            and execution.output.get("stage_before") == "active"
+            and execution.output.get("stage_after") == "resolved"
+            and execution.output.get("event_id")
+        )
+    ]
+    if not resolved_event_ids:
+        cache.set_result("event_reward_offer_ids", [])
+        return {}
+
+    stores = state["runtime_services"].stores
+    turn = state["pipeline_input"].turn_index
+    creator = EventRewardCreator(_gateway_for(state))
+    created_ids: list[str] = []
+    events_out: list[dict[str, Any]] = []
+
+    for event_id in dict.fromkeys(resolved_event_ids):
+        if stores.event_reward_offer.get_by_event_id(event_id) is not None:
+            continue
+        event = stores.director_event.get_by_id(event_id)
+        if event is None or event.stage != "resolved":
+            continue
+        try:
+            raise_if_cancelled()
+            offer = creator.create(
+                core_memory=state["core_memory"],
+                current_state=state["updated_state"],
+                event=event,
+                scene_text=state["effective_scene_text"],
+                recent_summaries=state.get("selection_summaries", []),
+                turn_index=turn,
+                trace_id=state["trace_id"],
+            )
+            raise_if_cancelled()
+            stores.event_reward_offer.save(offer)
+            created_ids.append(offer.offer_id)
+            events_out.append({
+                "step": "director_event_reward_created",
+                "data": {"offer_id": offer.offer_id, "event_id": event.event_id},
+            })
+        except DIRECTOR_MODEL_FAILURES as exc:
+            _diagnostics(state).warning(
+                source="director",
+                code="director_event_reward_failed",
+                message=f"event reward generation failed for {event_id}: {exc}",
+                trace_id=state["trace_id"],
+                task="director_event_reward",
+                turn_index=turn,
+            )
+            events_out.append({
+                "step": "director_event_reward_failed",
+                "data": {"event_id": event_id},
+            })
+
+    cache.set_result("event_reward_offer_ids", created_ids)
+    return {"events": events_out} if events_out else {}
 
 
 def director_npc_plan_node(state: ConfirmationState) -> ConfirmationState:

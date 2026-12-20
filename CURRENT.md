@@ -575,6 +575,15 @@ which replenishment directions additionally receive current scene state.
 - protagonist name and visible status;
 - inventory (including borrowed items), money and unit, and fixed assets.
 
+`InventoryItem` carries optional `description` and `source_event_id` fields
+(omitted from serialization when `None` so plain items keep the legacy shape).
+Ordinary positive `inventory_delta` operations merge only into plain items
+without a description or event origin, preventing normal loot from overwriting
+special reward descriptions; negative `inventory_delta` operations sum across
+all matching entries by normalized name and deduct plain items before described
+ones so mixed stacks can be spent cleanly without false insufficient-quantity
+warnings.
+
 Old states and opening presets may contain a retired `temporary_assets` field.
 Resource and opening models discard it on load. Saving a frozen opening
 therefore drops the field while retaining the original opening ID.
@@ -1514,6 +1523,62 @@ cards, and the entire Setting reference catalog. It must return one
 are exhausted. Only an empty catalog permits a null ID. Invalid selections
 are rejected. Independent NPC planning never creates Settings or consumes
 hidden facts.
+
+### Aftermath Event Rewards (`director_event_reward`)
+
+**Design rationale.** Event rewards are generated at resolution rather than
+during Event creation because an Event can span dozens of turns and end via
+negotiation, stealth, combat, or partial success that diverges from opening
+assumptions. Rather than staging a `Pending → Claimed` ledger for next-turn
+narrative delivery—which would force an unanswerable judgment on whether
+in-scene payments were "enough", create dual-ledger `claim_reward` vs.
+`money_delta`/`inventory_delta` double-counting risks in `StateUpdater`, and
+leave orphaned pending rewards when the protagonist moves on—acquisition is
+settled deterministically through a player-chosen aftermath card carrying a
+self-contained `epilogue_text`. This turns the post-confirmation timing
+boundary into an intentional player choice: acquisition closes cleanly on
+click, while subsequent turns' `Composer` and `RollModifier` focus purely on
+how the protagonist uses the reward's `InventoryItem.description`.
+
+The prompt fixes the offer to two new items plus one independent money option
+(instead of an open union) to keep card structure stable and avoid mixed-field
+errors. It explicitly excludes maps, route sketches, and survey charts whose
+primary value is recording locations—empirical testing showed models repeatedly
+fell back to obsolete maps of already-finished locations, whereas excluding
+maps eliminates that failure mode without blocking functional tools such as
+compasses or detectors. Money options require an independent source with no
+attached quests, debts, or promises, and items must not consume or replace
+existing gear, keeping every option a clean, self-contained gain.
+
+**Runtime behavior.** Between `director_agent_confirm` and
+`director_event_expiry`, confirmation runs `director_event_reward` only for
+Events whose `maintain_event` execution actively transitioned
+`active → resolved` on the current turn (excluding missed staged Events and
+deadline expirations). Model failures record a `director_event_reward_failed`
+warning and leave Event settlement intact.
+
+`EventRewardCreator` uses a dual-schema contract: the model sees
+`EventRewardOutputSchema` (`minItems: 2, maxItems: 2`), while
+`EventRewardOutputWire` truncates extra items (`>2`) in a `mode="before"`
+validator before per-item validation so a malformed third item never wastes a
+retry. The output validator rejects kept items that duplicate existing
+inventory entries or each other (normalized by name). Offers live in the
+optional `event_reward_offers` table (schema v1, auto-added to legacy saves by
+`campaign_migration`) inside `campaign.db`, so full-database Undo/Redo
+snapshots roll them back atomically with `CurrentState`.
+
+`load_player_state()` projects only `status == "available"` offers as
+`event_reward_offers` and omits `epilogue_text` until chosen. The player UI
+replaces the bottom action composer with an aftermath banner and modal
+selector (allowing return to prose or danger-confirmed skip) calling
+`POST /api/player/event-rewards/choose`. `choose_event_reward()` holds
+`runtime.campaign_access()`—blocking concurrent `start_generation_operation`
+submissions until the state write completes—and rejects calls whenever
+`runtime.has_pending_content()` or `runtime.has_active_operations()` is true
+so a reward write can never invalidate a pending or in-flight turn. Choosing
+an option atomically updates `CurrentState.resources`, marks the offer
+`chosen` (or `skipped`), invalidates the generation prefix cache, and returns
+the selected `epilogue_text` for immediate in-modal display.
 
 The NPC Creator gets the brief and public material from the selected Setting,
 or no Setting when the catalog is empty. The prepared draft keeps the brief
