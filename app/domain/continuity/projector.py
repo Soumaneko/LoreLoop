@@ -23,6 +23,7 @@ from .schemas import (
     STATE_DELTA_SOFT_LIMIT,
     SUBJECT_ACCEPT_LIMIT,
     SUBJECT_SOFT_LIMIT,
+    ContinuityCreateOnlyProjectionOutput,
     ContinuityOperation,
     ContinuityProjection,
     ContinuityProjectionOutput,
@@ -86,6 +87,7 @@ class ContinuityProjector:
         *,
         current_documents: list[HistoryDocument],
         active_items: list[Any],
+        player_name: str = "主角",
         trace_id: str | None = None,
     ) -> ContinuityProjection:
         self.last_warnings = []
@@ -220,17 +222,23 @@ class ContinuityProjector:
             self.last_warnings = warnings
             return ContinuityProjection(operations=[])
 
+        resolved_player_name = player_name.strip() or "主角"
+        output_schema_model = (
+            ContinuityProjectionOutput
+            if active_items
+            else ContinuityCreateOnlyProjectionOutput
+        )
         try:
             result = cast(
                 ContinuityProjectionOutputLoose,
                 self.llm.run(
                     task="continuity_project",
                     input_data={
+                        "player_name": resolved_player_name,
                         "confirmed_turn_json": json.dumps(
                             [
                                 {
                                     "evidence_id": document.document_id,
-                                    "source_type": document.source_type,
                                     "text": document.text,
                                 }
                                 for document in confirmed_scene_documents
@@ -256,7 +264,7 @@ class ContinuityProjector:
                             indent=2,
                         ),
                         "output_schema_json": schema_json(
-                            ContinuityProjectionOutput
+                            output_schema_model
                         ),
                     },
                     output_schema=ContinuityProjectionOutputLoose,

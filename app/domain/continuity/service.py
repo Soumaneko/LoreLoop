@@ -27,6 +27,7 @@ class ContinuityService:
         self,
         *,
         current_documents: list[HistoryDocument],
+        player_name: str = "主角",
         trace_id: str | None = None,
     ) -> ContinuityProjection:
         if self.projector is None:
@@ -34,6 +35,7 @@ class ContinuityService:
         return self.projector.project(
             current_documents=current_documents,
             active_items=self.store.list_active(),
+            player_name=player_name,
             trace_id=trace_id,
         )
 

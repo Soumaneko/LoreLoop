@@ -140,9 +140,27 @@ def test_projector_sends_complete_active_ledger_in_one_llm_call():
     confirmed = json.loads(
         gateway.calls[0]["input_data"]["confirmed_turn_json"]
     )
-    assert {document["source_type"] for document in confirmed} == {
-        "scene_paragraph"
-    }
+    assert len(confirmed) == 1
+    assert set(confirmed[0]) == {"evidence_id", "text"}
+    assert confirmed[0]["text"] == "顾晚棠检查了账册。"
+    assert gateway.calls[0]["input_data"]["player_name"] == "主角"
+
+    ContinuityProjector(gateway).project(
+        current_documents=documents,
+        active_items=[],
+        player_name="  兰道尔  ",
+        trace_id="trace-continuity-empty",
+    )
+    assert gateway.calls[1]["input_data"]["player_name"] == "兰道尔"
+    empty_schema = json.loads(
+        gateway.calls[1]["input_data"]["output_schema_json"]
+    )
+    assert empty_schema["type"] == "array"
+    assert empty_schema["items"]["$ref"].endswith(
+        "ContinuityCreateOperationHard"
+    )
+    assert "ContinuityUpdateOperationHard" not in empty_schema.get("$defs", {})
+    assert "ContinuityResolveOperationHard" not in empty_schema.get("$defs", {})
 
 
 def test_service_applies_operations_and_persists_hashed_evidence_logs():

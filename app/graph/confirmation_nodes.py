@@ -72,6 +72,7 @@ def continuity_project_node(state: ConfirmationState) -> ConfirmationState:
         return projector.project(
             current_documents=documents,
             active_items=active_items,
+            player_name=state["updated_state"].player.name,
             trace_id=state["trace_id"],
         )
 

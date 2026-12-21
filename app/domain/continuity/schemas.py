@@ -253,6 +253,12 @@ class ContinuityProjectionOutput(RootModel[list[ContinuityOperationHard]]):
     """供提示词展示的 operation 数组 schema。"""
 
 
+class ContinuityCreateOnlyProjectionOutput(
+    RootModel[list[ContinuityCreateOperationHard]]
+):
+    """空账本时供提示词展示的仅 create operation 数组 schema。"""
+
+
 class ContinuityProjectionOutputLoose(RootModel[list[Any]]):
     """Gateway 宽松 wire：顶层仍是数组，元素由 output_validator 逐条解析。"""
 

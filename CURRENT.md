@@ -1083,24 +1083,45 @@ whose tracking purpose has ended, including items superseded by later events.
 Creation and updates require a substantive change in the confirmed scene. If
 no operation is warranted, it returns an empty array.
 
-Creation remains evidence-gated and additionally requires bounded scope: an
-item tracks one concrete matter with an observable completion, release, or
-failure condition. Open-ended aspirations, abstract development directions,
-and indefinitely recurring duties are not Continuity. The Projector must not
-invent smaller phase items by decomposing such a goal; a phase item is created
-only when the confirmed turn itself explicitly establishes it and it
-independently meets the normal creation threshold.
-Routine transitions and temporary tactics stay in scene history. New leads,
-targets, and steps in the same causal thread update the active item and add any
-new entities to it.
+Creation remains evidence-gated and tracks matters whose omission would break
+later narrative continuity: established promises or obligations not yet
+fulfilled, and open goals, threats, or questions that still require follow-up.
+Unaccepted offers or casual remarks stay in scene history, and an empty array
+is valid when nothing warrants tracking. Whether two matters share one item or
+split into separate items follows independent closure: new leads or steps on
+the same goal update the existing item, while obligations that can outlive the
+main event (such as an unpaid share or unreturned borrowed item) are tracked
+separately. Because `ContinuityHistoryBridge` retrieves only the creation log
+and the latest update or closing log per item, keeping independent obligations
+separate prevents later main-event updates or closure from eclipsing or
+prematurely closing them. Speculation and accusations retain attribution to the
+speaker rather than being promoted to confirmed fact.
 
-On confirmation, one `ContinuityProjector` call receives the current turn's
-deterministically prepared history documents and the complete active ledger,
-then outputs a top-level JSON array of `create`, `update`, or `resolve`
-operations. The Projector validates each operation before passing it to
-confirmation. Internal projections still support legacy `cancel` operations,
-and old `cancelled` items and their closing evidence remain accessible in
-records and history retrieval. Finalization writes the documents to Confirmed
+Resolution distinguishes `commitment` from `open_thread`. A `commitment`
+resolves only when the confirmed prose shows the obligation has been fully
+fulfilled or released; completing intermediate prerequisites (such as obtaining
+an item before delivering it) is an `update`, and leaving the area, missing a
+deadline, or failing to fulfill does not cancel the obligation. Commitment
+subjects name the final deliverable owed to the counterparty rather than an
+intermediate step so later turns do not mistake prerequisite progress for
+completion. An `open_thread` resolves when its goal is achieved or explicitly
+abandoned, its threat is removed, or its question is answered, while any
+related commitment is still checked independently.
+
+On confirmation, one `ContinuityProjector` call receives the protagonist's
+name (`player_name`, falling back to `"主角"` when blank), the current turn's
+deterministically prepared scene paragraphs (`evidence_id` and `text`, omitting
+the constant `source_type` field), and the complete active ledger, then outputs
+a top-level JSON array of `create`, `update`, or `resolve` operations. When the
+active ledger is empty, the prompt exposes a create-only schema
+(`ContinuityCreateOnlyProjectionOutput`) instead of the full discriminated
+union. Providing `player_name` anchors second-person prose to the concrete
+protagonist entity for downstream retrieval, and `create`/`update` retain their
+concise `reason` and `state_delta` fields because they stay short in practice
+and feed `ContinuityHistoryBridge`'s per-node evidence basis. The Projector
+validates each operation before passing it to confirmation. Internal projections
+still support legacy `cancel` operations, and old `cancelled` items and their
+closing evidence remain accessible in records and history retrieval. Finalization writes the documents to Confirmed
 History, then `ContinuityService`
 validates every referenced evidence ID against that turn's persisted
 scene-paragraph documents before applying the operations. Each applied
