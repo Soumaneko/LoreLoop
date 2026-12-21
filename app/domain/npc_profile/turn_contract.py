@@ -158,6 +158,7 @@ class NPCBatchUpdateEntry(BaseModel):
 
     npc_id: str = Field(min_length=1)
     scene_summary: NPCSceneSummaryDraft | None = None
+    scene_summary_skipped: bool = False
     stable_changes: list[NPCStableChange] = Field(default_factory=list, max_length=8)
 
 
@@ -178,19 +179,22 @@ class NPCBatchUpdate(BaseModel):
 class NPCBatchUpdateDisplayEntry(BaseModel):
     """prompt 展示用的单个 appeared NPC 条目。
 
-    与解析/admission 用的 ``NPCBatchUpdateEntry`` 分离：``scene_summary`` 在这里
-    **必填**——每个输入 NPC 都必须输出本轮摘要，即使 stable 字段无变化。宽松 wire
-    解析仍以 optional 构造 ``NPCBatchUpdateEntry`` 以便 salvage（漏写 → admission
-    记 ``missing_scene_summary``）。
+    每个输入 NPC 都必须输出一条记录；本轮实际出场者必须填写 ``scene_summary``
+    及对应 ``evidence_ids``；若对照正文发现该人物仅被提及或转述、并未实际出场，
+    显式将 ``scene_summary`` 设为 ``null``、``evidence_ids`` 设为 ``[]``。
     """
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     npc_id: str = Field(min_length=1)
-    scene_summary: str = Field(min_length=20, max_length=NPC_SCENE_SUMMARY_HARD_LIMIT)
+    scene_summary: str | None = Field(
+        min_length=20,
+        max_length=NPC_SCENE_SUMMARY_HARD_LIMIT,
+        description="本轮实际出场时的公开表现摘要；未实际出场（仅被提及/转述）时填 null",
+    )
     evidence_ids: list[str] = Field(
-        min_length=1, max_length=NPC_SCENE_SUMMARY_EVIDENCE_MAX,
-        description="仅支持本条 scene_summary 的正文段落 ID",
+        max_length=NPC_SCENE_SUMMARY_EVIDENCE_MAX,
+        description="仅支持本条 scene_summary 的正文段落 ID；scene_summary 为 null 时填 []",
     )
     stable_changes: list[NPCStableChangeHard] = Field(default_factory=list, max_length=8)
 

@@ -170,7 +170,7 @@ class NPCBatchUpdater:
                     f"{npc_id} missing required scene_summary"
                 )
             for entry in entries:
-                if entry.scene_summary is None:
+                if entry.scene_summary is None and not entry.scene_summary_skipped:
                     retry_errors.append(
                         f"{entry.npc_id} missing required scene_summary"
                     )
@@ -350,16 +350,34 @@ def _batch_has_usable_payload(
     )
 
 
+def _batch_has_explicit_skip(
+    record: ParsedBatch,
+    expected_npc_ids: set[str],
+) -> bool:
+    return any(
+        entry.npc_id in expected_npc_ids and entry.scene_summary_skipped
+        for entry in record.entries
+    )
+
+
 def _salvage_parsed_batch(
     attempt_records: dict[int, ParsedBatch],
     exception: Exception,
     expected_npc_ids: set[str],
 ) -> ParsedBatch:
-    record = attempt_records.get(2)
-    if record is None or not _batch_has_usable_payload(record, expected_npc_ids):
-        record = attempt_records.get(1)
-    if record is not None and _batch_has_usable_payload(record, expected_npc_ids):
-        return record
+    for attempt in (2, 1):
+        record = attempt_records.get(attempt)
+        if record is not None and _batch_has_usable_payload(
+            record, expected_npc_ids
+        ):
+            return record
+    for attempt in (2, 1):
+        record = attempt_records.get(attempt)
+        if record is not None and _batch_has_explicit_skip(
+            record, expected_npc_ids
+        ):
+            return record
+    record = attempt_records.get(2) or attempt_records.get(1)
     warnings = list(record.entry_warnings) if record is not None else []
     warnings.append(NPCChangeAdmissionWarning(
         npc_name="",
@@ -422,6 +440,9 @@ def parse_batch_updates(
         npc_id = npc_id.strip()
 
         scene_summary: NPCSceneSummaryDraft | None = None
+        scene_summary_skipped = (
+            "scene_summary" in raw and raw["scene_summary"] is None
+        )
         raw_summary = raw.get("scene_summary")
         if raw_summary is not None:
             raw_summary = _prepare_scene_summary_evidence(
@@ -499,6 +520,7 @@ def parse_batch_updates(
         entries.append(NPCBatchUpdateEntry(
             npc_id=npc_id,
             scene_summary=scene_summary,
+            scene_summary_skipped=scene_summary_skipped,
             stable_changes=stable_changes,
         ))
     return entries, warnings

@@ -573,3 +573,137 @@ def test_admission_drops_scene_summary_when_all_evidence_invalid():
     assert "scene_summary_evidence_dropped" in {
         warning.code for warning in result.warnings
     }
+
+
+def _skip_payload(npc_id: str) -> dict:
+    return {
+        "npc_id": npc_id,
+        "scene_summary": None,
+        "evidence_ids": [],
+        "stable_changes": [],
+    }
+
+
+def test_explicit_null_scene_summary_skips_without_retry_or_overwrite():
+    from app.core.llm.schema import schema_json
+    from app.domain.npc_profile.turn_contract import NPCBatchUpdateDisplay
+
+    display_schema = json.loads(schema_json(NPCBatchUpdateDisplay))
+    entry_schema = display_schema["$defs"]["NPCBatchUpdateDisplayEntry"]
+    assert {"npc_id", "scene_summary", "evidence_ids"} <= set(
+        entry_schema["required"]
+    )
+
+    profile = _profile("npc_001", "加里克").model_copy(
+        update={"last_scene_summary": "上一回合在酒馆门口与兰道尔短促交谈后离开。"}
+    )
+    resolved = [
+        ResolvedNpc(
+            npc_id="npc_001",
+            canonical_name="加里克",
+            presence="appeared",
+            primary_surfaces=("加里克",),
+        )
+    ]
+    evidence = _evidence("法雷在柜台方向提到加里克昨天来过，但本轮加里克并未现身。")
+    skip_json = json.dumps({"updates": [_skip_payload("npc_001")]}, ensure_ascii=False)
+
+    mock = MockLLM()
+    mock.set_responses([skip_json])
+    parsed = NPCBatchUpdater(mock.build_gateway()).process(
+        resolved=resolved,
+        profiles=[profile],
+        evidence_documents=evidence,
+        player_name="兰道尔",
+        turn_index=3,
+        scene_id="scene_003",
+    )
+    assert len(parsed.entries) == 1
+    assert parsed.entries[0].scene_summary is None
+    assert parsed.entries[0].scene_summary_skipped is True
+    assert parsed.entry_warnings == []
+
+    admission = _admit(
+        parsed.entries,
+        profiles=[profile],
+        evidence_documents=evidence,
+    )
+    assert admission.warnings == []
+    assert [
+        change
+        for change in admission.accepted_profile_changes
+        if change.field == "last_scene_summary"
+    ] == []
+    assert admission.updated_profiles == []
+
+    # Omitting the scene_summary key (rather than explicit null) still retries.
+    mock_retry = MockLLM()
+    mock_retry.set_responses([
+        json.dumps({"updates": [{"npc_id": "npc_001", "stable_changes": []}]}),
+        skip_json,
+    ])
+    parsed_retry = NPCBatchUpdater(mock_retry.build_gateway()).process(
+        resolved=resolved,
+        profiles=[profile],
+        evidence_documents=evidence,
+        player_name="兰道尔",
+        turn_index=3,
+        scene_id="scene_003",
+    )
+    assert parsed_retry.entries[0].scene_summary_skipped is True
+    assert parsed_retry.entry_warnings == []
+
+
+def test_salvage_prefers_attempt_with_real_summary_over_skip_only_retry():
+    vera = _profile("npc_vera", "薇拉")
+    garrick = _profile("npc_garrick", "加里克")
+    resolved = [
+        ResolvedNpc(
+            npc_id="npc_vera",
+            canonical_name="薇拉",
+            presence="appeared",
+            primary_surfaces=("薇拉",),
+        ),
+        ResolvedNpc(
+            npc_id="npc_garrick",
+            canonical_name="加里克",
+            presence="appeared",
+            primary_surfaces=("加里克",),
+        ),
+    ]
+    evidence = _evidence("薇拉在角落低声与兰道尔商议潜入矿洞的路线，法雷提到加里克未现身。")
+
+    mock = MockLLM()
+    mock.set_responses([
+        # Attempt 1: has Vera's real summary, misses Garrick -> validation fails.
+        json.dumps(
+            {
+                "updates": [
+                    {
+                        "npc_id": "npc_vera",
+                        "scene_summary": "薇拉在旅店角落低声与兰道尔商议潜入矿洞的路线与分工。",
+                        "evidence_ids": ["turn_3_p001"],
+                        "stable_changes": [],
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        ),
+        # Attempt 2: only Garrick's explicit null, misses Vera -> validation fails.
+        json.dumps(
+            {"updates": [_skip_payload("npc_garrick")]},
+            ensure_ascii=False,
+        ),
+    ])
+
+    parsed = NPCBatchUpdater(mock.build_gateway()).process(
+        resolved=resolved,
+        profiles=[vera, garrick],
+        evidence_documents=evidence,
+        player_name="兰道尔",
+        turn_index=3,
+        scene_id="scene_003",
+    )
+    assert [entry.npc_id for entry in parsed.entries] == ["npc_vera"]
+    assert parsed.entries[0].scene_summary is not None
+    assert "薇拉" in parsed.entries[0].scene_summary.summary

@@ -1076,37 +1076,21 @@ Creation and each individual lifecycle update accept at most 12 entities, but
 the persisted aggregate has no 12-entity ceiling: a long-lived item may continue
 accumulating new entities across valid updates. A null update location or
 deadline means unchanged; only a non-null value replaces the stored value. The
-Projector sees the complete active snapshot
-including premise and current state; it does not receive old lifecycle logs or
-old raw evidence. Each turn, the Projector checks the active ledger for items
-whose tracking purpose has ended, including items superseded by later events.
-Creation and updates require a substantive change in the confirmed scene. If
-no operation is warranted, it returns an empty array.
+Projector sees each active item's premise and current state.
+Old lifecycle logs and old raw evidence are outside its input. Only confirmed
+scene evidence supports an operation. Creation and updates require a
+substantive change. With no warranted operation the output is `[]`.
 
-Creation remains evidence-gated and tracks matters whose omission would break
-later narrative continuity: established promises or obligations not yet
-fulfilled, and open goals, threats, or questions that still require follow-up.
-Unaccepted offers or casual remarks stay in scene history, and an empty array
-is valid when nothing warrants tracking. Whether two matters share one item or
-split into separate items follows independent closure: new leads or steps on
-the same goal update the existing item, while obligations that can outlive the
-main event (such as an unpaid share or unreturned borrowed item) are tracked
-separately. Because `ContinuityHistoryBridge` retrieves only the creation log
-and the latest update or closing log per item, keeping independent obligations
-separate prevents later main-event updates or closure from eclipsing or
-prematurely closing them. Speculation and accusations retain attribution to the
-speaker rather than being promoted to confirmed fact.
+Steps toward one goal update the same item. Obligations that can outlive
+that goal have their own items because `ContinuityHistoryBridge` selects
+creation plus the latest update or closing log per item. An offer alone does
+not bind the player. Suspicions retain their attribution.
 
-Resolution distinguishes `commitment` from `open_thread`. A `commitment`
-resolves only when the confirmed prose shows the obligation has been fully
-fulfilled or released; completing intermediate prerequisites (such as obtaining
-an item before delivering it) is an `update`, and leaving the area, missing a
-deadline, or failing to fulfill does not cancel the obligation. Commitment
-subjects name the final deliverable owed to the counterparty rather than an
-intermediate step so later turns do not mistake prerequisite progress for
-completion. An `open_thread` resolves when its goal is achieved or explicitly
-abandoned, its threat is removed, or its question is answered, while any
-related commitment is still checked independently.
+A `commitment` subject names the final obligation. It resolves on fulfillment
+or release. Partial progress, missed deadlines and inability to perform leave
+outstanding obligations active. An `open_thread` resolves when its goal is
+achieved or explicitly abandoned, its threat is removed, or its question is
+answered. Any related commitment is evaluated independently.
 
 On confirmation, one `ContinuityProjector` call receives the protagonist's
 name (`player_name`, falling back to `"主角"` when blank), the current turn's
@@ -1115,15 +1099,14 @@ the constant `source_type` field), and the complete active ledger, then outputs
 a top-level JSON array of `create`, `update`, or `resolve` operations. When the
 active ledger is empty, the prompt exposes a create-only schema
 (`ContinuityCreateOnlyProjectionOutput`) instead of the full discriminated
-union. Providing `player_name` anchors second-person prose to the concrete
-protagonist entity for downstream retrieval, and `create`/`update` retain their
-concise `reason` and `state_delta` fields because they stay short in practice
-and feed `ContinuityHistoryBridge`'s per-node evidence basis. The Projector
+union. The name anchors second-person narration to a searchable entity.
+The bridge uses `premise` for creation, `state_delta` and `reason` for an
+update, and `reason` for a closing operation. The Projector
 validates each operation before passing it to confirmation. Internal projections
 still support legacy `cancel` operations, and old `cancelled` items and their
-closing evidence remain accessible in records and history retrieval. Finalization writes the documents to Confirmed
-History, then `ContinuityService`
-validates every referenced evidence ID against that turn's persisted
+closing evidence remain accessible in records and history retrieval. Finalization
+writes the documents to Confirmed History, then `ContinuityService` validates
+every referenced evidence ID against that turn's persisted
 scene-paragraph documents before applying the operations. Each applied
 create/update/resolve/cancel operation writes one lifecycle log containing the
 item ID, operation, turn, optional update delta, and reason. A separate relation

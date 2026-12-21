@@ -160,16 +160,19 @@ def admit_npc_batch_update(
                 ),
             ))
             continue
-        _admit_scene_summary(
-            target,
-            entry.scene_summary,
-            valid_evidence,
-            turn_index,
-            accepted_changes,
-            warnings,
-            seen_scene_npc_ids,
-            scene_handled_npc_ids,
-        )
+        if entry.scene_summary_skipped and entry.scene_summary is None:
+            scene_handled_npc_ids.add(target.npc_id)
+        else:
+            _admit_scene_summary(
+                target,
+                entry.scene_summary,
+                valid_evidence,
+                turn_index,
+                accepted_changes,
+                warnings,
+                seen_scene_npc_ids,
+                scene_handled_npc_ids,
+            )
         _admit_stable_changes(
             target,
             entry.stable_changes,
