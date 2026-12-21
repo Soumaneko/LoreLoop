@@ -122,6 +122,25 @@ def test_creator_shell_rejects_empty_ability_descriptions():
     assert ok.known_abilities[0].description == "处理外伤"
 
 
+def test_creator_identity_strips_trailing_parenthetical_faction_note():
+    from app.domain.director_npc.schemas import DirectorNPCIdentity
+
+    def _make(faction):
+        return DirectorNPCIdentity(
+            core_motivation="守住矿洞地盘。",
+            hidden_secret="暗中拿了迪菲亚兄弟会的补给。",
+            role="矿洞狗头人头目",
+            faction=faction,
+        ).faction
+
+    assert _make("法戈第矿洞狗头人部群（受迪菲亚兄弟会暗中供养）") == "法戈第矿洞狗头人部群"
+    assert _make("暴风城卫兵 (闪金镇驻守)") == "暴风城卫兵"
+    assert _make("迪菲亚兄弟会") == "迪菲亚兄弟会"
+    assert _make("（无归属）") == "（无归属）"
+    assert _make("   ") is None
+    assert _make(None) is None
+
+
 def test_store_uses_prepared_introduced_retired_lifecycle():
     store = open_director_npc_store()
     draft = _draft()

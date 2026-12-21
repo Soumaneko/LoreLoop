@@ -1,7 +1,8 @@
 from functools import partial
+import re
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.ids import new_hex_id
 from app.core.time import utc_now
@@ -100,6 +101,9 @@ class DirectorNPCDraft(BaseModel):
         )
 
 
+_TRAILING_PARENS_RE = re.compile(r"(?:\s*[（(][^）)]*[）)])+\s*$")
+
+
 class DirectorNPCIdentity(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
@@ -107,6 +111,14 @@ class DirectorNPCIdentity(BaseModel):
     hidden_secret: str = Field(min_length=1)
     role: str = Field(min_length=1)
     faction: str | None = None
+
+    @field_validator("faction")
+    @classmethod
+    def _strip_trailing_faction_note(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = _TRAILING_PARENS_RE.sub("", value).strip()
+        return cleaned or value or None
 
 
 class DirectorNPCBehavior(BaseModel):
