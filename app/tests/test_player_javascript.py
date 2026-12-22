@@ -107,10 +107,6 @@ eq(
 );
 const hit = m.lookupSelection(catalog, "go", "grok-4.6", "grok-4.6");
 if (!hit.matchedPreset || hit.row.model_id !== "grok-4.6") throw new Error("preset hit");
-// 3. Thinking clears on non-chat, never re-checks on chat.
-if (!m.needsThinkingClear("anthropic_messages", true)) throw new Error("must clear");
-if (m.needsThinkingClear("openai_chat", true)) throw new Error("must not clear on chat");
-if (m.needsThinkingClear("gemini", false)) throw new Error("must not clear when off");
 // 4. Model options show name and id (only once when identical).
 const prov = {{ models: [
   {{ model_id: "gpt-4o", model_name: "GPT-4o" }},
@@ -222,6 +218,24 @@ if (!m.canActivateService(services[0], "other")) throw new Error("keyed inactive
 if (m.shouldRequireTest(true, false) !== true) throw new Error("new needs test");
 if (m.shouldRequireTest(false, true) !== true) throw new Error("changed needs test");
 if (m.shouldRequireTest(false, false) !== false) throw new Error("rename only no test");
+"""
+    _run_js(script)
+
+
+def test_composer_thinking_requires_active_openai_chat_model():
+    module_url = (STATIC_DIR / "state.js").resolve().as_uri()
+    script = f"""
+const {{ composerThinkingSupported }} = await import("{module_url}");
+if (composerThinkingSupported(null)) throw new Error("missing model must be unavailable");
+if (composerThinkingSupported({{ configured: false, protocol: "openai_chat" }})) {{
+  throw new Error("unconfigured model must be unavailable");
+}}
+if (composerThinkingSupported({{ configured: true, protocol: "anthropic_messages" }})) {{
+  throw new Error("non-chat protocol must be unavailable");
+}}
+if (!composerThinkingSupported({{ configured: true, protocol: "openai_chat" }})) {{
+  throw new Error("active chat model should allow composer thinking");
+}}
 """
     _run_js(script)
 
@@ -449,6 +463,8 @@ for (const code of ["internal_error", "operation_failed", "file_access_failed", 
     assert.ok(result.message.includes(error.message), code);
   }
 }
+const thinkingError = playerErrorFeedback({code: "thinking_unsupported", message: "接口不支持"});
+assert.ok(thinkingError.message.includes("正文深度思考"));
 '''
     _run_js(script, (STATIC_DIR / "error_feedback.js").resolve().as_uri())
 

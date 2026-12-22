@@ -121,7 +121,10 @@ def test_v3_load_round_trips_protected_keys_per_service(tmp_path, monkeypatch):
     for service in persisted["services"]:
         assert service["api_key_protected"].startswith("protected:")
 
+    persisted["services"][0]["thinking"] = True  # Legacy global toggle.
+    path.write_text(json.dumps(persisted), encoding="utf-8")
     reloaded = store.load_set()
+    assert reloaded.services[0].gateway_config().thinking is None
     keys = {s.name: s.api_key for s in reloaded.services}
     assert keys == {"A": "local-secret", "B": "second-key"}
 
@@ -153,7 +156,7 @@ def test_list_projection_has_no_keys_and_marks_active(tmp_path):
     # Full edit projection is present so the edit form can repopulate.
     assert by_name["B"]["protocol"] == "openai_chat"
     assert by_name["B"]["base_url"] == "https://example.test/v1"
-    assert by_name["B"]["thinking"] is True
+    assert "thinking" not in by_name["B"]
     assert by_name["B"]["model_id"] == "kimi-k3"
 
 
@@ -528,7 +531,7 @@ def test_environment_is_bootstrap_when_no_local_config(tmp_path, monkeypatch):
     assert factory.config.api_key == "environment-secret"
     assert factory.config.base_url == "https://env.example/v1"
     assert factory.config.model == "env-model"
-    assert factory.config.thinking == "enabled"
+    assert factory.config.thinking is None
     assert factory.config.protocol == "openai_chat"
 
 
@@ -537,14 +540,12 @@ def test_provider_specific_request_profiles_stay_isolated():
         api_key="k",
         model="deepseek-v4-flash",
         preset_id="opencode-go",
-        thinking=False,
     ).gateway_config()
     deepseek = StoredModelConfig(
         api_key="k",
         model="deepseek-v4-flash",
         base_url="https://api.deepseek.com",
         preset_id="deepseek",
-        thinking=False,
     ).gateway_config()
     other = StoredModelConfig(
         api_key="k", model="story-model", preset_id="moonshot"
@@ -567,7 +568,6 @@ def test_custom_official_deepseek_url_disables_thinking():
         model="deepseek-v4-flash",
         base_url="https://api.deepseek.com",
         preset_id="custom",
-        thinking=False,
     ).gateway_config()
     provider = SharedGatewayFactory(config=config)._get_components()[0]
 
@@ -581,7 +581,6 @@ def test_opencode_go_non_deepseek_does_not_receive_reasoning_effort():
         api_key="k",
         model="mimo-v2.5",
         preset_id="opencode-go",
-        thinking=False,
     ).gateway_config()
 
     assert config.reasoning_effort is None
@@ -689,15 +688,16 @@ def test_connection_test_keeps_its_own_short_timeout():
     )
 
 
-def test_environment_bootstrap_preserves_omitted_thinking(tmp_path, monkeypatch):
+def test_environment_bootstrap_uses_service_off_mapping(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "environment-secret")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://api.deepseek.com")
     monkeypatch.delenv("OPENAI_THINKING", raising=False)
 
     factory = effective_gateway_factory(
         store=ModelConfigStore(tmp_path / "missing.json")
     )
 
-    assert factory.config.thinking is None
+    assert factory.config.thinking == "disabled"
 
 
 def test_damaged_local_config_falls_back_to_environment(tmp_path, monkeypatch):

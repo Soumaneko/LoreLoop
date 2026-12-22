@@ -19,6 +19,7 @@ from app.runtime.player_state import load_player_history
 from app.runtime.player_state import load_player_state
 from app.runtime.player_state import player_saves_payload
 from app.runtime.initialization import InitializationRecord
+from app.runtime.settings import save_composer_thinking
 from app.runtime.session import get_campaign_runtime
 
 from app.tests.factories.domains import (
@@ -142,14 +143,15 @@ def test_player_state_is_allow_listed_and_restores_pending_content(campaign_runt
         },
     ))
 
+    save_composer_thinking({"enabled": False})
     payload = load_player_state()
 
     assert set(payload) == {
         "save", "needs_init", "difficulty", "campaign", "history",
         "history_navigation", "history_pagination", "highlights", "pending",
         "history_controls", "action_preview", "dice_display",
-        "canon_validation_enabled", "experience_mode",
-        "initialization", "event_reward_offers",
+        "canon_validation_enabled", "composer_thinking_enabled",
+        "experience_mode", "initialization", "event_reward_offers",
     }
     assert payload["campaign"]["participants"] == ["莱尔", "埃利奥"]
     assert "attitude_to_player" not in str(payload["campaign"])
@@ -190,6 +192,7 @@ def test_player_state_is_allow_listed_and_restores_pending_content(campaign_runt
     }]
     assert payload["dice_display"] == "outcome"
     assert payload["canon_validation_enabled"] is False
+    assert payload["composer_thinking_enabled"] is False
     assert payload["experience_mode"] == "player"
 
 

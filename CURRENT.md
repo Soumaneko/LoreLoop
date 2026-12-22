@@ -1866,12 +1866,16 @@ wins for all four protocols. Sync and streaming requests use one long-lived
 async SDK event loop so cached clients never cross closed event loops; stream
 close/cancel still stops the in-flight task promptly. Models are cached per
 model name. The Responses path explicitly disables server-side
-storage (`store=false`). `thinking=true` only sends `extra_body.thinking` on
-`openai_chat` and is rejected at config validation for the other three
-protocols. The DeepSeek service maps an explicit `false` to
-`thinking.type=disabled`; OpenCode Go maps it to `reasoning_effort=none` only
-for its `deepseek-*` OpenAI Chat models. Providers without a verified mapping
-still omit it.
+storage (`store=false`).
+The player setting `composer_thinking_enabled` defaults to on. Ordinary
+generation, rerolls and rephrases read the current preference when starting
+`narrative_compose`. On OpenAI Chat, the override sends `thinking.type=enabled`
+without a reasoning effort. The request scope includes retries and ends on
+return, failure or cancellation. Other tasks and disabled composition use
+the service's off mapping. DeepSeek sends `thinking.type=disabled`, OpenCode
+Go sends `reasoning_effort=none` for `deepseek-*` Chat models, and other
+services omit both parameters. Player services ignore legacy model-level
+`thinking` and environment `OPENAI_THINKING`.
 Prompt rendering, JSON parsing, schema
 validation, salvage/retry, trace/diagnostics and cancel/degrade stay in
 `LLMGateway`.
@@ -1994,8 +1998,8 @@ start collapsed with their protocol/address summary visible. A fresh catalog dra
 without a model row requires an explicit protocol and address before testing;
 Custom can explicitly use an SDK default address. Catalog refresh updates only
 candidates, with editor-session checks on asynchronous UI updates. Key ownership
-and activation follow the existing backend rules. Thinking remains an optional
-advanced extension, available only on openai_chat.
+and activation follow the existing backend rules. The gameplay settings
+panel owns the thinking toggle and disables it outside OpenAI Chat.
 
 `model_settings.js` owns the service list, editor drafts, connection tests,
 catalog cache/request tokens, and editor sessions. `app.js` binds it once and

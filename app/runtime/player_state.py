@@ -339,6 +339,7 @@ def _load_player_state(runtime: CampaignRuntime) -> dict[str, Any]:
         "difficulty": rules.difficulty,
         "dice_display": rules.dice_display,
         "canon_validation_enabled": rules.canon_validation_enabled,
+        "composer_thinking_enabled": rules.composer_thinking_enabled,
         "experience_mode": rules.experience_mode,
         "campaign": {
             "turn_index": history[-1]["turn_index"] if history else 0,

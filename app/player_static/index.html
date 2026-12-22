@@ -140,13 +140,6 @@
           </label>
         </div>
         </details>
-        <details id="modelAdvanced">
-          <summary>可选扩展参数</summary>
-          <label class="model-thinking-toggle">
-            <input id="modelThinking" type="checkbox" />
-            <span><strong>发送 thinking 扩展参数</strong><small>仅部分兼容接口支持；关闭后不再主动请求思考过程。</small></span>
-          </label>
-        </details>
         </fieldset>
       </div>
       <div id="modelTestResult" class="model-test-result" role="status" hidden></div>
@@ -417,6 +410,16 @@
           </div>
           <label class="toggle-switch">
             <input id="canonValidationBtn" type="checkbox" aria-describedby="canonValidationBtnDescription" />
+            <span class="toggle-track"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <div class="setting-text">
+            <div class="setting-label"><label for="composerThinkingBtn">正文深度思考</label></div>
+            <span id="composerThinkingBtnDescription" class="setting-inline-note">生成正文时让模型先思考，可能增加等待时间和模型用量</span>
+          </div>
+          <label class="toggle-switch">
+            <input id="composerThinkingBtn" type="checkbox" aria-describedby="composerThinkingBtnDescription" />
             <span class="toggle-track"></span>
           </label>
         </div>

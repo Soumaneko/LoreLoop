@@ -74,6 +74,10 @@ export function shouldAutoConfirmTurn({ enabled, pendingKind }) {
   return pendingKind === "turn" || pendingKind === undefined;
 }
 
+export function composerThinkingSupported(modelConfig) {
+  return modelConfig?.configured === true && modelConfig?.protocol === "openai_chat";
+}
+
 export function canChangePlayerState({ mode, busy, confirmationUncertain }) {
   return !busy && !confirmationUncertain && ["idle", "pending", "needs_init", "error"].includes(mode);
 }

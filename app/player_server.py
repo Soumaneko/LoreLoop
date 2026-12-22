@@ -82,6 +82,7 @@ from app.core.diagnostics import record_local_failure
 from app.core.crash_logging import _redact_known_secrets
 from app.core.llm import FORMAL_LLM_CALL_TIMEOUT_SECONDS
 from app.runtime.session import get_campaign_runtime
+from app.runtime.settings import save_composer_thinking
 from app.runtime.runtime_feedback import public_input_rejection
 from app.runtime.player_state import load_confirmation_outcome, player_saves_payload
 from app.runtime.operation_types import (
@@ -419,6 +420,11 @@ class PlayerHandler(BaseHTTPRequestHandler):
         if path == "/api/player/canon-validation":
             self._handle_player_json(
                 lambda: save_canon_validation(_read_json(self))
+            )
+            return
+        if path == "/api/player/composer-thinking":
+            self._handle_player_json(
+                lambda: save_composer_thinking(_read_json(self))
             )
             return
         if path == "/api/player/experience-mode":

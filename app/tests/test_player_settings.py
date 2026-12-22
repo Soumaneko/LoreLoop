@@ -7,6 +7,7 @@ from app.runtime.reader_preferences import save_reader_preferences
 from app.runtime.settings import current_rules
 from app.runtime.settings import load_settings
 from app.runtime.settings import save_canon_validation
+from app.runtime.settings import save_composer_thinking
 from app.runtime.settings import save_dice_display
 from app.runtime.settings import save_experience_mode
 
@@ -25,10 +26,20 @@ def test_dice_display_setting_is_global_and_normalized(monkeypatch):
 
 
 def test_pipeline_settings_have_product_defaults_and_are_persisted(campaign_runtime):
+    assert current_rules().composer_thinking_enabled is True
     assert save_canon_validation({"enabled": True}) == {
         "canon_validation_enabled": True,
     }
     assert load_settings()["canon_validation_enabled"] is True
+    assert save_composer_thinking({"enabled": False}) == {
+        "composer_thinking_enabled": False,
+    }
+    assert load_settings()["composer_thinking_enabled"] is False
+    assert current_rules().composer_thinking_enabled is False
+    assert save_composer_thinking({"enabled": "invalid"}) == {
+        "composer_thinking_enabled": True,
+    }
+    assert current_rules().composer_thinking_enabled is True
 
 
 def test_experience_mode_is_global_and_defaults_to_player(campaign_runtime):

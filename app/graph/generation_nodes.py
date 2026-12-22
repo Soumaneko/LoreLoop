@@ -5,6 +5,7 @@ from concurrent.futures import CancelledError
 from langgraph.config import get_stream_writer
 
 from app.core.diagnostics import diagnostics_from_state as _diagnostics
+from app.core.llm.providers import request_thinking
 from app.core.llm.errors import (
     LLMOutputParseError,
     LLMOutputValidationError,
@@ -51,6 +52,7 @@ from app.domain.npc_profile.selection import (
 from app.domain.npc_profile.schemas import NPCProfile
 from app.domain.npc_profile.workflows import gather_npc_profiles_from_state_and_anchors
 
+from app.runtime.settings import current_rules
 from .generation_helpers import assemble_narrative_context, gateway_for
 from .generation_state import GenerationEvent, GenerationState
 
@@ -529,20 +531,22 @@ def _compose_with_context(
         recent_scene.turn_index + 1 if recent_scene else 1
     )
     composer = NarrativeComposerAgent(gateway_for(state))
-    composition = composer.compose(
-        context,
-        recent_scenes=recent_scenes,
-        turn_index=next_turn_index,
-        trace_id=state["trace_id"],
-        on_stream_start=lambda attempt: stream_writer({
-            "step": "scene_stream_started",
-            "data": {"attempt": attempt, "trace_id": state["trace_id"]},
-        }),
-        on_scene_text_delta=lambda delta: stream_writer({
-            "step": "scene_text_delta",
-            "data": {"delta": delta, "trace_id": state["trace_id"]},
-        }),
-    )
+    # Rerolls and rephrases retain the old turn rules, but use today's player preference.
+    with request_thinking(current_rules().composer_thinking_enabled):
+        composition = composer.compose(
+            context,
+            recent_scenes=recent_scenes,
+            turn_index=next_turn_index,
+            trace_id=state["trace_id"],
+            on_stream_start=lambda attempt: stream_writer({
+                "step": "scene_stream_started",
+                "data": {"attempt": attempt, "trace_id": state["trace_id"]},
+            }),
+            on_scene_text_delta=lambda delta: stream_writer({
+                "step": "scene_text_delta",
+                "data": {"delta": delta, "trace_id": state["trace_id"]},
+            }),
+        )
     output_state = _composition_output_state(state, composition)
     return {
         "context": context,

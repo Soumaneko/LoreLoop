@@ -1825,11 +1825,6 @@ summary.resource-group-header { cursor: pointer; }
 .model-config-fields label > small, #modelKeyHint { display: block; margin-top: 7px; color: var(--faint); font-size: 11px; line-height: 1.5; }
 #modelApiKey { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 14px; letter-spacing: normal; }
 #modelApiKey::placeholder { font-family: var(--serif); }
-.model-thinking-toggle { display: flex; align-items: center; gap: 11px; padding: 13px 14px; border: 0; border-radius: 0; background: transparent; cursor: pointer; }
-.model-thinking-toggle input { width: 18px; height: 18px; margin: 0; accent-color: var(--gold); }
-.model-config-fields .model-thinking-toggle span { display: grid; gap: 3px; }
-.model-thinking-toggle strong { color: var(--ink); font-size: 13px; font-weight: 600; }
-.model-thinking-toggle small { color: var(--faint); font-size: 11px; }
 .model-config-fields details { display: grid; gap: 16px; border: 0; border-radius: 0; padding: 12px 14px; background: var(--surface-soft); border-block: 1px solid var(--line); }
 .model-config-fields summary { cursor: pointer; color: var(--muted); font-size: 12px; }
 .model-combobox { position: relative; }
@@ -2878,9 +2873,6 @@ body[data-ui-mode="player"] [data-creator-only] { display: none !important; }
 :root :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select):disabled {
   opacity: 0.7;
 }
-.model-thinking-toggle:has(input:disabled) {
-  cursor: not-allowed;
-}
 
 @media (max-width: 600px) {
   .information-row { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 12px; }
@@ -3202,8 +3194,6 @@ body[data-ui-mode="player"] [data-creator-only] { display: none !important; }
 #modelPage .model-config-fields summary { font:13px/1.7 var(--serif); }
 #modelPage summary::marker { font-family:var(--font-songti); }
 #modelPage .model-endpoint-fields { margin-top:14px; grid-template-columns:minmax(0,1fr) minmax(0,1.5fr); }
-#modelPage .model-thinking-toggle { padding:12px 0 0; }
-#modelPage .model-thinking-toggle span { font-size:13px; }
 #modelPage .model-test-result { margin-top:24px; padding:14px 16px; }
 #modelPage .workspace-actions { --action-width:700px; }
 #modelPage .workspace-actions button { min-height:42px; padding:10px 16px; font:400 14px/1.5 var(--serif); }
@@ -3325,8 +3315,8 @@ html:has(#creationPage:not([hidden])) { scroll-padding-bottom:150px; }
 #modelPage .model-combobox-option { font:400 14px/1.65 var(--serif); }
 #modelPage .codex-custom-select-trigger { min-height:44px; border-radius:0; background:var(--editor-bg); font:400 14px/1.65 var(--serif); }
 #modelPage .codex-custom-select-option { font:400 14px/1.65 var(--serif); }
-#modelPage .model-connection-fields label:not(.model-thinking-toggle)>span::after { content:" 可选"; color:var(--muted); font-size:12px; }
-#modelPage .model-connection-fields label:not(.model-thinking-toggle):has([required])>span::after { content:" *"; color:var(--gold-bright); }
+#modelPage .model-connection-fields label>span::after { content:" 可选"; color:var(--muted); font-size:12px; }
+#modelPage .model-connection-fields label:has([required])>span::after { content:" *"; color:var(--gold-bright); }
 html:has(#creationPage:not([hidden])) { scroll-padding-bottom:calc(var(--creation-actions-height,100px) + 24px); }
 html:has(#modelConfigDialog:not([hidden])) { scroll-padding-bottom:calc(var(--model-actions-height,82px) + 24px); }
 @media(max-width:720px) {

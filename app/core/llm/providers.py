@@ -1,4 +1,6 @@
 from abc import ABC, abstractmethod
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from collections.abc import Callable, Iterator
 import asyncio
@@ -62,6 +64,19 @@ _ASYNC_REQUEST_RUNTIME = _AsyncRequestRuntime()
 class ProviderResult:
     content: str
     usage: dict | None = None
+
+
+_request_thinking = ContextVar("request_thinking", default=False)
+
+
+@contextmanager
+def request_thinking(enabled: bool) -> Iterator[None]:
+    """Scope the override to one call and its retries on a shared provider."""
+    token = _request_thinking.set(enabled)
+    try:
+        yield
+    finally:
+        _request_thinking.reset(token)
 
 
 class LLMProvider(ABC):
@@ -506,13 +521,14 @@ class PydanticAIProvider(LLMProvider):
             # Explicitly disable server-side storage to keep the project
             # local, save-scoped privacy boundary.
             extra_body["store"] = False
-        if self._protocol == "openai_chat" and self._thinking is not None:
-            extra_body["thinking"] = {"type": self._thinking}
-        if (
-            self._protocol == "openai_chat"
-            and self._reasoning_effort is not None
-        ):
-            kwargs["openai_reasoning_effort"] = self._reasoning_effort
+        if self._protocol == "openai_chat":
+            thinking, effort = self._thinking, self._reasoning_effort
+            if _request_thinking.get():
+                thinking, effort = "enabled", None
+            if thinking is not None:
+                extra_body["thinking"] = {"type": thinking}
+            if effort is not None:
+                kwargs["openai_reasoning_effort"] = effort
         if extra_body:
             kwargs["extra_body"] = extra_body
         return ModelSettings(**kwargs)

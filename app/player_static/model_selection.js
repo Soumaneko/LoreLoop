@@ -65,13 +65,6 @@ export function selectionOnModelInput(providerId, typedValue, matchedRow) {
   };
 }
 
-// A checked Thinking cannot survive a non-chat protocol: the backend
-// rejects the combination, so clear it at selection time. Switching back
-// to chat never re-checks (preserve user intent).
-export function needsThinkingClear(protocol, thinkingChecked) {
-  return protocol !== "openai_chat" && Boolean(thinkingChecked);
-}
-
 // Re-display lookup: prefer stored model_id, fall back to stored model
 // text; total miss means manual/delisted input whose values stay as-is.
 export function lookupSelection(catalog, preset_id, model_id, model) {

@@ -13,6 +13,7 @@ from .paths import APP_CONFIG_DIR
 DICE_DISPLAY_MODES = {"hidden", "outcome", "full"}
 DEFAULT_DICE_DISPLAY = "outcome"
 DEFAULT_CANON_VALIDATION_ENABLED = False
+DEFAULT_COMPOSER_THINKING_ENABLED = True
 EXPERIENCE_MODES = {"player", "creator"}
 DEFAULT_EXPERIENCE_MODE = "player"
 _SETTINGS_LOCK = threading.RLock()
@@ -51,6 +52,7 @@ class CampaignRules:
     dice_display: str = DEFAULT_DICE_DISPLAY
     max_chars: int = 1500
     canon_validation_enabled: bool = DEFAULT_CANON_VALIDATION_ENABLED
+    composer_thinking_enabled: bool = DEFAULT_COMPOSER_THINKING_ENABLED
     experience_mode: str = DEFAULT_EXPERIENCE_MODE
     setting_replenishment: str = "threshold"
 
@@ -62,6 +64,9 @@ class CampaignRules:
             max_chars=normalize_max_chars(settings.get("max_chars")),
             canon_validation_enabled=normalize_boolean(
                 settings.get("canon_validation_enabled"), default=DEFAULT_CANON_VALIDATION_ENABLED,
+            ),
+            composer_thinking_enabled=normalize_boolean(
+                settings.get("composer_thinking_enabled"), default=DEFAULT_COMPOSER_THINKING_ENABLED,
             ),
             experience_mode=normalize_experience_mode(settings.get("experience_mode")),
             setting_replenishment=(
@@ -146,6 +151,15 @@ def save_canon_validation(payload: dict[str, Any]) -> dict[str, bool]:
     )
     _update_settings({"canon_validation_enabled": enabled})
     return {"canon_validation_enabled": enabled}
+
+
+def save_composer_thinking(payload: dict[str, Any]) -> dict[str, bool]:
+    enabled = normalize_boolean(
+        payload.get("enabled"),
+        default=DEFAULT_COMPOSER_THINKING_ENABLED,
+    )
+    _update_settings({"composer_thinking_enabled": enabled})
+    return {"composer_thinking_enabled": enabled}
 
 
 def save_experience_mode(payload: dict[str, Any]) -> dict[str, str]:

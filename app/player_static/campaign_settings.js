@@ -1,6 +1,6 @@
 import { createReaderPreferencesController } from "./reader_preferences.js";
 import { request } from "./api.js";
-import { state, activePending } from "./state.js";
+import { state, activePending, composerThinkingSupported } from "./state.js";
 import { $ } from "./player_dom.js";
 import { bindPopoverFallbackDismiss } from "./popover_fallback.js";
 import { bindSettingInfoButtons, bindSettingInfoDismiss } from "./setting_info.js";
@@ -21,6 +21,8 @@ export function createCampaignSettings({
     difficultySelect: $("difficultySelect"),
     diceDisplaySelect: $("diceDisplaySelect"),
     canonValidationBtn: $("canonValidationBtn"),
+    composerThinkingBtn: $("composerThinkingBtn"),
+    composerThinkingBtnDescription: $("composerThinkingBtnDescription"),
     canonInfoBtn: $("canonInfoBtn"),
     tokenUsageInfoBtn: $("tokenUsageInfoBtn"),
     oneClickInfoBtn: $("oneClickInfoBtn"),
@@ -74,6 +76,16 @@ export function createCampaignSettings({
     els.canonValidationBtn.checked = enabled;
   }
 
+  function renderComposerThinking() {
+    const enabled = Boolean(state.playerState?.composer_thinking_enabled);
+    els.composerThinkingBtn.checked = enabled;
+  }
+
+  const COMPOSER_THINKING_UNAVAILABLE_REASON =
+    "仅支持使用 OpenAI Chat 协议的模型";
+  const COMPOSER_THINKING_DESCRIPTION =
+    "生成正文时让模型先思考，可能增加等待时间和模型用量";
+
   function renderExperienceModeToggle() {
     const creator = state.experienceMode === "creator";
     if (els.experienceModePlayerBtn) els.experienceModePlayerBtn.classList.toggle("is-active", !creator);
@@ -94,6 +106,7 @@ export function createCampaignSettings({
     els.difficultySelect.value = state.playerState?.difficulty || "困难";
     els.diceDisplaySelect.value = state.playerState?.dice_display || "outcome";
     renderCanonValidation();
+    renderComposerThinking();
     renderDifficulty();
     enhanceCustomSelect(els.diceDisplaySelect);
     enhanceCustomSelect(els.fontSizeSelect);
@@ -109,6 +122,10 @@ export function createCampaignSettings({
     els.diceDisplaySelect.disabled = busy;
     els.canonValidationBtn.disabled = busy || Boolean(ruleLockReason);
     $("canonValidationBtnDescription").textContent = ruleLockReason || "检查新正文是否与已发生事实冲突";
+    const composerAvailable = composerThinkingSupported(state.modelConfig);
+    els.composerThinkingBtn.disabled = busy || !composerAvailable;
+    els.composerThinkingBtnDescription.textContent = composerAvailable
+      ? COMPOSER_THINKING_DESCRIPTION : COMPOSER_THINKING_UNAVAILABLE_REASON;
     syncCustomSelects([
       els.diceDisplaySelect,
       els.fontSizeSelect,
@@ -217,6 +234,28 @@ export function createCampaignSettings({
       } catch (error) {
         state.playerState.canon_validation_enabled = previous;
         renderCanonValidation();
+        showError(error);
+      } finally {
+        renderControls();
+      }
+    };
+    els.composerThinkingBtn.onchange = async () => {
+      if (!composerThinkingSupported(state.modelConfig)) {
+        renderComposerThinking();
+        return;
+      }
+      const enabled = els.composerThinkingBtn.checked;
+      els.composerThinkingBtn.disabled = true;
+      try {
+        const result = await request("/api/player/composer-thinking", {
+          method: "POST",
+          body: JSON.stringify({ enabled }),
+        });
+        state.playerState.composer_thinking_enabled = result.composer_thinking_enabled;
+        renderComposerThinking();
+        showToast(`正文深度思考已${result.composer_thinking_enabled ? "开启" : "关闭"}`);
+      } catch (error) {
+        renderComposerThinking();
         showError(error);
       } finally {
         renderControls();

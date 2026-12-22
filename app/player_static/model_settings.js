@@ -5,7 +5,6 @@ import {
   findProvider as findCatalogProvider,
   findRow as findCatalogRow,
   modelOptions,
-  needsThinkingClear,
   selectionOnModelInput,
 } from "./model_selection.js";
 import {
@@ -24,10 +23,10 @@ export function createModelSettings({ canManage, onBusyChange, onConfigured, rel
     modelConfigIntro: $("modelConfigIntro"), modelPresetNote: $("modelPresetNote"),
     modelProvider: $("modelProvider"), modelApiKey: $("modelApiKey"),
     modelKeyHint: $("modelKeyHint"), modelBaseUrl: $("modelBaseUrl"), modelName: $("modelName"), modelNameMenu: $("modelNameMenu"),
-    modelProtocol: $("modelProtocol"), modelAdvanced: $("modelAdvanced"),
+    modelProtocol: $("modelProtocol"),
     modelEndpointDetails: $("modelEndpointDetails"), modelEndpointSummary: $("modelEndpointSummary"),
     modelRefreshBtn: $("modelRefreshBtn"), modelCatalogStatus: $("modelCatalogStatus"),
-    modelThinking: $("modelThinking"), modelTestResult: $("modelTestResult"), testModelBtn: $("testModelBtn"), saveModelBtn: $("saveModelBtn"), saveModelOnlyBtn: $("saveModelOnlyBtn"),
+    modelTestResult: $("modelTestResult"), testModelBtn: $("testModelBtn"), saveModelBtn: $("saveModelBtn"), saveModelOnlyBtn: $("saveModelOnlyBtn"),
     modelProviderSearch: $("modelProviderSearch"), modelProviderResults: $("modelProviderResults"), modelProviderPanel: $("modelProviderPanel"), modelProviderLabel: $("modelProviderLabel"), modelCustomBtn: $("modelCustomBtn"),
     modelProviderSelected: $("modelProviderSelected"), modelProviderChange: $("modelProviderChange"),
     modelProviderExpand: $("modelProviderExpand"), modelConnectionFields: $("modelConnectionFields"), modelConfigActions: $("modelConfigActions"),
@@ -75,7 +74,6 @@ export function createModelSettings({ canManage, onBusyChange, onConfigured, rel
       api_key: els.modelApiKey.value.trim(),
       base_url: els.modelBaseUrl.value.trim(),
       model: els.modelName.value.trim(),
-      thinking: els.modelThinking.checked,
       protocol: els.modelProtocol.value,
       preset_id: modelSelection.preset_id,
       model_id: els.modelName.value.trim(),
@@ -267,15 +265,11 @@ export function createModelSettings({ canManage, onBusyChange, onConfigured, rel
     els.modelProtocol.value = next.protocol;
     els.modelBaseUrl.value = next.base_url;
     els.modelName.value = next.model;
-    if (needsThinkingClear(next.protocol, els.modelThinking.checked)) {
-      els.modelThinking.checked = false;
-    }
     modelSelection = selectionOnModelInput(
       els.modelProvider.value,
       next.model,
       row,
     );
-    syncThinkingField();
   }
 
   function syncEndpointFields() {
@@ -323,7 +317,6 @@ export function createModelSettings({ canManage, onBusyChange, onConfigured, rel
     modelAdvancedTouched = false;
     updateModelCombobox(catalogProviderById(modelCatalogCache, value));
     syncEndpointFields();
-    syncThinkingField();
     markConnectionDirty();
   }
 
@@ -340,7 +333,6 @@ export function createModelSettings({ canManage, onBusyChange, onConfigured, rel
         null,
       );
     }
-    syncThinkingField();
     syncEndpointFields();
     markConnectionDirty();
   }
@@ -352,7 +344,6 @@ export function createModelSettings({ canManage, onBusyChange, onConfigured, rel
     els.modelBaseUrl.value = config.base_url || "";
     els.modelName.value = config.model || "";
     els.modelProtocol.value = config.protocol || "openai_chat";
-    els.modelThinking.checked = Boolean(config.thinking);
     modelSelection = {
       preset_id: config.preset_id || "custom",
       model_id: config.model_id || "",
@@ -363,7 +354,6 @@ export function createModelSettings({ canManage, onBusyChange, onConfigured, rel
     els.modelProviderSearch.value = "";
     showModelPresetNote("");
     renderProviderFieldPlaceholder(config);
-    syncThinkingField();
     updateModelCombobox(null);
     syncEndpointFields();
     syncModelKeyHint();
@@ -384,16 +374,6 @@ export function createModelSettings({ canManage, onBusyChange, onConfigured, rel
     }
   }
 
-  function syncThinkingField() {
-    const protocol = els.modelProtocol.value;
-    const isChat = protocol === "openai_chat";
-    els.modelThinking.disabled = !isChat;
-    if (!isChat && els.modelThinking.checked) {
-      els.modelThinking.checked = false;
-    }
-  }
-
-
   async function openModelConfig(config, {
     configId = "",
     isNew = false,
@@ -413,7 +393,6 @@ export function createModelSettings({ canManage, onBusyChange, onConfigured, rel
       configured: false,
       base_url: "",
       model: "",
-      thinking: false,
       protocol: "openai_chat",
       preset_id: "custom",
       model_id: "",
@@ -439,7 +418,6 @@ export function createModelSettings({ canManage, onBusyChange, onConfigured, rel
     }
     els.modelProvider.disabled = busy || !modelDraftIsNew;
     els.modelConnectionFields.disabled = busy || (modelDraftIsNew && modelProviderPickerOpen);
-    els.modelThinking.disabled = busy || els.modelProtocol.value !== "openai_chat";
     els.modelProtocol.disabled = els.modelConnectionFields.disabled;
     syncCustomSelect(els.modelProtocol);
     els.addModelServiceBtn.disabled = busy;
@@ -655,7 +633,7 @@ export function createModelSettings({ canManage, onBusyChange, onConfigured, rel
   function addModelService() {
     if (!available()) return;
     openModelConfig({ configured: false, has_api_key: false, base_url: "", model: "",
-      thinking: false, protocol: "openai_chat", preset_id: "custom", model_id: "", name: "",
+      protocol: "openai_chat", preset_id: "custom", model_id: "", name: "",
     }, { isNew: true, activate: true });
   }
 
@@ -730,7 +708,6 @@ export function createModelSettings({ canManage, onBusyChange, onConfigured, rel
     els.modelProtocol.addEventListener("change", () => {
       modelAdvancedTouched = true;
       syncEndpointFields();
-      syncThinkingField();
       markConnectionDirty();
     });
     els.modelBaseUrl.addEventListener("change", () => {

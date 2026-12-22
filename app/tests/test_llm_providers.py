@@ -14,7 +14,7 @@ from app.core.llm.providers import CONNECTION_TEST_TIMEOUT_SECONDS
 from app.core.llm.providers import FORMAL_LLM_CALL_TIMEOUT_SECONDS
 from app.core.llm.providers import MockProvider
 from app.core.llm.providers import PydanticAIProvider
-from app.core.llm.providers import ProviderResult
+from app.core.llm.providers import ProviderResult, request_thinking
 from app.core.llm.providers import _extract_usage
 from app.core.llm.providers import _normalize_request_usage
 from app.core.llm.schemas import EchoResult
@@ -168,7 +168,7 @@ class TestPydanticAIProvider:
         "anthropic_messages",
         "gemini",
     ])
-    def test_non_chat_protocols_drop_thinking_when_off(self, protocol):
+    def test_non_chat_protocols_ignore_composer_thinking(self, protocol):
         provider = PydanticAIProvider(
             api_key="test",
             base_url="https://example.test",
@@ -176,7 +176,8 @@ class TestPydanticAIProvider:
             protocol=protocol,
         )
 
-        settings = provider._model_settings(0.2)
+        with request_thinking(True):
+            settings = provider._model_settings(0.2)
 
         extra_body = settings.get("extra_body") or {}
         assert "thinking" not in extra_body
@@ -450,23 +451,26 @@ class TestPydanticAIProvider:
             api_key="test",
             base_url="https://gateway.example.test/v1",
             protocol="openai_chat",
-            thinking="enabled",
+            reasoning_effort="none",
             model_instance=model,
         )
 
-        gen = provider.stream_generate(
-            "p", model="test-model", temperature=0.0
-        )
-        assert next(gen).content == "chunk0 "
-        assert request_seen.is_set()
-        start = time.perf_counter()
-        gen.close()
+        with request_thinking(True):
+            gen = provider.stream_generate(
+                "p", model="test-model", temperature=0.0
+            )
+            assert next(gen).content == "chunk0 "
+            assert request_seen.is_set()
+            start = time.perf_counter()
+            gen.close()
         assert time.perf_counter() - start < 0.6
         assert stream_closed.wait(timeout=0.1)
         assert captured["url"] == (
             "https://gateway.example.test/v1/chat/completions"
         )
         assert captured["body"]["thinking"] == {"type": "enabled"}
+        assert "reasoning_effort" not in captured["body"]
+        assert provider._model_settings(0.0)["openai_reasoning_effort"] == "none"
 
     @pytest.mark.parametrize(
         ("protocol", "marker"),

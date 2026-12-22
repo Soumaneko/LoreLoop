@@ -50,7 +50,6 @@ class StoredModelConfig:
     api_key: str = ""
     base_url: str = ""
     model: str = ""
-    thinking: bool | None = None
     protocol: str = DEFAULT_PROTOCOL
     preset_id: str = CUSTOM_PRESET
     model_id: str = ""
@@ -66,7 +65,7 @@ class StoredModelConfig:
         thinking, reasoning_effort = map_thinking_request(
             request_profile,
             self.model,
-            self.thinking,
+            thinking=False,
         )
         return GatewayConfig(
             api_key=self.api_key,
@@ -183,16 +182,13 @@ class ModelConfigStore:
         active = config_set.active()
         if active is not None:
             return active
-        env = GatewayConfig.from_env()
+        env = GatewayConfig.from_env(include_thinking=False)
         return StoredModelConfig(
             config_id="",
             name="",
             api_key=env.api_key,
             base_url=env.base_url,
             model=env.model,
-            thinking=(
-                None if env.thinking is None else env.thinking == "enabled"
-            ),
             protocol=env.protocol,
             preset_id=CUSTOM_PRESET,
             model_id="",
@@ -227,13 +223,6 @@ class ModelConfigStore:
         base_url = _stored_text(payload.get("base_url"), "Base URL")
         model = _stored_text(payload.get("model"), "Model name")
         model_id = _stored_text(payload.get("model_id"), "Model id")
-        thinking = payload.get("thinking")
-        if thinking is not None and not isinstance(thinking, bool):
-            raise ValueError("thinking must be true, false, or null")
-        if protocol != "openai_chat" and thinking is True:
-            raise ValueError(
-                f"thinking is not supported for protocol '{protocol}' in this phase"
-            )
         if not model:
             raise ValueError("Model name is required")
 
@@ -256,7 +245,6 @@ class ModelConfigStore:
                 api_key=candidate_key,
                 base_url=base_url,
                 model=model,
-                thinking=thinking,
                 protocol=protocol,
                 preset_id=preset_id,
                 model_id=model_id,
@@ -283,7 +271,6 @@ class ModelConfigStore:
             api_key=api_key,
             base_url=base_url,
             model=model,
-            thinking=thinking,
             protocol=protocol,
             preset_id=preset_id,
             model_id=model_id,
@@ -311,16 +298,12 @@ class ModelConfigStore:
             raise ValueError(
                 f"protocol must be one of {', '.join(PROTOCOLS)}"
             )
-        thinking = item.get("thinking")
-        if thinking is not None and not isinstance(thinking, bool):
-            raise ValueError("thinking must be true, false, or null")
         return StoredModelConfig(
             config_id=str(item.get("config_id") or ""),
             name=str(item.get("name") or ""),
             api_key=api_key,
             base_url=str(item.get("base_url") or ""),
             model=str(item.get("model") or ""),
-            thinking=thinking,
             protocol=protocol,
             preset_id=str(item.get("preset_id") or CUSTOM_PRESET),
             model_id=str(item.get("model_id") or ""),
@@ -345,7 +328,6 @@ class ModelConfigStore:
             "name": config.name,
             "base_url": config.base_url,
             "model": config.model,
-            "thinking": config.thinking,
             "protocol": config.protocol,
             "preset_id": config.preset_id,
             "model_id": config.model_id,
@@ -399,7 +381,6 @@ def model_config_status(*, store: ModelConfigStore | None = None) -> dict[str, A
         "configured": config.configured,
         "base_url": config.base_url,
         "model": config.model,
-        "thinking": config.thinking,
         "protocol": config.protocol,
         "preset_id": config.preset_id,
         "model_id": config.model_id,
@@ -430,7 +411,6 @@ def list_model_configs(*, store: ModelConfigStore | None = None) -> dict[str, An
             "model_id": service.model_id,
             "protocol": service.protocol,
             "base_url": service.base_url,
-            "thinking": service.thinking,
             "has_api_key": bool(service.api_key),
             "active": service.config_id == config_set.active_config_id,
         })
@@ -551,7 +531,6 @@ def test_model_connection(
                 "success": True,
                 "latency_ms": round(latency_ms, 1),
                 "model": config.model,
-                "thinking": config.thinking,
                 "protocol": config.protocol,
                 "preset_id": config.preset_id,
                 "model_id": config.model_id,

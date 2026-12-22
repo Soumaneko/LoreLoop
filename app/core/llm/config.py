@@ -85,14 +85,16 @@ class GatewayConfig:
         return bool(self.api_key)
 
     @classmethod
-    def from_env(cls, *, model: str | None = None) -> "GatewayConfig":
+    def from_env(
+        cls, *, model: str | None = None, include_thinking: bool = True,
+    ) -> "GatewayConfig":
         thinking = os.environ.get("OPENAI_THINKING", "").strip().lower() or None
         protocol = os.environ.get("OPENAI_PROTOCOL", "").strip() or DEFAULT_PROTOCOL
         return cls(
             api_key=os.environ.get("OPENAI_API_KEY", ""),
             base_url=os.environ.get("OPENAI_BASE_URL", "").strip(),
             model=model or os.environ.get("OPENAI_MODEL", "gpt-4o"),
-            thinking=thinking,  # type: ignore[arg-type]
+            thinking=thinking if include_thinking else None,
             protocol=protocol,  # type: ignore[arg-type]
         )
 

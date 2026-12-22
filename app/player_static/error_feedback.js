@@ -15,9 +15,9 @@ const PROVIDER_MESSAGES = {
     guidance: "请前往【模型服务】核对模型名称。",
   },
   thinking_unsupported: {
-    title: "模型不支持 Thinking",
-    message: "当前模型不支持思考链。",
-    guidance: "请前往【模型服务】关闭 Thinking。",
+    title: "模型不支持深度思考",
+    message: "当前模型不支持所选思考模式。",
+    guidance: "请在游玩设置中关闭「正文深度思考」，或切换模型。",
   },
   rate_limited: {
     title: "请求过于频繁",
