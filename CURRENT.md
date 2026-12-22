@@ -1081,16 +1081,21 @@ Old lifecycle logs and old raw evidence are outside its input. Only confirmed
 scene evidence supports an operation. Creation and updates require a
 substantive change. With no warranted operation the output is `[]`.
 
-Steps toward one goal update the same item. Obligations that can outlive
-that goal have their own items because `ContinuityHistoryBridge` selects
-creation plus the latest update or closing log per item. An offer alone does
-not bind the player. Suspicions retain their attribution.
+Each active item is phrased as one independently answerable question ending with
+`？` (`subject`). For every active item, the Projector first judges whether the
+confirmed turn directly answers `subject` itself, regardless of follow-up
+actions triggered by that answer: an answered item resolves with the answer in
+`reason`, while only unanswered items with direct new evidence update (keeping
+`subject` unchanged). Obligations that can outlive a goal are asked separately
+because `ContinuityHistoryBridge` selects creation plus the latest update or
+closing log per item. An offer alone does not bind the player. Suspicions
+retain their attribution.
 
-A `commitment` subject names the final obligation. It resolves on fulfillment
-or release. Partial progress, missed deadlines and inability to perform leave
-outstanding obligations active. An `open_thread` resolves when its goal is
-achieved or explicitly abandoned, its threat is removed, or its question is
-answered. Any related commitment is evaluated independently.
+A `commitment` question asks whether the promised deliverable has been
+fulfilled. It resolves on fulfillment or release. Partial progress, missed
+deadlines and inability to perform leave outstanding obligations active. An
+`open_thread` question asks about an unresolved fact or outcome and resolves
+once directly answered. Any related commitment is evaluated independently.
 
 On confirmation, one `ContinuityProjector` call receives the protagonist's
 name (`player_name`, falling back to `"主角"` when blank), the current turn's
