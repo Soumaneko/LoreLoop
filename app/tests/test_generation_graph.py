@@ -87,7 +87,7 @@ def test_generation_verbatim_window_drives_both_context_inputs(
         assert {hit.turn_index for hit in result["context_history_evidence"].hits} == set(range(3)) - set(expected)
         retrieved = json.loads(composer_input["context_facts_json"])
         assert retrieved["world_settings"] == [{
-            "setting_id": setting.setting_id, "name": "万象阁", "kind": "faction",
+            "name": "万象阁", "kind": "faction",
             "summary": "以搜集古卷闻名。", "public_facts": ["在多地设有书铺。"],
         }]
         assert {excerpt["turn_index"] for excerpt in retrieved["confirmed_history_excerpts"]} == (
@@ -488,7 +488,8 @@ def test_composer_receives_only_active_event_projection(tmp_path, monkeypatch):
 
     assert json.loads(inputs["director_stage_json"]) == []
     projected = json.loads(inputs["active_events_json"])
-    assert [event["event_id"] for event in projected] == [active.event_id]
+    assert [event["title"] for event in projected] == [active.title]
+    assert "event_id" not in projected[0]
     assert projected[0]["location"] == active.location
     assert projected[0]["dm_background"]["active_obstacles"] == active.active_obstacles
 
